@@ -32,7 +32,7 @@ export interface AliasResolutionScope {
 export interface CandidateAliasEntry {
   alias: string;
   ambiguousAlias: true;
-  reason: "homonym_collision" | "unverified_domain_or_no_sent";
+  reason: "homonym_collision" | "unverified_domain_or_no_sent" | "unverified_im_display_name";
 }
 
 export interface VerifiedAliasGroup {
@@ -374,59 +374,11 @@ export function resolveEntityAliases(
   const pairKey = (a: string, b: string) => (a < b ? `${a}\t${b}` : `${b}\t${a}`);
   const unboundPairs = new Set<string>();
   const factIdsByMember = new Map<string, Set<string>>();
-  for (const f of principalFacts) {
-    if (!f.supersession_key?.startsWith("alias_unbind:")) continue;
-    const rawPair = (f.tags_text || "").startsWith("alias_unbind:")
-      ? f.tags_text.slice("alias_unbind:".length)
-      : "";
-    const parts = rawPair
-      .split("\t")
-      .map((s) => normalizeEntityKey(s))
-      .filter(Boolean);
-    if (parts.length >= 2) unboundPairs.add(pairKey(parts[0]!, parts[1]!));
-  }
-  const componentMembers = new Map<string, Set<string>>();
-  const ensureComponent = (member: string): Set<string> => {
-    const root = dsu.ensure(member);
-    let comp = componentMembers.get(root);
-    if (!comp) {
-      comp = new Set([member]);
-      componentMembers.set(root, comp);
-    } else {
-      comp.add(member);
-    }
-    return comp;
-  };
-  const safeUnion = (a: string, b: string) => {
-    const na = normalizeEntityKey(a);
-    const nb = normalizeEntityKey(b);
-    if (!na || !nb || na === nb) return;
-    const ra = dsu.ensure(na);
-    const rb = dsu.ensure(nb);
-    const compA = ensureComponent(na);
-    const compB = ensureComponent(nb);
-    if (ra === rb) return;
-    if (unboundPairs.size > 0) {
-      for (const ma of compA) {
-        for (const mb of compB) {
-          if (unboundPairs.has(pairKey(ma, mb))) return;
-        }
-      }
-    }
-    dsu.union(na, nb);
-    const newRoot = dsu.ensure(na);
-    const merged = new Set<string>([...compA, ...compB]);
-    componentMembers.delete(ra);
-    componentMembers.delete(rb);
-    componentMembers.set(newRoot, merged);
-  };
-  for (const [a, b] of rule1Pairs) safeUnion(a, b);
-
   const origSourceStmt = driver.prepare(
     "SELECT source_id FROM originals WHERE original_id=? AND domain=? AND active=1 AND external_object<>'' AND observed_at<=?"
   );
   const factCitesStmt = driver.prepare(
-    "SELECT citations_json FROM narrative_facts WHERE fact_id=? AND domain=?"
+    "SELECT citations_json FROM narrative_facts WHERE fact_id=? AND domain=? AND created_at<=?"
   );
 
   const factSourcesAllowed = (citationsJson: string): boolean => {
@@ -446,7 +398,7 @@ export function resolveEntityAliases(
         if (r.factId) {
           if (typeof r.factId !== "string") return false;
           if (!seenFacts.has(r.factId)) {
-            const row = factCitesStmt.get<{ citations_json?: unknown }>(r.factId, domain);
+            const row = factCitesStmt.get<{ citations_json?: unknown }>(r.factId, domain, now);
             if (typeof row?.citations_json !== "string") return false;
             seenFacts.add(r.factId);
             queue.push(row.citations_json);
@@ -467,6 +419,52 @@ export function resolveEntityAliases(
     }
     return resolvedSources.size > 0;
   };
+
+  for (const f of principalFacts) {
+    if (!f.supersession_key?.startsWith("alias_unbind:")) continue;
+    if (!factSourcesAllowed(f.citations_json)) continue;
+    const rawPair = (f.tags_text || "").startsWith("alias_unbind:")
+      ? f.tags_text.slice("alias_unbind:".length)
+      : "";
+    const parts = rawPair
+      .split("\t")
+      .map((s) => normalizeEntityKey(s))
+      .filter(Boolean);
+    if (parts.length >= 2) unboundPairs.add(pairKey(parts[0]!, parts[1]!));
+  }
+  const componentMembers = new Map<string, Set<string>>();
+  const ensureComponent = (member: string): Set<string> => {
+    const root = dsu.ensure(member);
+    let comp = componentMembers.get(root);
+    if (!comp) {
+      comp = new Set([member]);
+      componentMembers.set(root, comp);
+    } else comp.add(member);
+    return comp;
+  };
+  const safeUnion = (a: string, b: string) => {
+    const na = normalizeEntityKey(a);
+    const nb = normalizeEntityKey(b);
+    if (!na || !nb || na === nb) return;
+    const ra = dsu.ensure(na);
+    const rb = dsu.ensure(nb);
+    const compA = ensureComponent(na);
+    const compB = ensureComponent(nb);
+    if (ra === rb) return;
+    if (unboundPairs.size > 0) {
+      for (const ma of compA) {
+        for (const mb of compB) {
+          if (unboundPairs.has(pairKey(ma, mb))) return;
+        }
+      }
+    }
+    dsu.union(na, nb);
+    const newRoot = dsu.ensure(na);
+    componentMembers.delete(ra);
+    componentMembers.delete(rb);
+    componentMembers.set(newRoot, new Set<string>([...compA, ...compB]));
+  };
+  for (const [a, b] of rule1Pairs) safeUnion(a, b);
 
   const trustedUniqueIdForName = (name: string): string | undefined => {
     const allIds = knownNamesToIds.get(name);
@@ -647,7 +645,10 @@ export function resolveEntityAliases(
         addCandidate(name, email, "unverified_domain_or_no_sent");
       }
     } else if (imIds && imIds.size > 0 && (!mailEmails || mailEmails.size === 0)) {
-      safeUnion(name, [...imIds][0]!);
+      const imId = [...imIds][0]!;
+      if (dsu.ensure(name) !== dsu.ensure(imId)) {
+        addCandidate(name, imId, "unverified_im_display_name");
+      }
     }
   }
 

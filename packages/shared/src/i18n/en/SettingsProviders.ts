@@ -358,6 +358,9 @@ export const EN_SETTINGS_PROVIDERS = {
   "sp.speech.notDownloadedDesc":
     "Not downloaded · approx. {size} (downloaded on demand with hash verification)",
   "sp.speech.uninstall": "Uninstall",
+  "sp.speech.uninstallConfirmTitle": "Uninstall offline speech pack?",
+  "sp.speech.uninstallConfirmDesc":
+    "This moves the downloaded ~255 MB offline speech pack to Trash. You will need to re-download it later if needed.",
   "sp.speech.downloadInstall": "Download & Install",
   "sp.speech.sourceDisclosureLabel": "Download Source & Integrity Manifest",
   "sp.speech.currentSource": "Source: {source}",
@@ -439,7 +442,7 @@ export const EN_SETTINGS_PROVIDERS = {
   "sp.cua.openPermFailed": "Failed to open System Settings. Please check permissions manually.",
   "sp.cua.copyPathNotice":
     "Copied DSH Computer Use.app path. Press ⌘⇧G in the System Settings “+” sheet to jump to it.",
-  "sp.cua.copyPathFailed": "Failed to copy path. Click “Reveal in Finder” instead.",
+  "sp.cua.copyPathFailed": "Failed to copy path. Click “Reveal in File Manager” instead.",
   "sp.cua.emergencyStopped": "Emergency-stopped {count} Computer Use session(s)",
   "sp.cua.noActiveSession": "No active Computer Use sessions",
   "sp.cua.emergencyStopFailed": "Emergency stop request failed. Use the global hotkey to abort.",
@@ -475,11 +478,14 @@ export const EN_SETTINGS_PROVIDERS = {
   "sp.cua.authorize": "Authorize",
   "sp.cua.screenRecordingLabel": "Screen Recording",
   "sp.cua.copyHelperPath": "Copy Helper Path",
-  "sp.cua.revealHelperInFinder": "Reveal DSH Computer Use.app in Finder",
+  "sp.cua.revealHelperInFinder": "Reveal DSH Computer Use.app in File Manager",
   "sp.cua.routeCardTitle": "Multi-Engine Yield & Routing Policy",
   "sp.cua.routeGroupAria": "Native CUA routing policy",
   "sp.cua.appsCardTitle": "Authorized Desktop Apps (Revocable Anytime)",
   "sp.cua.killHotkey": "Kill switch: {shortcut}",
+  "sp.cua.killHotkeyUnavailableInline": " (Global hotkey unavailable — use the on-screen Stop button)",
+  "sp.cua.killHotkeyUnavailable":
+    "Global emergency-stop hotkey unavailable (e.g. Wayland or hotkey conflict) — click Stop directly",
   "sp.cua.appsEmpty":
     "No permanent app allowlist saved yet. You will be prompted inline in chat on first access.",
   "sp.cua.desktopAppFallback": "Desktop App",

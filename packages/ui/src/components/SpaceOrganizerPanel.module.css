@@ -311,17 +311,19 @@
 
   .springFill {
     height: 100%;
-    width: 0;
+    width: 100%;
+    transform: scaleX(0);
+    transform-origin: left center;
     background: var(--vl-ink-2);
     animation: spaceSpringFill 600ms linear forwards;
   }
 
   @keyframes spaceSpringFill {
     from {
-      width: 0;
+      transform: scaleX(0);
     }
     to {
-      width: 100%;
+      transform: scaleX(1);
     }
   }
 

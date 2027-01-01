@@ -1,10 +1,8 @@
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { promisify } from "node:util";
 import { DOMParser } from "@xmldom/xmldom";
 import { findSofficeBinaryForDocumentOffice } from "./DocumentOffice.js";
 import {
@@ -20,7 +18,7 @@ import {
   parseBiff8WorkbookStream,
 } from "./LegacyXlsBiff8.js";
 import { moveToSystemTrash } from "./SafeTrash.js";
-import { resolveSafeSpawnCommand } from "./WinFsHelpers.js";
+import { runSofficeProcessIsolated } from "./SofficeRunner.js";
 
 export {
   extractOle2WorkbookStream,
@@ -30,8 +28,6 @@ export {
   type LegacyXlsSheet,
   parseBiff8WorkbookStream,
 };
-
-const execFileAsync = promisify(execFile);
 
 export type LegacyXlsFormat = "ooxml-zip" | "html" | "xml2003" | "biff8" | "delimited";
 
@@ -458,25 +454,33 @@ export async function convertLegacyOfficeViaSoffice(
   await mkdir(profileDir, { recursive: true, mode: 0o700 });
   const stem = basename(filePath, extname(filePath));
   try {
-    const launch = resolveSafeSpawnCommand(soffice, [
-      "--headless",
-      "--nologo",
-      "--nodefault",
-      "--nolockcheck",
-      "--norestore",
-      `-env:UserInstallation=${pathToFileURL(profileDir).href}`,
-      "--convert-to",
-      targetExt,
-      "--outdir",
-      workDir,
-      filePath,
-    ]);
-    await execFileAsync(launch.command, launch.args, {
-      timeout: 30_000,
-      maxBuffer: 8 * 1024 * 1024,
-      signal,
-      windowsHide: true,
-    });
+    const res = await runSofficeProcessIsolated(
+      soffice,
+      [
+        "--headless",
+        "--nologo",
+        "--nodefault",
+        "--nolockcheck",
+        "--norestore",
+        `-env:UserInstallation=${pathToFileURL(profileDir).href}`,
+        "--convert-to",
+        targetExt,
+        "--outdir",
+        workDir,
+        filePath,
+      ],
+      { timeoutMs: 30_000, maxOutputBytes: 256 * 1024, signal }
+    );
+    if (res.aborted) {
+      throw signal?.reason instanceof Error ? signal.reason : new Error("LibreOffice 转换已取消");
+    }
+    if (res.timedOut) {
+      throw new Error(`LibreOffice 转换旧版 ${extname(filePath).toLowerCase()} 超时`);
+    }
+    if (res.exitCode !== 0) {
+      const detail = (res.stderr || res.stdout).trim().slice(0, 400);
+      throw new Error(`LibreOffice 退出码 ${res.exitCode}${detail ? `: ${detail}` : ""}`);
+    }
     const convertedPath = join(workDir, `${stem}.${targetExt}`);
     return await readFile(convertedPath, { signal });
   } finally {

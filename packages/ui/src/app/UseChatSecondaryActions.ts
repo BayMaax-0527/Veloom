@@ -34,6 +34,7 @@ export interface UseChatSecondaryActionsParams {
   pendingJumpSessionIdRef: React.MutableRefObject<string | null>;
   setActiveProjectId: React.Dispatch<React.SetStateAction<string | null>>;
   setActiveSessionId: React.Dispatch<React.SetStateAction<string | null>>;
+  setSendingKey?: React.Dispatch<React.SetStateAction<string | null>>;
   sessions?: SessionRecord[];
   setSessions: React.Dispatch<React.SetStateAction<SessionRecord[]>>;
   messages?: MessageRecord[];
@@ -160,6 +161,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
       return;
     }
     sendingRef.current.add(targetSessionId);
+    params.setSendingKey?.(targetSessionId);
     setErrorText(null);
     stickToBottomRef.current = true;
     try {
@@ -171,6 +173,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
       }
     } finally {
       sendingRef.current.delete(targetSessionId);
+      params.setSendingKey?.((prev) => (prev === targetSessionId ? null : prev));
     }
   }
 
@@ -189,6 +192,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
       return false;
     }
     sendingRef.current.add(targetSessionId);
+    params.setSendingKey?.(targetSessionId);
     setErrorText(null);
     stickToBottomRef.current = true;
     try {
@@ -204,6 +208,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
       return false;
     } finally {
       sendingRef.current.delete(targetSessionId);
+      params.setSendingKey?.((prev) => (prev === targetSessionId ? null : prev));
     }
   }
 
@@ -395,8 +400,19 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
       return false;
     }
     const client = getVeloomClient();
+    const knownChildIds = new Set<string>(
+      (params.sessions ?? []).filter((s) => s.parentSessionId === req.sessionId).map((s) => s.id)
+    );
     sendingRef.current.add(dedupeKey);
     sendingRef.current.add(req.sessionId);
+    params.setSendingKey?.(req.sessionId);
+    let releasedSourceSession = false;
+    const releaseSourceSession = () => {
+      if (releasedSourceSession) return;
+      releasedSourceSession = true;
+      sendingRef.current.delete(req.sessionId);
+      params.setSendingKey?.((prev) => (prev === req.sessionId ? null : prev));
+    };
     setErrorText(null);
     stickToBottomRef.current = true;
     let switchedBranch = false;
@@ -406,10 +422,14 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
             if (
               !switchedBranch &&
               ev.type === "session_updated" &&
-              ev.session.parentSessionId === req.sessionId
+              ev.session.parentSessionId === req.sessionId &&
+              !knownChildIds.has(ev.session.id)
             ) {
               switchedBranch = true;
+              knownChildIds.add(ev.session.id);
               const forked = ev.session;
+              // Release the idle original session immediately once the forked branch starts.
+              releaseSourceSession();
               if (displayedProjectId.current === forked.projectId) {
                 setSessions((prev) =>
                   prev.some((s) => s.id === forked.id)
@@ -430,6 +450,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
       if (res.deduplicated) return false;
       if (res.mode === "new_branch" && res.session) {
         const forked = res.session;
+        releaseSourceSession();
         if (displayedProjectId.current === forked.projectId) {
           setSessions((prev) =>
             prev.some((s) => s.id === forked.id)
@@ -456,7 +477,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
     } finally {
       stopWatching?.();
       sendingRef.current.delete(dedupeKey);
-      sendingRef.current.delete(req.sessionId);
+      releaseSourceSession();
     }
   }
 

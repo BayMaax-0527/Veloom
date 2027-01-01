@@ -14,22 +14,18 @@ import type {
   WorkbenchStateUpdatePayload,
   WorkbenchWindowId,
 } from "@veloom/shared/WorkbenchWindowTypes.js";
-import {
-  isPathEqualOrWithinRoot,
-  isPathWithinRoot,
-  sameWorkspacePath,
-} from "@veloom/shared/WorkspacePath.js";
+import { isPathWithinRoot, sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import { FileDiff } from "lucide-react";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { publishProjectPathChange, useProjectPathChange } from "../app/ProjectPathChanges.js";
+import { publishProjectPathChange } from "../app/ProjectPathChanges.js";
 import { useT } from "../app/UseLocale.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
-import { getVeloomClient } from "../services/VeloomClient.js";
+import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
 import { applyWorkbenchDraft } from "./ApplyWorkbenchDraft.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
-import { clearEditorDraft, migrateEditorDraft } from "./EditorDrafts.js";
+import { clearEditorDraft } from "./EditorDrafts.js";
 import { FloatingToastViewport, pushFloatingToast, ToastScopeProvider } from "./FloatingToast.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import { sanitizeSafeHttpUrl } from "./RightBrowserTab.js";
@@ -40,10 +36,8 @@ import {
 import {
   computeDraftStripState,
   decorateVisibleWorkbenchTabs,
-  renamePreviewTabsForPathChange,
   reorderWorkbenchTabs,
   resolveTabCloseOutcome,
-  resolveTabsAfterFileDeleted,
   upsertArtifactTab,
   upsertBoundedBrowserTab,
   upsertChangesTab,
@@ -57,7 +51,6 @@ import {
   buildFileEntryFromPath,
   createBrowserTabItem,
   createGuideTab,
-  filterTabsForSession,
   findSoleVisibleGuideTabId,
   type PlanPreviewRequest,
   type RightTabItem,
@@ -70,7 +63,8 @@ import {
   type WorkbenchTabs,
 } from "./RightWorkbenchTypes.js";
 import type { ActivePreviewSelectionScope } from "./ScopedPreviewSelection.js";
-import { subscribeProjectFileDeleted } from "./SpaceViewHelpers.js";
+import { findAndFocusDetachedFile } from "./SpaceDetachedBridge.js";
+import { useRightWorkbenchPathEvents } from "./UseRightWorkbenchPathEvents.js";
 import {
   useWorkbenchDockSync,
   type WorkbenchDockSyncApi,
@@ -438,24 +432,53 @@ export function RightWorkbenchPane({
       location?: SearchLocation
     ) => {
       if (entry.isDirectory) return;
-      setTabs(
-        (prev) =>
-          upsertPreviewFileTab(
-            prev,
-            entry,
-            mode,
-            replaceActiveGuide,
-            activeSessionIdRef.current,
-            targetLine,
-            location
-          ).tabs
+      const commitLocalOpen = () => {
+        setTabs(
+          (prev) =>
+            upsertPreviewFileTab(
+              prev,
+              entry,
+              mode,
+              replaceActiveGuide,
+              activeSessionIdRef.current,
+              targetLine,
+              location
+            ).tabs
+        );
+        setActiveTabId(`preview:${entry.path}`);
+      };
+      const alreadyLocal = tabsRef.current.some(
+        (t) => t.kind === "preview" && sameWorkspacePath(t.entry.path, entry.path)
       );
-      setActiveTabId(`preview:${entry.path}`);
+      const findDetached =
+        !detached && projectRoot ? tryGetVeloomClient()?.workbench?.findDetachedFile : undefined;
+      if (alreadyLocal || typeof findDetached !== "function") {
+        commitLocalOpen();
+        return;
+      }
+      void findAndFocusDetachedFile({
+        projectId,
+        projectRoot,
+        filePath: entry.path,
+        fileName: entry.name,
+        focusIfFound: true,
+        toastScope: "right",
+      }).then((res) => {
+        if (!res.found) commitLocalOpen();
+      });
     },
-    []
+    [detached, projectId, projectRoot]
   );
 
-  useWorkbenchFocusBridge({ projectRoot, openOrFocusChanges, openFileInTab });
+  useWorkbenchFocusBridge({
+    projectRoot,
+    openOrFocusChanges,
+    openFileInTab,
+    shouldHandleFile: detached
+      ? (filePath) =>
+          tabsRef.current.some((t) => t.kind === "preview" && sameWorkspacePath(t.entry.path, filePath))
+      : undefined,
+  });
 
   const prevSessionIdRef = useRef<string | null | undefined>(activeSessionId);
   useEffect(() => {
@@ -610,73 +633,15 @@ export function RightWorkbenchPane({
     if (outcome.shouldCollapse) onCollapse();
   }
 
-  const handleFileRenamed = useCallback(
-    (oldPath: string, newPath: string, isDirectory: boolean) => {
-      if (!projectRoot) return;
-      const change = { root: projectRoot, from: oldPath, to: newPath, directory: isDirectory };
-      const outcome = renamePreviewTabsForPathChange(
-        tabsRef.current,
-        activeTabIdRef.current,
-        projectRoot,
-        change
-      );
-      if (!outcome.changed) return;
-      for (const m of outcome.draftMigrations) {
-        migrateEditorDraft(m.oldPath, m.newPath, "md");
-        migrateEditorDraft(m.oldPath, m.newPath, "map");
-      }
-      for (const p of outcome.draftClears) {
-        clearEditorDraft(p, "md");
-        clearEditorDraft(p, "map");
-      }
-      for (const { oldId, newId } of outcome.renamedTabIds) {
-        for (const [sid, remembered] of activeTabBySessionRef.current) {
-          if (remembered === oldId) activeTabBySessionRef.current.set(sid, newId);
-        }
-      }
-      const nextActiveId = outcome.nextActiveId;
-      const applyRename = (prev: RightTabItem[]) =>
-        renamePreviewTabsForPathChange(prev, activeTabIdRef.current, projectRoot, change).nextTabs;
-      setTabs((prev) => applyRename(prev));
-      if (nextActiveId) setActiveTabId(nextActiveId);
-    },
-    [projectRoot]
-  );
-
-  const handleFileDeleted = useCallback((targetPath: string, isDirectory: boolean) => {
-    const currentSessionId = activeSessionIdRef.current;
-    const prevActiveId = activeTabIdRef.current;
-    const outcome = resolveTabsAfterFileDeleted(
-      tabsRef.current,
-      prevActiveId,
-      currentSessionId,
-      targetPath,
-      isDirectory
-    );
-    if (!outcome.changed) return;
-    tabsRef.current = outcome.nextTabs;
-    activeTabIdRef.current = outcome.nextActiveId;
-    for (const deletedPath of outcome.deletedPaths) {
-      clearEditorDraft(deletedPath, "md");
-      clearEditorDraft(deletedPath, "map");
-    }
-    const matchesDeleted = (t: RightTabItem) => {
-      if (t.kind !== "preview") return false;
-      return isDirectory
-        ? isPathEqualOrWithinRoot(t.entry.path, targetPath)
-        : sameWorkspacePath(t.entry.path, targetPath);
-    };
-    setTabs((prev) => {
-      const filtered = prev.filter((t) => !matchesDeleted(t));
-      if (outcome.createdGuide && filterTabsForSession(filtered, currentSessionId).length === 0) {
-        return [...filtered, outcome.createdGuide];
-      }
-      return filtered;
-    });
-    if (outcome.nextActiveId !== prevActiveId) {
-      setActiveTabId(outcome.nextActiveId);
-    }
-  }, []);
+  const { handleFileDeleted } = useRightWorkbenchPathEvents({
+    projectRoot,
+    tabsRef,
+    activeTabIdRef,
+    activeSessionIdRef,
+    activeTabBySessionRef,
+    setTabs,
+    setActiveTabId,
+  });
 
   const handleUpdateTabTitle = useCallback((tabId: string, nextTitle: string) => {
     setTabs((prev) => prev.map((t) => (t.id === tabId ? { ...t, title: nextTitle } : t)));
@@ -775,16 +740,6 @@ export function RightWorkbenchPane({
       tabActionsRef.current = null;
     };
   }, [tabActionsRef, openOrFocusGuide]);
-
-  useProjectPathChange(({ root, from, to, directory }) => {
-    if (sameWorkspacePath(root, projectRoot)) handleFileRenamed(from, to, directory);
-  });
-  useEffect(() => {
-    if (!projectRoot) return;
-    return subscribeProjectFileDeleted((detail) => {
-      if (sameWorkspacePath(detail.root, projectRoot)) handleFileDeleted(detail.path, detail.directory);
-    });
-  }, [projectRoot, handleFileDeleted]);
 
   const { activePreviewPath, activeTabHasOwnDrafts, externalDrafts } = computeDraftStripState(
     activeTab,

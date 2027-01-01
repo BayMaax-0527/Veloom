@@ -6,8 +6,11 @@ import { json } from "node:stream/consumers";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
-import { resolveSafeSpawnCommand } from "@veloom/shared/WinFsHelpers.js";
-import { sofficeSemaphore } from "./LocalMediaLimiter.js";
+import {
+  killIsolatedProcessTree,
+  runSofficeProcessIsolated,
+  sofficeSemaphore,
+} from "@veloom/shared/SofficeRunner.js";
 import { officeFontEnvironment } from "./OfficePreview.js";
 
 const execFileAsync = promisify(execFile);
@@ -74,50 +77,7 @@ export function spawnWorkspaceProcess(
  * - Windows: invokes `taskkill /pid <pid> /t /f` to terminate the full process tree.
  */
 export function killProcessTree(child: ChildProcess, graceMs = PROCESS_KILL_GRACE_MS): void {
-  const pid = child.pid;
-  if (!pid || child.exitCode !== null) return;
-  if (process.platform === "win32") {
-    try {
-      const killer = spawn("taskkill", ["/pid", String(pid), "/t", "/f"], {
-        stdio: "ignore",
-        windowsHide: true,
-      });
-      killer.unref();
-    } catch {
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        // already exited
-      }
-    }
-    return;
-  }
-
-  const signalGroup = (signal: NodeJS.Signals) => {
-    const group = sandboxGroups.get(child);
-    if (group) {
-      try {
-        process.kill(-group, signal);
-        return;
-      } catch {
-        // The monitor can report a PID before the child has called setsid().
-      }
-    }
-    try {
-      process.kill(-pid, signal);
-    } catch {
-      try {
-        child.kill(signal);
-      } catch {
-        /* already exited */
-      }
-    }
-  };
-  signalGroup("SIGTERM");
-  const timer = setTimeout(() => {
-    if (child.exitCode === null) signalGroup("SIGKILL");
-  }, graceMs);
-  timer.unref?.();
+  killIsolatedProcessTree(child, graceMs, (proc) => sandboxGroups.get(proc));
 }
 
 export async function runProcessIsolated(
@@ -125,86 +85,15 @@ export async function runProcessIsolated(
   args: readonly string[],
   options: RunProcessIsolatedOptions = {}
 ): Promise<IsolatedProcessResult> {
-  const timeoutMs = options.timeoutMs ?? 45_000;
-  const maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
-  options.signal?.throwIfAborted();
-
-  const env = options.env ?? process.env;
-  const launch = resolveSafeSpawnCommand(command, args, env);
-  return await new Promise<IsolatedProcessResult>((resolve, reject) => {
-    const child = spawn(launch.command, launch.args, {
-      cwd: options.cwd,
-      env,
-      detached: process.platform !== "win32",
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    });
-
-    const stdoutChunks: Buffer[] = [];
-    const stderrChunks: Buffer[] = [];
-    let stdoutBytes = 0;
-    let stderrBytes = 0;
-    let timedOut = false;
-    let aborted = false;
-    let settled = false;
-
-    const appendBounded = (chunks: Buffer[], current: number, data: Buffer): number => {
-      if (current >= maxOutputBytes) return current;
-      const slice =
-        current + data.length > maxOutputBytes ? data.subarray(0, maxOutputBytes - current) : data;
-      chunks.push(slice);
-      return current + slice.length;
-    };
-
-    child.stdout?.on("data", (chunk: Buffer) => {
-      stdoutBytes = appendBounded(stdoutChunks, stdoutBytes, chunk);
-    });
-    child.stderr?.on("data", (chunk: Buffer) => {
-      stderrBytes = appendBounded(stderrChunks, stderrBytes, chunk);
-    });
-
-    const timer =
-      timeoutMs > 0
-        ? setTimeout(() => {
-            if (settled) return;
-            timedOut = true;
-            killProcessTree(child);
-          }, timeoutMs)
-        : null;
-    timer?.unref?.();
-
-    const onAbort = () => {
-      if (settled) return;
-      aborted = true;
-      killProcessTree(child);
-    };
-    options.signal?.addEventListener("abort", onAbort, { once: true });
-
-    const cleanup = () => {
-      if (timer) clearTimeout(timer);
-      options.signal?.removeEventListener("abort", onAbort);
-    };
-
-    child.once("error", (err) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(err);
-    });
-
-    child.once("close", (code, sig) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      resolve({
-        exitCode: code,
-        signal: sig,
-        stdout: Buffer.concat(stdoutChunks).toString("utf8"),
-        stderr: Buffer.concat(stderrChunks).toString("utf8"),
-        timedOut,
-        aborted,
-      });
-    });
+  return await runSofficeProcessIsolated(command, args, {
+    cwd: options.cwd,
+    env: options.env ?? process.env,
+    timeoutMs: options.timeoutMs ?? 45_000,
+    signal: options.signal,
+    maxOutputBytes: options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES,
+    killGraceMs: PROCESS_KILL_GRACE_MS,
+    skipSemaphore: true,
+    trackForShutdown: false,
   });
 }
 
@@ -239,7 +128,7 @@ export async function convertIsolated(params: ConvertIsolatedParams): Promise<Co
 
     try {
       const fontEnv = await officeFontEnvironment(profileParent);
-      const res = await runProcessIsolated(
+      const res = await runSofficeProcessIsolated(
         sofficePath,
         [
           "--headless",
@@ -258,6 +147,7 @@ export async function convertIsolated(params: ConvertIsolatedParams): Promise<Co
           env: fontEnv ?? process.env,
           timeoutMs,
           signal,
+          skipSemaphore: true,
         }
       );
 

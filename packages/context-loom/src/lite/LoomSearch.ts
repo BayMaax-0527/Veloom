@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import { extractHighSignalQueryTerms } from "@loomer/core/memory";
 import {
   buildSourceCoverageSummary,
   isProjectVisibleSource,
@@ -157,6 +158,8 @@ const wordSegments = new Intl.Segmenter("zh-CN", { granularity: "word" });
 const MAX_FALLBACK_SCAN_ROWS = 2500;
 
 function segmentTerms(phrase: string): string[] {
+  const highSignal = extractHighSignalQueryTerms(phrase, { maxTerms: 10 });
+  if (highSignal.length > 0) return highSignal;
   const clean = phrase.trim().slice(0, 256);
   if (!clean) return [];
   const terms = [clean];

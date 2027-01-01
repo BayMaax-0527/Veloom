@@ -15,6 +15,7 @@ import {
   iterateSseEvents,
   parseToolArgsStrict,
   readErrorBody,
+  setHeaderCaseInsensitive,
   usesGpt6Responses,
   type ApiToolDefinition,
   type RunApiTurnOptions,
@@ -176,7 +177,7 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
     ...(profile.headers ?? {}),
   };
   if (profile.apiKey.trim()) {
-    headers.Authorization = `Bearer ${profile.apiKey.trim()}`;
+    setHeaderCaseInsensitive(headers, "Authorization", `Bearer ${profile.apiKey.trim()}`);
   }
 
   const tools = buildResponsesTools(options.tools, options.nativeWebSearch);
@@ -198,36 +199,38 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
 
   const fetchImpl = options.fetchImpl ?? fetch;
   const headerTimeoutMs = options.headerTimeoutMs ?? 60_000;
-  const headerGuard = createHeaderTimeoutSignal(signal, headerTimeoutMs);
-  let res: Response;
-  try {
-    res = await fetchWithResilience({
-      fetchImpl,
-      url,
-      init: {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body),
-        signal: headerGuard.signal,
-      },
-      providerName: profile.name,
-      modelId: model,
-      priority: options.priority,
-      signal,
-      maxRetries: options.maxRetries,
-      sleep: options.retrySleep,
-      breaker: options.breaker,
-      onRetry: (info) => {
-        const sec = (info.delayMs / 1000).toFixed(1);
-        callbacks?.onStage?.(
-          "waiting_response",
-          `${profile.name} ${info.reason}，${sec}s 后第 ${info.attempt}/${info.maxRetries} 次重试…`
-        );
-      },
-    });
-  } finally {
-    headerGuard.clear();
-  }
+  const res = await fetchWithResilience({
+    // Create a fresh per-attempt header timeout inside fetchImpl so queue wait and retry
+    // backoffs do not exhaust a single shared timeout across attempts.
+    fetchImpl: async (reqUrl, reqInit) => {
+      const headerGuard = createHeaderTimeoutSignal(signal, headerTimeoutMs);
+      try {
+        return await fetchImpl(reqUrl, { ...(reqInit ?? {}), signal: headerGuard.signal });
+      } finally {
+        headerGuard.clear();
+      }
+    },
+    url,
+    init: {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    },
+    providerName: profile.name,
+    modelId: model,
+    priority: options.priority,
+    signal,
+    maxRetries: options.maxRetries,
+    sleep: options.retrySleep,
+    breaker: options.breaker,
+    onRetry: (info) => {
+      const sec = (info.delayMs / 1000).toFixed(1);
+      callbacks?.onStage?.(
+        "waiting_response",
+        `${profile.name} ${info.reason}，${sec}s 后第 ${info.attempt}/${info.maxRetries} 次重试…`
+      );
+    },
+  });
 
   if (!res.ok) {
     throw new Error(formatFriendlyUpstreamError(profile.name, res.status, await readErrorBody(res)));
@@ -291,12 +294,14 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
       } else if (item.type === "function_call") {
         const itemId = typeof item.id === "string" && item.id ? item.id : "";
         const callId = String(item.call_id ?? item.id ?? `call_${randomUUID().slice(0, 8)}`);
+        const prev = fnCalls.get(callId) ?? (itemId && itemId !== callId ? fnCalls.get(itemId) : undefined);
         if (itemId) {
           itemIdToCallId.set(itemId, callId);
           if (itemId !== callId) fnCalls.delete(itemId);
         }
-        const name = String(item.name ?? "");
-        const argsText = typeof item.arguments === "string" ? item.arguments : "{}";
+        const name = String(item.name ?? prev?.name ?? "");
+        const incomingArgs = typeof item.arguments === "string" ? item.arguments : "";
+        const argsText = incomingArgs || prev?.argumentsText || "{}";
         if (name) fnCalls.set(callId, { callId, name, argumentsText: argsText });
       } else if (item.type === "message" && Array.isArray(item.content)) {
         for (const contentPart of item.content as Array<Record<string, unknown>>) {
@@ -329,9 +334,8 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
     const json = (await res.json()) as Record<string, unknown>;
     if (json.error) {
       const errObj = json.error as { message?: string } | string;
-      throw new Error(
-        `${profile.name} 返回错误：${typeof errObj === "string" ? errObj : errObj.message || JSON.stringify(errObj)}`
-      );
+      const rawErr = typeof errObj === "string" ? errObj : errObj.message || JSON.stringify(errObj);
+      throw new Error(`${profile.name} 返回错误：${redactRuntimeSecrets(rawErr).slice(0, 500)}`);
     }
     if (Array.isArray(json.output)) {
       readCompletedOutput(json.output);

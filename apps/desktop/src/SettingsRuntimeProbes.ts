@@ -3,10 +3,11 @@ import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { RuntimeToolProbeItem } from "@veloom/shared/Types.js";
-import { resolveSafeSpawnCommand } from "@veloom/shared/WinFsHelpers.js";
+import { mergeProcessEnv, resolveSafeSpawnCommand } from "@veloom/shared/WinFsHelpers.js";
 import { platformAdapter } from "./PlatformAdapter.js";
 
 const execFileAsync = promisify(execFile);
+const WIN_STORE_STUB_RE = /[\\/]Microsoft[\\/]WindowsApps[\\/]/i;
 
 export const RUNTIME_PROBES: ReadonlyArray<{ id: string; label: string; command: string; args: string[] }> = [
   { id: "node", label: "Node.js", command: "node", args: ["--version"] },
@@ -51,48 +52,72 @@ export async function probeSingleTool(
   spec: { id: string; label: string; command: string; args: string[] },
   env: Record<string, string | undefined>
 ): Promise<RuntimeToolProbeItem> {
-  try {
-    const whichRes = await execFileAsync(platformAdapter.whichCommand, [spec.command], {
-      timeout: 2500,
-      env,
-      windowsHide: true,
-    }).catch(() => ({ stdout: "" }));
-    const candidates = (whichRes.stdout || "")
-      .trim()
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean);
-    const resolvedPath =
-      (process.platform === "win32" ? candidates.find((p) => /\.(?:exe|cmd|bat)$/i.test(p)) : null) ??
-      candidates[0] ??
-      null;
-    const launch = resolveSafeSpawnCommand(resolvedPath ?? spec.command, spec.args, env);
-    const verRes = await execFileAsync(launch.command, launch.args, {
-      timeout: 3500,
-      env,
-      windowsHide: true,
-    });
-    const rawVer = (verRes.stdout || verRes.stderr || "").trim().split(/\r?\n/)[0] ?? "";
-    const shortVer = rawVer
-      .replace(/^(?:python3?|git\s+version|uvx|uv|node|npm|npx)\s+/i, "")
-      .split(/\s+/)[0]
-      ?.trim();
-    return {
-      id: spec.id,
-      label: spec.label,
-      command: spec.command,
-      available: true,
-      version: (shortVer || rawVer).slice(0, 32) || "已安装",
-      path: resolvedPath,
-    };
-  } catch {
-    return {
-      id: spec.id,
-      label: spec.label,
-      command: spec.command,
-      available: false,
-      version: null,
-      path: null,
-    };
+  const normalizedEnv = mergeProcessEnv(env, {});
+  const isWin = process.platform === "win32";
+  const isPython3Probe = spec.id === "python3";
+  const commandNames = isWin && isPython3Probe ? ["python", "python3"] : [spec.command];
+
+  for (const cmdName of commandNames) {
+    try {
+      const whichRes = await execFileAsync(platformAdapter.whichCommand, [cmdName], {
+        timeout: 2500,
+        env: normalizedEnv,
+        windowsHide: true,
+      }).catch(() => ({ stdout: "" }));
+      const rawCandidates = (whichRes.stdout || "")
+        .trim()
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+      const filteredCandidates =
+        isWin && isPython3Probe ? rawCandidates.filter((p) => !WIN_STORE_STUB_RE.test(p)) : rawCandidates;
+      if (isWin && isPython3Probe && rawCandidates.length > 0 && filteredCandidates.length === 0) {
+        continue;
+      }
+      const candidates = isWin
+        ? filteredCandidates.filter((p) => /\.(?:exe|cmd|bat)$/i.test(p)).concat(filteredCandidates)
+        : filteredCandidates;
+      const toTry = candidates.length > 0 ? Array.from(new Set(candidates)) : [cmdName];
+
+      for (const candidate of toTry) {
+        try {
+          const launch = resolveSafeSpawnCommand(candidate, spec.args, normalizedEnv);
+          const verRes = await execFileAsync(launch.command, launch.args, {
+            timeout: 3500,
+            env: normalizedEnv,
+            windowsHide: true,
+          });
+          const rawVer = (verRes.stdout || verRes.stderr || "").trim().split(/\r?\n/)[0] ?? "";
+          const shortVer = rawVer
+            .replace(/^(?:python3?|git\s+version|uvx|uv|node|npm|npx)\s+/i, "")
+            .split(/\s+/)[0]
+            ?.trim();
+          if (isPython3Probe && !/^3\./.test(shortVer ?? "")) {
+            continue;
+          }
+          return {
+            id: spec.id,
+            label: spec.label,
+            command: cmdName,
+            available: true,
+            version: (shortVer || rawVer).slice(0, 32) || "已安装",
+            path: filteredCandidates.includes(candidate) ? candidate : null,
+          };
+        } catch {
+          // try next candidate
+        }
+      }
+    } catch {
+      // try next command name
+    }
   }
+
+  return {
+    id: spec.id,
+    label: spec.label,
+    command: spec.command,
+    available: false,
+    version: null,
+    path: null,
+  };
 }

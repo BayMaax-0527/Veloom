@@ -49,6 +49,8 @@ async function main() {
     join(repoRoot, "dist", "workspace-mcp", "server.js"),
     join(repoRoot, "dist", "workspace-mcp", "relay.js"),
     join(repoRoot, "dist", "ui", "index.html"),
+    join(repoRoot, "dist", "desktop", "VeloomOffice"),
+    join(repoRoot, "dist", "ui", "pdfjs"),
   ];
   for (const file of requiredBundles) {
     if (!existsSync(file)) {
@@ -83,7 +85,11 @@ async function main() {
         `Electron E2E smoke did not emit VELOOM_SMOKE_READY.\nSTDOUT:\n${stdout}\nSTDERR:\n${stderr}`
       );
     }
-    if (combined.includes("VELOOM_SMOKE_START_FAILED") || combined.includes("[uncaughtException]")) {
+    if (
+      combined.includes("VELOOM_SMOKE_START_FAILED") ||
+      combined.includes("[uncaughtException]") ||
+      combined.includes("[unhandledRejection]")
+    ) {
       throw new Error(`Electron E2E smoke detected fatal startup error:\n${combined}`);
     }
 

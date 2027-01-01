@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -45,7 +45,7 @@
         "applicationCategory": "ProductivityApplication",
         "operatingSystem": "macOS, Windows, Linux",
         "softwareVersion": "0.2.0-alpha.2",
-        "license": "https://www.gnu.org/licenses/agpl-3.0.html",
+        "license": "https://www.apache.org/licenses/LICENSE-2.0",
         "isAccessibleForFree": true,
         "offers": {
           "@type": "Offer",
@@ -180,42 +180,42 @@
 
         <div class="showcase-wrap">
           <div class="showcase-tabs" role="tablist" aria-label="Veloom Desktop Screenshots">
-            <button type="button" class="showcase-tab" role="tab" aria-selected="true" tabindex="0" data-showcase-tab="loomi">
+            <button type="button" class="showcase-tab" id="tab-loomi" role="tab" aria-selected="true" aria-controls="panel-loomi" tabindex="0" data-showcase-tab="loomi">
               Loomi Review
             </button>
-            <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="chat">
+            <button type="button" class="showcase-tab" id="tab-chat" role="tab" aria-selected="false" aria-controls="panel-chat" tabindex="-1" data-showcase-tab="chat">
               Multi-Engine Chat
             </button>
-            <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="space">
+            <button type="button" class="showcase-tab" id="tab-space" role="tab" aria-selected="false" aria-controls="panel-space" tabindex="-1" data-showcase-tab="space">
               Space &amp; MindMap
             </button>
-            <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="detached">
+            <button type="button" class="showcase-tab" id="tab-detached" role="tab" aria-selected="false" aria-controls="panel-detached" tabindex="-1" data-showcase-tab="detached">
               Multi-Window
             </button>
-            <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="cua">
+            <button type="button" class="showcase-tab" id="tab-cua" role="tab" aria-selected="false" aria-controls="panel-cua" tabindex="-1" data-showcase-tab="cua">
               Computer Use
             </button>
-            <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="plugins">
+            <button type="button" class="showcase-tab" id="tab-plugins" role="tab" aria-selected="false" aria-controls="panel-plugins" tabindex="-1" data-showcase-tab="plugins">
               MCP &amp; Plugins
             </button>
-            <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="backup">
+            <button type="button" class="showcase-tab" id="tab-backup" role="tab" aria-selected="false" aria-controls="panel-backup" tabindex="-1" data-showcase-tab="backup">
               Storage &amp; Backup
             </button>
-            <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="cron">
+            <button type="button" class="showcase-tab" id="tab-cron" role="tab" aria-selected="false" aria-controls="panel-cron" tabindex="-1" data-showcase-tab="cron">
               Cron Schedules
             </button>
           </div>
 
           <div class="showcase-stage">
-            <figure class="showcase-panel" data-showcase-panel="loomi" data-active="true">
+            <figure class="showcase-panel" id="panel-loomi" role="tabpanel" aria-labelledby="tab-loomi" data-showcase-panel="loomi" data-active="true">
               <img src="../assets/screenshots/01-loomi-workbench-light.png" alt="Veloom Loomi proactive assistant reconciling email and local Excel workbook into options, verified file diff, and reply draft" width="1440" height="900" />
               <figcaption class="showcase-caption">
                 <strong>One Matter, One Composite Card wired to the Right-Pane Inspector</strong>
-                <p>Loomi cross-references incoming email with local spreadsheets, detects threshold risks and deadlines, and pre-drafts decision options, verified workbook diffs, and reply drafts ready for approval.</p>
+                <p>Loomi cross-references incoming email with local Procurement-Q4.xlsx, detects threshold risks and deadlines, and pre-drafts decision options, verified workbook diffs, and reply drafts ready for approval.</p>
               </figcaption>
             </figure>
 
-            <figure class="showcase-panel" data-showcase-panel="chat" data-active="false">
+            <figure class="showcase-panel" id="panel-chat" role="tabpanel" aria-labelledby="tab-chat" data-showcase-panel="chat" data-active="false" hidden>
               <img src="../assets/screenshots/02-chat-workspace-dark.png" alt="Veloom multi-engine project chat alongside right-pane Markdown document workbench in dark mode" width="1440" height="900" loading="lazy" />
               <figcaption class="showcase-caption">
                 <strong>Vendor-Neutral Multi-Engine Chat (ACP CLIs + Direct APIs)</strong>
@@ -223,7 +223,7 @@
               </figcaption>
             </figure>
 
-            <figure class="showcase-panel" data-showcase-panel="space" data-active="false">
+            <figure class="showcase-panel" id="panel-space" role="tabpanel" aria-labelledby="tab-space" data-showcase-panel="space" data-active="false" hidden>
               <img src="../assets/screenshots/03-space-mindmap-light.png" alt="Veloom Space local file workspace with interactive MindMap canvas" width="1440" height="900" loading="lazy" />
               <figcaption class="showcase-caption">
                 <strong>Local Project Folder as Single Source of Truth</strong>
@@ -231,7 +231,7 @@
               </figcaption>
             </figure>
 
-            <figure class="showcase-panel" data-showcase-panel="detached" data-active="false">
+            <figure class="showcase-panel" id="panel-detached" role="tabpanel" aria-labelledby="tab-detached" data-showcase-panel="detached" data-active="false" hidden>
               <img src="../assets/screenshots/07-detached-workbench-light.png" alt="Veloom Chrome-style detachable multi-window workbench editing Excel, Word, and MindMap side-by-side" width="1440" height="900" loading="lazy" />
               <figcaption class="showcase-caption">
                 <strong>Chrome-Style Detachable Multi-Window Workbench</strong>
@@ -239,7 +239,7 @@
               </figcaption>
             </figure>
 
-            <figure class="showcase-panel" data-showcase-panel="cua" data-active="false">
+            <figure class="showcase-panel" id="panel-cua" role="tabpanel" aria-labelledby="tab-cua" data-showcase-panel="cua" data-active="false" hidden>
               <img src="../assets/screenshots/06-computer-use-live-monitor-dark.png" alt="Veloom Computer Use Picture-in-Picture live monitor and per-app approval card" width="1440" height="900" loading="lazy" />
               <figcaption class="showcase-caption">
                 <strong>Safe Visual Computer Use with Background Accessibility First</strong>
@@ -247,7 +247,7 @@
               </figcaption>
             </figure>
 
-            <figure class="showcase-panel" data-showcase-panel="plugins" data-active="false">
+            <figure class="showcase-panel" id="panel-plugins" role="tabpanel" aria-labelledby="tab-plugins" data-showcase-panel="plugins" data-active="false" hidden>
               <img src="../assets/screenshots/04-plugins-workbench-light.png" alt="Veloom unified plugin workbench managing Agent Skills, MCP servers, and curated desktop extensions" width="1440" height="900" loading="lazy" />
               <figcaption class="showcase-caption">
                 <strong>Unified Plugin Workbench for MCP, Agent Skills &amp; Official CLIs</strong>
@@ -255,7 +255,7 @@
               </figcaption>
             </figure>
 
-            <figure class="showcase-panel" data-showcase-panel="backup" data-active="false">
+            <figure class="showcase-panel" id="panel-backup" role="tabpanel" aria-labelledby="tab-backup" data-showcase-panel="backup" data-active="false" hidden>
               <img src="../assets/screenshots/08-storage-backup-light.png" alt="Veloom Storage and Backup settings showing decoupled project paths, external auto-backups, and AES-256-GCM encrypted restore" width="1440" height="900" loading="lazy" />
               <figcaption class="showcase-caption">
                 <strong>Decoupled Local Storage &amp; Lossless Encrypted Backup / Restore</strong>
@@ -263,7 +263,7 @@
               </figcaption>
             </figure>
 
-            <figure class="showcase-panel" data-showcase-panel="cron" data-active="false">
+            <figure class="showcase-panel" id="panel-cron" role="tabpanel" aria-labelledby="tab-cron" data-showcase-panel="cron" data-active="false" hidden>
               <img src="../assets/screenshots/05-schedules-dark.png" alt="Veloom project-level Cron Schedules configuration and audit log view" width="1440" height="900" loading="lazy" />
               <figcaption class="showcase-caption">
                 <strong>Project-Level Cron Automation Grounded in Fresh Memory</strong>
@@ -333,7 +333,7 @@
               <p class="spec-sub">Inline Interactive Panels · Offline Sandbox · Search, Quote &amp; Export</p>
             </div>
             <div class="spec-body">
-              <p>Render native declarative interactive panels (<code>veloom-ui</code>: calculators, checklists, live parameter-linked charts, and 7 structured Loomi suggestion cards) alongside isolated offline sandboxed apps (<code>veloom-app://sandbox/</code>) inside both Chat and Loomi—backed by local SQLite state persistence, bidirectional right-pane sync, and permission-checked parameter references.</p>
+              <p>Render native declarative interactive panels (<code>veloom-ui</code>: calculators, checklists, live parameter-linked 18-type charts, and 7 structured Loomi suggestion cards) alongside isolated offline sandboxed apps (<code>veloom-app://sandbox/</code>) inside both Chat and Loomi—backed by local SQLite state persistence, bidirectional right-pane sync, and permission-checked parameter references.</p>
               <div class="spec-bullets">
                 <span class="tag">LoomSurface Interactive Panels</span>
                 <span class="tag">Offline CSP Sandbox Apps</span>

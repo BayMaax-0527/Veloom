@@ -46,9 +46,10 @@ export async function detectCloudPlaceholder(
   try {
     const info = await lstat(filePath).catch(() => stat(filePath));
     if (!info.isFile()) return { isPlaceholder: false };
-    // macOS iCloud Drive dataless / POSIX sparse placeholders report size >= 4KB with 0 allocated blocks.
+    // macOS iCloud Drive dataless placeholders report size >= 4KB with 0 allocated blocks.
+    // Narrow to darwin so regular Linux POSIX sparse files are not skipped.
     if (
-      process.platform !== "win32" &&
+      process.platform === "darwin" &&
       info.size >= MIN_SPARSE_PLACEHOLDER_BYTES &&
       typeof info.blocks === "number" &&
       info.blocks === 0

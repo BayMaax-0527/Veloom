@@ -85,6 +85,7 @@ export const correctFactArgsSchema = z.object({
 });
 
 export const deliveryStatusArgsSchema = z.object({
+  namespace: namespaceFieldSchema,
   ticket: z.string().trim().min(1).max(128).optional(),
   status: z
     .enum([

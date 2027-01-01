@@ -62,6 +62,7 @@ export const HOST_WORKSPACE_READ_TOOL_NAMES = [
   "veloom_calendar_list_sources",
   "veloom_calendar_list_events",
   "veloom_ask_user",
+  "veloom_exit_plan_mode",
   "veloom_get_goal",
   "veloom_job_list",
   "veloom_job_output",

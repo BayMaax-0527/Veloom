@@ -1,14 +1,10 @@
 import type { MessageRecord, ProjectRecord, ProviderId } from "@veloom/shared";
+import { thoughtLevelsForModel } from "@veloom/shared/CoreTypes.js";
 import { t } from "@veloom/shared/I18n.js";
-import {
-  briefTurnIssue,
-  hasBrief,
-  type MatterTurnTarget,
-  matterAttachmentHandle,
-} from "@veloom/shared/MatterAttachment.js";
+import { type MatterTurnTarget, matterAttachmentHandle } from "@veloom/shared/MatterAttachment.js";
 import { MIND_MAP_BRANCH_ERROR } from "@veloom/shared/Mindmap.js";
 import { useCallback, useRef, useState } from "react";
-import { hasChatPayload, parseControlSlashCommand } from "../components/ComposerHelpers.js";
+import { hasChatPayload } from "../components/ComposerHelpers.js";
 import { clearProjectEditorDrafts } from "../components/EditorDrafts.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import { disposeImageAnnotateDrafts } from "../components/ImageAnnotateTypes.js";
@@ -22,6 +18,12 @@ import {
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { addReference } from "./AppTypes.js";
 import { createSendingSession } from "./ChatSendSession.js";
+import {
+  sessionsListSeqRef,
+  upsertSessionRecordCache,
+  upsertSessionRecordsCache,
+} from "./ChatSharedState.js";
+import { tryHandleChatSlashCommand, validateChatSendAttachments } from "./ChatSlashCommands.js";
 import { formatIpcError } from "./ErrorMessages.js";
 import { useSyncDraftProvider } from "./UseAppRestoreSync.js";
 import type { UseChatActionsParams } from "./UseChatActionsTypes.js";
@@ -29,7 +31,7 @@ import { runInlineAiRewriteAction } from "./UseChatInlineRewrite.js";
 import { createChatSecondaryActions } from "./UseChatSecondaryActions.js";
 import { useRejectedChatDraft } from "./UseMatterDrafts.js";
 import { markSessionSending, unmarkSessionSending } from "./UseWorkspaceBootstrap.js";
-import { clearProjectSessionDrafts } from "./WorkspaceSessionStorage.js";
+import { clearProjectSessionDrafts, saveSessionDraft } from "./WorkspaceSessionStorage.js";
 
 export type { UseChatActionsParams } from "./UseChatActionsTypes.js";
 
@@ -67,6 +69,7 @@ export function useChatActions(params: UseChatActionsParams) {
     setDraftModeId,
     draftLoomRef,
     setDraftLoomRef,
+    providerConfigs,
     setProviderConfigs,
     setLoadingConfig,
     hasNativeCompactCommand,
@@ -105,6 +108,9 @@ export function useChatActions(params: UseChatActionsParams) {
   isStreamingRef.current = isStreaming;
   const recoverChatDraft = useRejectedChatDraft(params);
   const creatingSession = useRef(false);
+  const controlCommandInFlightRef = useRef<Set<string>>(new Set());
+  const searchQueryRef = useRef(searchQuery);
+  searchQueryRef.current = searchQuery;
   const [sendingKey, setSendingKey] = useState<string | null>(null);
   const [compactingSession, setCompactingSession] = useState(false);
 
@@ -120,9 +126,19 @@ export function useChatActions(params: UseChatActionsParams) {
 
   const refreshSessions = useCallback(async () => {
     if (!activeProjectId) return;
-    const list = await getVeloomClient().sessions.list(activeProjectId, searchQuery);
-    if (displayedProjectId.current === activeProjectId) setSessions(list);
-  }, [activeProjectId, displayedProjectId, searchQuery, setSessions]);
+    const reqProjectId = activeProjectId;
+    const reqQuery = searchQueryRef.current;
+    const listSeq = ++sessionsListSeqRef.current;
+    const list = await getVeloomClient().sessions.list(reqProjectId, reqQuery);
+    if (
+      displayedProjectId.current === reqProjectId &&
+      listSeq === sessionsListSeqRef.current &&
+      searchQueryRef.current === reqQuery
+    ) {
+      upsertSessionRecordsCache(list);
+      setSessions(list);
+    }
+  }, [activeProjectId, displayedProjectId, setSessions]);
 
   const refreshDrafts = useCallback(async () => {
     const root = activeProjectPathRef.current;
@@ -185,9 +201,15 @@ export function useChatActions(params: UseChatActionsParams) {
       return true;
     }
     const targetSessionId = activeSessionId;
-    const current = sessions.find((s) => s.id === targetSessionId);
+    const current =
+      params.activeSession?.id === targetSessionId
+        ? params.activeSession
+        : sessions.find((s) => s.id === targetSessionId);
     const prevEnabled = Boolean(current?.loomReferenceEnabled);
     const next = !prevEnabled;
+    if (current) {
+      upsertSessionRecordCache({ ...current, loomReferenceEnabled: next });
+    }
     setSessions((prev) =>
       prev.map((s) => (s.id === targetSessionId ? { ...s, loomReferenceEnabled: next } : s))
     );
@@ -195,6 +217,7 @@ export function useChatActions(params: UseChatActionsParams) {
       const res = await getVeloomClient().sessions.updateConfig(targetSessionId, {
         loomReferenceEnabled: next,
       });
+      upsertSessionRecordCache(res.session);
       setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
       if (activeSessionRef.current === targetSessionId) {
         if (!next) forgetHint();
@@ -202,6 +225,9 @@ export function useChatActions(params: UseChatActionsParams) {
       }
       return true;
     } catch (reason) {
+      if (current) {
+        upsertSessionRecordCache({ ...current, loomReferenceEnabled: prevEnabled });
+      }
       setSessions((prev) =>
         prev.map((s) => (s.id === targetSessionId ? { ...s, loomReferenceEnabled: prevEnabled } : s))
       );
@@ -215,6 +241,7 @@ export function useChatActions(params: UseChatActionsParams) {
     activeSessionRef,
     draftLoomRef,
     isStreaming,
+    params.activeSession,
     sessions,
     setAttachments,
     setDraftLoomRef,
@@ -369,6 +396,7 @@ export function useChatActions(params: UseChatActionsParams) {
     setLoadingConfig(true);
     try {
       const res = await getVeloomClient().sessions.updateConfig(targetSessionId, { providerId });
+      upsertSessionRecordCache(res.session);
       setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
       if (res.config && activeSessionRef.current === targetSessionId) {
         setProviderConfigs((prev) => ({ ...prev, [providerId]: res.config! }));
@@ -386,10 +414,11 @@ export function useChatActions(params: UseChatActionsParams) {
 
   async function updateSessionChoice(
     targetSessionId: string,
-    patch: { modelId: string } | { thoughtLevel: string } | { modeId: string }
+    patch: { modelId: string; thoughtLevel?: string | null } | { thoughtLevel: string } | { modeId: string }
   ) {
     try {
       const res = await getVeloomClient().sessions.updateConfig(targetSessionId, patch);
+      upsertSessionRecordCache(res.session);
       setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
       if (res.config && activeSessionRef.current === targetSessionId) {
         setProviderConfigs((prev) => ({ ...prev, [res.session.providerId]: res.config! }));
@@ -403,8 +432,17 @@ export function useChatActions(params: UseChatActionsParams) {
 
   async function handleSelectModel(modelId: string) {
     if (isStreaming) return;
-    if (!activeSessionId) return setDraftModelId(modelId);
-    await updateSessionChoice(activeSessionId, { modelId });
+    const levels = thoughtLevelsForModel(providerConfigs?.[currentProviderId] ?? null, modelId);
+    if (!activeSessionId) {
+      setDraftModelId(modelId);
+      if (draftThoughtLevel && !levels.some((lvl) => lvl.value === draftThoughtLevel)) {
+        setDraftThoughtLevel(null);
+      }
+      return;
+    }
+    const clearThought =
+      Boolean(currentThoughtLevel) && !levels.some((lvl) => lvl.value === currentThoughtLevel);
+    await updateSessionChoice(activeSessionId, clearThought ? { modelId, thoughtLevel: null } : { modelId });
   }
 
   async function handleSelectThoughtLevel(thoughtLevel: string) {
@@ -429,34 +467,19 @@ export function useChatActions(params: UseChatActionsParams) {
         ? quickSources.reduce((list, source) => addReference(list, source.reference), quickAttachments)
         : attachments
     ).map(matterAttachmentHandle);
-    if (sentAttachments.some((a) => a.fileIdentity === "pending")) {
-      flashSessionToast(t("ah.chat.verifyingAttachments"));
-      return;
-    }
-    const missing = sentAttachments.find((a) => a.fileIdentity === "missing");
-    if (missing) {
-      flashSessionToast(t("ah.chat.attachmentMissing", { name: missing.name }));
-      return;
-    }
-    const brief = hasBrief(sentAttachments);
-    if (
-      sentAttachments.some((a) => a.library?.anchor) &&
-      (sentAttachments.length !== 1 ||
-        !(activeSessionId ? params.activeSession?.loomReferenceEnabled : draftLoomRef) ||
-        !params.access.instances?.[currentProviderId])
-    ) {
-      flashSessionToast(t("ah.chat.libraryAnchorInvalid"));
-      return;
-    }
-    if (brief) {
-      const issue =
-        briefTurnIssue(sentAttachments, currentProviderId) ||
-        (inline && quickSources.length ? t("ah.chat.briefOtherSourcesBlocked") : "");
-      if (issue) {
-        flashSessionToast(issue);
-        return;
-      }
-    }
+    const check = validateChatSendAttachments({
+      sentAttachments,
+      inline,
+      quickSources,
+      activeSessionId,
+      activeSessionLoomRef: params.activeSession?.loomReferenceEnabled,
+      draftLoomRef,
+      currentProviderId,
+      access: params.access,
+      flashSessionToast,
+    });
+    if (!check.ok) return;
+    const { brief } = check;
     const todoSource = inline ? quickSources.find((s) => s.kind === "todo" && s.actionId) : undefined;
     const hasMatter = sentAttachments.some((item) => item.kind === "loom_note");
     let expected: MatterTurnTarget | undefined;
@@ -464,48 +487,22 @@ export function useChatActions(params: UseChatActionsParams) {
     let stopWatching: (() => void) | undefined;
     const changeInput = inline ? setQuickInput : setInput;
     const changeAttachments = inline ? setQuickAttachments : setAttachments;
-    const sideMatch =
-      !inline && sentAttachments.length === 0 ? /^\/side(?:\s+([\s\S]*))?$/i.exec(text) : null;
-    if (sideMatch) {
-      if (!activeSessionId) {
-        flashSessionToast(t("apt.sidechat.noSessionToast"));
-        return;
-      }
-      if (!params.onOpenSidechat) return;
-      const initialPrompt = sideMatch[1]?.trim() || undefined;
-      try {
-        const res = await params.onOpenSidechat({ initialPrompt });
-        if (res && !res.ok) {
-          return;
-        }
-        changeInput((previous) => (previous.trim() === text ? "" : previous));
-      } catch (err) {
-        flashSessionToast(err instanceof Error ? err.message : t("apt.sidechat.createFailedToast"));
-      }
-      return;
-    }
-    const controlCmd = sentAttachments.length === 0 ? parseControlSlashCommand(text) : null;
-    if (controlCmd && (activeSessionId || controlCmd.kind !== "goal_create")) {
-      if (!activeSessionId || inline) {
-        flashSessionToast(
-          t(controlCmd.kind === "plan_set" ? "aw.plan.noSessionToast" : "ac.goal.noSessionToast")
-        );
-        return;
-      }
-      const handled = await params.onControlSlashCommand?.(text);
-      if (handled !== false) {
-        changeInput((previous) => (previous.trim() === text ? "" : previous));
-      }
-      return;
-    }
-    if (/^\/compact$/i.test(text) && sentAttachments.length === 0 && !hasNativeCompactCommand) {
-      if (isStreaming) return;
-      if (!activeSessionId) {
-        flashSessionToast(t("ah.chat.nothingToCompact"));
-        return;
-      }
-      changeInput("");
-      await handleCompactSession();
+    if (
+      await tryHandleChatSlashCommand({
+        text,
+        inline,
+        hasAttachments: sentAttachments.length > 0,
+        activeSessionId,
+        hasNativeCompactCommand,
+        isStreaming,
+        controlCommandInFlightRef,
+        changeInput,
+        flashSessionToast,
+        onOpenSidechat: params.onOpenSidechat,
+        onControlSlashCommand: params.onControlSlashCommand,
+        onCompactSession: handleCompactSession,
+      })
+    ) {
       return;
     }
     const initialKey = activeSessionId ?? "new:" + (activeProjectId ?? "personal");
@@ -571,8 +568,12 @@ export function useChatActions(params: UseChatActionsParams) {
           activeSessionRef.current !== activeSessionId ||
           finalSession.projectId !== projectId ||
           (expected && !params.access.allows(sentAttachments))
-        )
+        ) {
+          void getVeloomClient()
+            .sessions.delete(finalSession.id)
+            .catch(() => {});
           return;
+        }
         if (markedSendingSessionId) unmarkSessionSending(markedSendingSessionId);
         markSessionSending(finalSession.id);
         markedSendingSessionId = finalSession.id;
@@ -631,6 +632,9 @@ export function useChatActions(params: UseChatActionsParams) {
       stickToBottomRef.current = true;
       setShowJumpBottom(false);
       changeInput((previous) => (previous === (inline ? quickInput : input) ? "" : previous));
+      if (!inline && !activeSessionId && prevDraftProjectId) {
+        saveSessionDraft(prevDraftProjectId, null, "");
+      }
       changeAttachments([]);
       if (inline) {
         setQuickSources([]);
@@ -741,6 +745,7 @@ export function useChatActions(params: UseChatActionsParams) {
     ...params,
     isStreamingRef,
     sendingRef: sending,
+    setSendingKey,
     compactingSession,
     setCompactingSession,
     flashSessionToast,

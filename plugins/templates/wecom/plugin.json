@@ -151,7 +151,7 @@
           "name": "chatId",
           "type": "string",
           "required": true,
-          "pattern": "^[A-Za-z0-9._:+/=-]{2,128}$",
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9._:+/=-]{1,127}$",
           "label": "目标企微群 ID"
         },
         {

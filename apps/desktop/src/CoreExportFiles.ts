@@ -5,6 +5,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { trashBackupPath } from "./BackupTrash.js";
 import { exportOrigin, type RecordExport } from "./CoreExportOrigins.js";
 import { exportPrefix, type ExportIssue } from "@veloom/shared/LoomExport.js";
+import { isWindowsReservedDeviceName } from "@veloom/shared/WinFsHelpers.js";
 
 /** A label must never be interpreted as a path. Room for prefix, collision suffix and extension
  * is reserved in bytes, not JavaScript code units. */
@@ -20,7 +21,8 @@ export function sanitizeExportStem(title: string, includePrefix = true) {
     if (Buffer.byteLength(name + char) > 160) break;
     name += char;
   }
-  const safe = name.replace(/[. ]+$/, "").trim() || "未命名文档";
+  const rawSafe = name.replace(/[. ]+$/, "").trim() || "未命名文档";
+  const safe = !includePrefix && isWindowsReservedDeviceName(rawSafe) ? `_${rawSafe}` : rawSafe;
   return includePrefix ? exportPrefix + safe : safe;
 }
 

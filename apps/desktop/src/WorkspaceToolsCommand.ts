@@ -27,11 +27,15 @@ import { prepareSandboxedCommand } from "./OsSandboxRunner.js";
 import {
   evaluateShellCommandPolicy,
   isBlockedRuntimeEnvVarName,
-  isProtectedSensitiveFile,
   sanitizeRuntimeEnvVars,
 } from "./SecurityRules.js";
 import { registerSpawnedPid, unregisterSpawnedPid } from "./StorageHygiene.js";
 import { evaluateVeloomHardDeny } from "./VeloomHardDenyGuard.js";
+import {
+  checkBlockedProjectTarget,
+  computeAllowedDataSubdirs,
+  isPrunedSensitiveDir,
+} from "./WorkspaceToolsWriteOps.js";
 
 const FOREGROUND_MAX_BUFFER_BYTES = 512 * 1024;
 
@@ -39,6 +43,7 @@ export interface WorkspaceOfficeGenContext {
   name: "veloom_generate_docx" | "veloom_generate_xlsx" | "veloom_generate_pptx";
   args: Record<string, unknown>;
   projectRoot: string;
+  dataDir?: string | null;
   permissionPolicy?: PermissionPolicy;
   signal?: AbortSignal;
   resolveProjectTarget: (rawPath: string, allowMissing?: boolean) => Promise<string>;
@@ -55,6 +60,7 @@ export async function executeWorkspaceOfficeGenerate(
     name,
     args,
     projectRoot,
+    dataDir,
     permissionPolicy,
     signal,
     resolveProjectTarget,
@@ -73,10 +79,15 @@ export async function executeWorkspaceOfficeGenerate(
     `deliverable-${Date.now()}`,
     `.${format}`
   );
-  const rawProt = isProtectedSensitiveFile(relPath, permissionPolicy?.protectedFilePatterns);
-  if (rawProt.protected) {
+  const rawProt = checkBlockedProjectTarget({
+    targetPath: relPath,
+    projectRoot,
+    dataDir,
+    protectedFilePatterns: permissionPolicy?.protectedFilePatterns,
+  });
+  if (rawProt.blocked) {
     return {
-      outputText: `拒绝写入受保护敏感文件（命中规则「${rawProt.matchedRule}」）`,
+      outputText: `拒绝写入受保护敏感文件（${rawProt.reason}）`,
       isError: true,
     };
   }
@@ -95,13 +106,15 @@ export async function executeWorkspaceOfficeGenerate(
       }
     }
   }
-  const resolvedProt = isProtectedSensitiveFile(
-    resolvedOfficeTarget,
-    permissionPolicy?.protectedFilePatterns
-  );
-  if (resolvedProt.protected) {
+  const resolvedProt = checkBlockedProjectTarget({
+    targetPath: resolvedOfficeTarget,
+    projectRoot,
+    dataDir,
+    protectedFilePatterns: permissionPolicy?.protectedFilePatterns,
+  });
+  if (resolvedProt.blocked) {
     return {
-      outputText: `拒绝写入受保护敏感文件（命中规则「${resolvedProt.matchedRule}」）`,
+      outputText: `拒绝写入受保护敏感文件（${resolvedProt.reason}）`,
       isError: true,
     };
   }
@@ -199,12 +212,18 @@ export async function executeWorkspaceRunCommand(
   } = ctx;
   const command = String(args.command ?? "").trim();
   if (!command) return { outputText: "命令不能为空", isError: true };
+  const runCwd =
+    typeof args.cwd === "string" && args.cwd.trim()
+      ? await resolveProjectTarget(args.cwd.trim())
+      : projectRoot;
   // Veloom Redlines 2 & 3: non-bypassable hard deny even in `full` TaskAccess preset.
+  // Resolve runCwd BEFORE evaluating so relative paths inside args.cwd resolve accurately.
   const hardDeny = evaluateVeloomHardDeny({
     kind: "execute",
     commandText: command,
-    projectRoot,
+    projectRoot: runCwd,
     dataDir,
+    allowedDataSubdirs: computeAllowedDataSubdirs(projectRoot, dataDir),
     protectedFilePatterns: permissionPolicy?.protectedFilePatterns,
     cuaKillSwitchTripped: ctx.cuaKillSwitchTripped,
   });
@@ -223,10 +242,6 @@ export async function executeWorkspaceRunCommand(
       };
     }
   }
-  const runCwd =
-    typeof args.cwd === "string" && args.cwd.trim()
-      ? await resolveProjectTarget(args.cwd.trim())
-      : projectRoot;
   const cwdAwareVerdict = permissionPolicy
     ? evaluateShellCommandPolicy(command, permissionPolicy, {
         projectRoot,
@@ -267,7 +282,7 @@ export async function executeWorkspaceRunCommand(
     let shellArgs: string[];
     if (platformAdapter.isWindows) {
       shellBin = process.env.ComSpec || process.env.COMSPEC || "cmd.exe";
-      shellArgs = ["/d", "/s", "/c", command];
+      shellArgs = ["/d", "/s", "/c", `chcp 65001>nul & ${command}`];
     } else if (existsSync("/bin/zsh")) {
       shellBin = "/bin/zsh";
       shellArgs = ["-c", command];
@@ -281,30 +296,30 @@ export async function executeWorkspaceRunCommand(
     const sanitizedEnv: NodeJS.ProcessEnv = {};
     for (const [k, v] of Object.entries(process.env)) {
       if (v === undefined) continue;
-      if (isBlockedRuntimeEnvVarName(k)) continue;
+      if (isBlockedRuntimeEnvVarName(k, { allowHome: true })) continue;
       sanitizedEnv[k] = v;
     }
     const env = mergeProcessEnv(sanitizedEnv, safeCustomVars);
+    const extraAllowedEnvKeys = new Set(Object.keys(safeCustomVars));
+    if (process.platform === "darwin" && cliPlugins?.length) {
+      for (const plugin of cliPlugins) {
+        const cliCmd = plugin.cli?.command?.trim();
+        const fallbackEnv = plugin.cli?.keychainFallbackEnv;
+        if (!plugin.enabled || !cliCmd || !fallbackEnv) continue;
+        const escaped = cliCmd.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const invokesCli = new RegExp(`(?:^|[\\s;&|(/\\\\])${escaped}(?:$|[\\s;&|)])`).test(command);
+        if (!invokesCli) continue;
+        for (const [k, v] of Object.entries(fallbackEnv)) {
+          if (typeof v !== "string" || k.toLowerCase() === "path" || isBlockedRuntimeEnvVarName(k)) continue;
+          if (env[k] === undefined) {
+            env[k] = v;
+            extraAllowedEnvKeys.add(k);
+          }
+        }
+      }
+    }
+    if (platformAdapter.isWindows && env.PYTHONUTF8 === undefined) env.PYTHONUTF8 = "1";
     setSingleEnvPath(env, mergedPath);
-    if (
-      !(await permit({
-        kind: "execute",
-        title: t("rt.perm.runCmdTitle", { cmd: safeSliceUtf16(command, 0, 72) }),
-        summary: t("rt.perm.runCmdSummary", { cwd: relative(projectRoot, runCwd) || ".", cmd: command }),
-        ...(requiresExplicitConfirm ? { onceOnly: true } : {}),
-        rememberKey:
-          "execute::" +
-          createHash("sha256")
-            .update(JSON.stringify([projectRoot, runCwd, shellBin, shellArgs, env]))
-            .digest("hex"),
-        permKey: `execute::${command}`,
-      }))
-    )
-      return denied();
-    signal?.throwIfAborted();
-    connectorSignal?.throwIfAborted();
-    await resolveProjectPath(projectRoot, runCwd);
-
     const sandboxed = prepareSandboxedCommand({
       command: shellBin,
       args: shellArgs,
@@ -314,8 +329,44 @@ export async function executeWorkspaceRunCommand(
       extraReadDirs: ctx.readOnlyMountDirs ? [...ctx.readOnlyMountDirs] : undefined,
       env,
       allowNetwork: true,
-      extraAllowedEnvKeys: new Set(Object.keys(safeCustomVars)),
+      extraAllowedEnvKeys,
     });
+    const unsandboxedFallback = sandboxed.mode === "win-job" || sandboxed.mode === "env-only";
+    const baseSummary = t("rt.perm.runCmdSummary", {
+      cwd: relative(projectRoot, runCwd) || ".",
+      cmd: command,
+    });
+    let granted = false;
+    try {
+      granted = await permit({
+        kind: "execute",
+        title: t("rt.perm.runCmdTitle", { cmd: safeSliceUtf16(command, 0, 72) }),
+        summary: unsandboxedFallback
+          ? `${baseSummary}\n[OS filesystem sandbox unavailable (${sandboxed.mode}); live confirmation required]`
+          : baseSummary,
+        ...(unsandboxedFallback
+          ? { requireLiveConfirm: true, onceOnly: true }
+          : requiresExplicitConfirm
+            ? { onceOnly: true }
+            : {}),
+        rememberKey:
+          "execute::" +
+          createHash("sha256")
+            .update(JSON.stringify([projectRoot, runCwd, shellBin, shellArgs, env]))
+            .digest("hex"),
+        permKey: `execute::${command}`,
+      });
+      if (!granted) {
+        sandboxed.cleanup?.();
+        return denied();
+      }
+      signal?.throwIfAborted();
+      connectorSignal?.throwIfAborted();
+      await resolveProjectPath(projectRoot, runCwd);
+    } catch (permErr) {
+      sandboxed.cleanup?.();
+      throw permErr;
+    }
 
     const runInBackground = Boolean(args.background);
     if (runInBackground && ctx.jobs) {
@@ -511,48 +562,79 @@ export async function executeWorkspaceRunCommand(
   }
 }
 
+const WALK_MAX_DEPTH = 8;
+const WALK_MAX_FILES = 2500;
+const WALK_STAT_CONCURRENCY = 32;
+
 export async function walkProjectFiles(
   rootDir: string,
   dirPath = rootDir,
   depth = 0,
   acc: FileEntry[] = [],
-  includeHidden = false
+  includeHidden = false,
+  options?: { dataDir?: string | null; protectedFilePatterns?: string[] }
 ): Promise<FileEntry[]> {
-  if (depth > 5 || acc.length >= 600) return acc;
+  if (depth > WALK_MAX_DEPTH || acc.length >= WALK_MAX_FILES) return acc;
   let entries: Dirent[];
   try {
     entries = await readdir(dirPath, { withFileTypes: true });
   } catch {
     return acc;
   }
+  const subdirs: string[] = [];
+  const fileCandidates: Array<{ name: string; fullPath: string }> = [];
   for (const entry of entries) {
-    if (acc.length >= 600) break;
     if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist") continue;
     if (!includeHidden && entry.name.startsWith(".")) continue;
     const fullPath = join(dirPath, entry.name);
     if (entry.isDirectory()) {
-      await walkProjectFiles(rootDir, fullPath, depth + 1, acc, includeHidden);
+      if (isPrunedSensitiveDir(fullPath, rootDir, options?.dataDir)) continue;
+      subdirs.push(fullPath);
     } else if (entry.isFile()) {
-      let size = 0;
-      let mtimeMs = 0;
-      try {
-        const info = await stat(fullPath);
-        size = info.size;
-        mtimeMs = info.mtimeMs;
-      } catch {
-        size = 0;
-        mtimeMs = 0;
+      if (
+        checkBlockedProjectTarget({
+          targetPath: fullPath,
+          projectRoot: rootDir,
+          dataDir: options?.dataDir,
+          protectedFilePatterns: options?.protectedFilePatterns,
+        }).blocked
+      ) {
+        continue;
       }
-      acc.push({
-        name: entry.name,
-        path: fullPath,
-        relativePath: relative(rootDir, fullPath),
-        isDirectory: false,
-        size,
-        ext: extname(entry.name).toLowerCase(),
-        mtimeMs,
-      });
+      fileCandidates.push({ name: entry.name, fullPath });
     }
+  }
+  for (let i = 0; i < fileCandidates.length && acc.length < WALK_MAX_FILES; i += WALK_STAT_CONCURRENCY) {
+    const batch = fileCandidates.slice(i, Math.min(fileCandidates.length, i + (WALK_MAX_FILES - acc.length)));
+    const slice = batch.slice(0, WALK_STAT_CONCURRENCY);
+    const items = await Promise.all(
+      slice.map(async ({ name, fullPath }): Promise<FileEntry> => {
+        let size = 0;
+        let mtimeMs = 0;
+        try {
+          const info = await stat(fullPath);
+          size = info.size;
+          mtimeMs = info.mtimeMs;
+        } catch {
+          size = 0;
+          mtimeMs = 0;
+        }
+        return {
+          name,
+          path: fullPath,
+          relativePath: relative(rootDir, fullPath).replaceAll("\\", "/"),
+          isDirectory: false,
+          size,
+          ext: extname(name).toLowerCase(),
+          mtimeMs,
+        };
+      })
+    );
+    acc.push(...items);
+  }
+  for (const subdir of subdirs) {
+    if (acc.length >= WALK_MAX_FILES) break;
+    await walkProjectFiles(rootDir, subdir, depth + 1, acc, includeHidden, options);
   }
   return acc;
 }

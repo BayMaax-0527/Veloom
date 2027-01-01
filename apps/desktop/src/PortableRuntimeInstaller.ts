@@ -541,11 +541,12 @@ export class PortableRuntimeInstaller {
         // reinstall can never leave an old manifest.json paired with an empty/corrupt venv.
         this.cachedInstalledBytes = null;
         await rename(paths.manifestPath, join(paths.tmpDir, "manifest.prev.json")).catch(async () => {
-          await rm(paths.manifestPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
+          await moveToSystemTrash(paths.manifestPath).catch(() => {});
         });
+        await moveToSystemTrash(paths.venvDir).catch(() => {});
         await this.runUv(
           paths.uvBinaryPath,
-          ["venv", paths.venvDir, "--python", PORTABLE_PYTHON_VERSION, "--clear"],
+          ["venv", paths.venvDir, "--python", PORTABLE_PYTHON_VERSION],
           baseEnv,
           controller.signal
         );

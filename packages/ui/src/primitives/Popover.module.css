@@ -14,6 +14,8 @@
     border: var(--vl-border-width) solid var(--vl-float-stroke);
     border-radius: var(--vl-radius-md);
     background: var(--vl-menu-fill);
+    backdrop-filter: blur(24px) saturate(140%);
+    -webkit-backdrop-filter: blur(24px) saturate(140%);
     color: var(--vl-ink);
     box-shadow: var(--vl-float-shadow);
     font-size: var(--vl-text-sm);
@@ -22,6 +24,7 @@
 
   .panelPortal {
     z-index: var(--vl-z-picker);
+    pointer-events: auto;
   }
 
   .sideBottom {
@@ -38,5 +41,10 @@
 
   .alignEnd {
     right: 0;
+  }
+
+  .alignCenter {
+    left: 50%;
+    transform: translateX(-50%);
   }
 }

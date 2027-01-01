@@ -325,8 +325,9 @@ export class AgentTeamBoard {
       const tasks = new Map<string, AgentTeamTask>();
       for (const item of snap.tasks) {
         if (!item.id || !item.title) continue;
-        const status: AgentTeamTaskStatus = VALID_TASK_STATUSES.has(item.status as AgentTeamTaskStatus)
-          ? (item.status as AgentTeamTaskStatus)
+        const rawStatus = item.status === "in_progress" ? "pending" : item.status;
+        const status: AgentTeamTaskStatus = VALID_TASK_STATUSES.has(rawStatus as AgentTeamTaskStatus)
+          ? (rawStatus as AgentTeamTaskStatus)
           : "pending";
         tasks.set(item.id, {
           id: item.id,

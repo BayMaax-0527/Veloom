@@ -34,6 +34,7 @@ export interface OutboundFollowUpStore {
   ): string;
   card(
     input: {
+      turn_id?: string | null;
       work_id?: string;
       work_revision?: number;
       domain: LiteDomain;
@@ -51,7 +52,17 @@ export interface OutboundFollowUpStore {
   ): string;
 }
 
-import { active, type Card, getWork, original, refsOf, saveSteps, steps, type Work } from "./LoomWork.js";
+import {
+  active,
+  type Card,
+  getWork,
+  insertTurn,
+  original,
+  refsOf,
+  saveSteps,
+  steps,
+  type Work,
+} from "./LoomWork.js";
 import { scheduleDownstreamRecheck } from "./LoomWorkWaiting.js";
 
 const DEFAULT_FOLLOW_UP_WINDOW_MS = 48 * 3600_000;
@@ -150,6 +161,62 @@ export function registerOutboundFollowUp(
     ) {
       return { tracked: true, workId: existingWork.work_id, expectedBy: s.outboundFollowUp.expectedBy };
     }
+    // Preserve owner_todo & standing_watch items: spawn a linked child awaiting_other row
+    // instead of overwriting item_kind in-place (which vanishes todos and auto-closes them on reply).
+    if (existingWork.item_kind !== "awaiting_other") {
+      const childWorkId = `fu_${key("outbound-followup-child", existingWork.work_id, card.card_id, draft.id, draft.revision).slice(0, 24)}`;
+      const existingChild = getWork(db, childWorkId);
+      if (existingChild) {
+        return { tracked: true, workId: existingChild.work_id, expectedBy };
+      }
+      const childTitle =
+        draft.followUpExpectation?.topic?.trim() ||
+        (counterpartyName
+          ? `等待 ${counterpartyName} 回复：${draft.subject || existingWork.title}`
+          : `等待对方回复：${draft.subject || existingWork.title}`);
+      const childSteps = {
+        outboundFollowUp: followUpPayload,
+        ...(sourceId
+          ? {
+              watch: {
+                source: sourceId,
+                ...(threadKey ? { thread: threadKey } : {}),
+                until: expectedBy + WATCH_GRACE_AFTER_EXPECTED_MS,
+              },
+            }
+          : {}),
+        checkAt: expectedBy,
+      };
+      const childCitations = [
+        ...(draft.sourceRef ? [{ originalId: draft.sourceRef }] : []),
+        { originalId: receiptOriginalId },
+      ];
+      db.prepare(
+        `INSERT INTO work_items(
+           work_id, domain, item_kind, origin, revision, title, progress_state, progress_note, muted,
+           counterparty_id, counterparty_name, thread_key, due_at, due_text, next_check_at,
+           next_steps_json, citations_json, created_at, updated_at
+         ) VALUES(?, ?, 'awaiting_other', 'inferred', 1, ?, 'open', '已外发，等待对方回复', 0, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)`
+      ).run(
+        childWorkId,
+        card.domain,
+        childTitle,
+        counterpartyId,
+        counterpartyName,
+        threadKey,
+        expectedBy,
+        expectedBy,
+        JSON.stringify(childSteps),
+        JSON.stringify(childCitations),
+        now,
+        now
+      );
+      s.waitingOnWorkId = childWorkId;
+      s.waitingCondition = counterpartyName ? `等待 ${counterpartyName} 回复` : "等待对方回复";
+      s.checkAt = Math.min(s.checkAt ?? Number.POSITIVE_INFINITY, expectedBy);
+      saveSteps(db, existingWork, s);
+      return { tracked: true, workId: childWorkId, expectedBy };
+    }
     s.outboundFollowUp = followUpPayload;
     if (sourceId) {
       s.watch = {
@@ -160,7 +227,7 @@ export function registerOutboundFollowUp(
     }
     s.checkAt = Math.min(s.checkAt ?? Number.POSITIVE_INFINITY, expectedBy);
     db.prepare(
-      "UPDATE work_items SET item_kind='awaiting_other', counterparty_id=CASE WHEN counterparty_id='' THEN ? ELSE counterparty_id END, counterparty_name=CASE WHEN counterparty_name='' THEN ? ELSE counterparty_name END, thread_key=CASE WHEN thread_key='' THEN ? ELSE thread_key END, updated_at=? WHERE work_id=?"
+      "UPDATE work_items SET counterparty_id=CASE WHEN counterparty_id='' THEN ? ELSE counterparty_id END, counterparty_name=CASE WHEN counterparty_name='' THEN ? ELSE counterparty_name END, thread_key=CASE WHEN thread_key='' THEN ? ELSE thread_key END, updated_at=? WHERE work_id=?"
     ).run(counterpartyId, counterpartyName, threadKey, now, existingWork.work_id);
     saveSteps(db, existingWork, s);
     return { tracked: true, workId: existingWork.work_id, expectedBy };
@@ -215,10 +282,8 @@ export function registerOutboundFollowUp(
     now,
     now
   );
-  db.prepare("UPDATE work_cards SET work_id=?, work_revision=1 WHERE card_id=? AND work_id IS NULL").run(
-    dedupeWorkId,
-    card.card_id
-  );
+  // Do NOT mutate standalone work_cards.work_id (breaks sibling products & turnAuthority invariants).
+  // The origin card link is recorded in next_steps_json.outboundFollowUp.cardId above.
   return { tracked: true, workId: dedupeWorkId, expectedBy };
 }
 
@@ -420,8 +485,17 @@ export function surfaceOverdueFollowUpDrafts(store: OutboundFollowUpStore, now =
     };
     const dedupeKey = `overdue-followup:${w.work_id}:${fu.expectedBy}`;
     const citationsJson = w.citations_json || "[]";
+    const summaryText = `已于此前外发，超过预期回复时间尚未收到 ${recipientLabel} 回复，已备好轻量跟进草稿供你审阅。`;
+    const baseTurnId = `overdue_followup:${key(w.domain, w.work_id, fu.expectedBy)}`;
+    const turnId = db.prepare("SELECT 1 FROM agent_turns WHERE turn_id=?").get(baseTurnId)
+      ? baseTurnId
+      : (() => {
+          insertTurn(db, baseTurnId, w.domain, "assistant_proactive", summaryText, now, refsOf(w));
+          return baseTurnId;
+        })();
     const cardId = store.card(
       {
+        turn_id: turnId,
         work_id: w.work_id,
         work_revision: w.revision,
         domain: w.domain,
@@ -429,7 +503,7 @@ export function surfaceOverdueFollowUpDrafts(store: OutboundFollowUpStore, now =
         title: `温和跟进：${w.title}`,
         status_badge: "超期未回",
         due_label: "待跟进",
-        prepared_summary: `已于此前外发，超过预期回复时间尚未收到 ${recipientLabel} 回复，已备好轻量跟进草稿供你审阅。`,
+        prepared_summary: summaryText,
         facets_json: JSON.stringify(facets),
         initial_snap_json: JSON.stringify(facets),
         citations_json: citationsJson,
@@ -494,7 +568,7 @@ export function createManualStylePreference(
         preference_json: JSON.stringify(meta),
         valid_from: now,
         citations_json: JSON.stringify([{ sourceId }]),
-        correction_note: "owner_style_card",
+        correction_note: "",
       },
       now,
       { invalidate: false }

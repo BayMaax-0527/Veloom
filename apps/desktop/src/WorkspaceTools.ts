@@ -125,6 +125,7 @@ interface WorkspaceToolsInput {
   dataDir?: string | null;
   canvasFile?: string;
   draftsDir: string;
+  defaultOfficeDraftMode?: "propose" | "apply";
   listMcpServers: () => Promise<McpServerConfig[] | { servers: McpServerConfig[]; managedComputerUse: true }>;
   cliPlugins?: PluginManifest[];
   permissionPolicy?: PermissionPolicy;
@@ -614,6 +615,8 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       if (isPdfDocumentTool(name)) return await executePdfDocumentTool(name, args, toolBase);
       const capRes = await executeBaseCapabilityTool(name, args, {
         ...toolBase,
+        dataDir: input.dataDir,
+        isCuaKillSwitchTripped: input.isCuaKillSwitchTripped,
         localOnly: localPython,
         offlineSpeech: noNetwork,
         sessionAttachmentPaths: input.authorizedLocalPaths,
@@ -632,7 +635,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         documentScopes: input.documentScopes,
         dataDir: input.dataDir,
         draftsDir: input.draftsDir,
-        defaultOfficeDraftMode: task ? "apply" : "propose",
+        defaultOfficeDraftMode: input.defaultOfficeDraftMode ?? (task ? "apply" : "propose"),
         onDraftProposed: async () => {
           await input.onDraft();
         },
@@ -646,12 +649,14 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       if (name === "glob_project_files") {
         return await executeGlobProjectFilesTool(projectRoot, args, {
           protectedFilePatterns: input.permissionPolicy?.protectedFilePatterns,
+          dataDir: input.dataDir,
           signal: activeSignal,
         });
       }
       if (name === "veloom_git_inspect") {
         return await executeGitInspectTool(projectRoot, args, {
           protectedFilePatterns: input.permissionPolicy?.protectedFilePatterns,
+          dataDir: input.dataDir,
           signal: activeSignal,
         });
       }
@@ -666,7 +671,10 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       }
       if (name === "list_project_files") {
         const sub = await resolveProjectTarget(typeof args.subdir === "string" ? args.subdir : ".");
-        const files = await walkProjectFiles(projectRoot, sub);
+        const files = await walkProjectFiles(projectRoot, sub, 0, [], false, {
+          dataDir: input.dataDir,
+          protectedFilePatterns: input.permissionPolicy?.protectedFilePatterns,
+        });
         return {
           outputText: JSON.stringify(
             files.slice(0, 160).map((file) => ({ path: file.relativePath, size: file.size }))
@@ -701,6 +709,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         return await executeWriteProjectFileTool({
           args,
           projectRoot,
+          dataDir: input.dataDir,
           permissionPolicy: input.permissionPolicy,
           signal: activeSignal,
           resolveProjectTarget,
@@ -720,6 +729,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           name,
           args,
           projectRoot,
+          dataDir: input.dataDir,
           permissionPolicy: input.permissionPolicy,
           signal: activeSignal,
           resolveProjectTarget,
@@ -758,6 +768,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           name,
           args,
           projectRoot,
+          dataDir: input.dataDir,
           canvasFile,
           draftsDir: input.draftsDir,
           permissionPolicy: input.permissionPolicy,
@@ -780,7 +791,13 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
 
   const getExposedTools = () => {
     const base = input.workflow?.manager.getPlanMode(input.workflow.sessionId)
-      ? exposedTools.filter((item) => item.name !== SESSION_SEND_MESSAGE_TOOL_NAME)
+      ? exposedTools.filter(
+          (item) =>
+            item.name !== SESSION_SEND_MESSAGE_TOOL_NAME &&
+            item.name !== LOAD_MCP_TOOLS_NAME &&
+            !mcpBridge.hasTool(item.name) &&
+            (isAgentWorkflowTool(item.name) || !isPlanModeBlockedMutation(item.name, item))
+        )
       : exposedTools;
     if (!builtinCatalog) return [...base];
     const visible = base.filter((item) => !builtinCatalog.isDeferred(item.name));

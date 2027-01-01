@@ -115,6 +115,7 @@ export const EN_LOOMI = {
   "export.compiledDesc":
     "No daily brief existed for this date; compiled {turns} visible entries in chronological order without model rewriting.",
   "export.sensitiveTitle": "Sensitive Content Notice (isolated from exported files)",
+  "export.sensitiveAck": "I acknowledge these sensitive notices and confirm export",
   "export.redactedNotice":
     "Filtered {count} potential key/credential snippet(s); excluded from exported files.",
   "export.selectContent": "Select content to export",

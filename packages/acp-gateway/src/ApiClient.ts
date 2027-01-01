@@ -19,6 +19,7 @@ import {
   buildOpenAiUrl,
   readErrorBody,
   sanitizeApiBaseUrl,
+  setHeaderCaseInsensitive,
   usesGpt6Responses,
   type ApiChatTurnMessage,
   type ApiToolDefinition,
@@ -170,7 +171,9 @@ export async function fetchApiModels(
     });
     if (profile.protocol === "openai-compatible") {
       const headers: Record<string, string> = { ...(profile.headers ?? {}) };
-      if (profile.apiKey.trim()) headers.Authorization = `Bearer ${profile.apiKey.trim()}`;
+      if (profile.apiKey.trim()) {
+        setHeaderCaseInsensitive(headers, "Authorization", `Bearer ${profile.apiKey.trim()}`);
+      }
       const url = buildOpenAiUrl(effectiveBase, "/models");
       let res = await fetchImpl(url, { method: "GET", headers, signal: controller.signal });
       if (res.status === 404 && effectiveBase && !/\/v\d+[a-z0-9-]*$/i.test(effectiveBase)) {
@@ -229,7 +232,7 @@ export async function fetchApiModels(
     const url = new URL(buildGeminiUrl(effectiveBase, "/models"));
     const headers: Record<string, string> = { ...profile.headers };
     if (key) {
-      headers["x-goog-api-key"] = key;
+      setHeaderCaseInsensitive(headers, "x-goog-api-key", key);
     }
     const models = new Set<string>();
     const cursors = new Set<string>();

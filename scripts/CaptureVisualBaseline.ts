@@ -189,15 +189,22 @@ function comparePngBuffers(actualImg, refPath) {
     show: process.env.VELOOM_VISUAL_DISPLAY === "1",
     webPreferences: { backgroundThrottling: false },
   });
+  const failures = [];
   win.webContents.on("console-message", (event) => {
     const lvl = event.level;
     if (lvl === "error" || (typeof lvl === "number" && lvl >= 2)) {
       console.error("[showcase-console]", event.message);
+      failures.push(\`[console-error] \${event.message}\`);
     }
+  });
+  win.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL) => {
+    failures.push(\`[did-fail-load] code=\${errorCode} \${errorDescription} (\${validatedURL})\`);
+  });
+  win.webContents.on("render-process-gone", (_event, details) => {
+    failures.push(\`[render-process-gone] reason=\${details.reason} exitCode=\${details.exitCode}\`);
   });
   await win.loadFile(path.join(__dirname, "index.html"));
   const metrics = { fontScale, pixelTolerance, scenes: {}, geometryChecks: 0, pixelDiffs: {} };
-  const failures = [];
 
   for (const scene of scenes) {
     const popup = scene.startsWith("popup_");

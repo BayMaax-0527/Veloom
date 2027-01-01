@@ -315,12 +315,14 @@ export async function reviewChanges(
     const settling = getSettling(w);
     if (settling && settling.until <= io.now) {
       const freshGroupMsgs = queryNewGroupOriginalsForSettling(db, w, settling, io.now);
-      if (freshGroupMsgs.length === 0) {
+      const currentSteps = steps(w);
+      if (freshGroupMsgs.length === 0 && !currentSteps.invalidated && !currentSteps.condition) {
         // Group remained quiet during settling: clear settling & checkAt with ZERO LLM calls so runSchedule proceeds to prepareWork + publish!
         store.tx(() => {
           const live = getWork(db, w.work_id);
           if (!live || live.revision !== w.revision || !reviewable(db, live)) return;
           const ls = steps(live) as SettlingSteps;
+          if (ls.invalidated || ls.condition) return;
           delete ls.settling;
           const futureClocks = [scheduleDue(live.due_at, io.now), ls.endAt, ls.watch?.until].filter(
             (v): v is number => v != null && v > io.now

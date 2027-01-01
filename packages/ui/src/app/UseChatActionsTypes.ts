@@ -64,6 +64,7 @@ export interface UseChatActionsParams {
   setDraftModeId: React.Dispatch<React.SetStateAction<string | null>>;
   draftLoomRef: boolean;
   setDraftLoomRef: React.Dispatch<React.SetStateAction<boolean>>;
+  providerConfigs?: Partial<Record<ProviderId, ProviderConfigState>>;
   setProviderConfigs: React.Dispatch<React.SetStateAction<Partial<Record<ProviderId, ProviderConfigState>>>>;
   setLoadingConfig: React.Dispatch<React.SetStateAction<boolean>>;
   hasNativeCompactCommand: boolean;

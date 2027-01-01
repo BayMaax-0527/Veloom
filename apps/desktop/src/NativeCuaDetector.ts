@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type * as acp from "@agentclientprotocol/sdk";
 import { COMPUTER_USE_PLUGIN_ID, type ComputerUseRoutePolicy } from "@veloom/shared/ComputerUseTypes.js";
-import { isPluginCompatibleWithEngine } from "@veloom/shared/Types.js";
 import { modelSupportsVision } from "@veloom/shared/ModelRegistry.js";
 import { writeStateJson } from "@veloom/shared/StateFiles.js";
+import { isPluginCompatibleWithEngine } from "@veloom/shared/Types.js";
 import { resolveSafeSpawnCommand } from "@veloom/shared/WinFsHelpers.js";
 import { ensureComputerUseApprovalBridge } from "./ComputerUseApprovalBridge.js";
 import {
@@ -15,7 +15,7 @@ import {
   readComputerUsePolicy,
 } from "./ComputerUseRuntime.js";
 import type { MainRuntime } from "./MainRuntime.js";
-import { collectOfficialKeysFromNames, CAP_COMPUTER_USE } from "./StdioMcpPathResolver.js";
+import { CAP_COMPUTER_USE, collectOfficialKeysFromNames } from "./StdioMcpPathResolver.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -314,6 +314,7 @@ export async function resolveAcpExtraMcpServersWithCua(params: {
     });
     if (decision.inject && cuaPlugin) {
       const bridge = await ensureComputerUseApprovalBridge(rt);
+      const sessionTokens = bridge.issueSessionTokens(sessionId);
       const visionEnabled = evaluateAcpVisionSupport({
         promptCapabilities: agentCapabilities?.promptCapabilities,
         modelId,
@@ -323,7 +324,9 @@ export async function resolveAcpExtraMcpServersWithCua(params: {
         sessionId,
         visionEnabled,
         bridgeEndpoint: bridge.endpoint,
-        bridgeToken: bridge.token,
+        bridgeToken: sessionTokens.controlToken,
+        observerToken: sessionTokens.observerToken,
+        requireFallbackConfirm: Boolean(rt.cuaKillSwitchTrippedSessions?.has(sessionId)),
         customCliPath:
           typeof cuaPlugin.settings?.cliCommand === "string" ? cuaPlugin.settings.cliCommand : undefined,
       });

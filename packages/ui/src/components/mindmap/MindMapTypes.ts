@@ -1,16 +1,17 @@
-import { t, type I18nKey } from "@veloom/shared/I18n.js";
-import type React from "react";
-import { createContext } from "react";
-import { AlignHorizontalSpaceAround, GitFork, ListTree, Network, Rows3 } from "lucide-react";
+import type { CanvasDraftRecord, SearchLocation } from "@veloom/shared";
+import { type I18nKey, t } from "@veloom/shared/I18n.js";
 import {
   collectBranchIds,
-  serializeMindMapToPlaybook,
   type MindMapDocument,
   type MindMapLayout,
   type MindMapNode,
   type MindMapRef,
+  serializeMindMapToPlaybook,
 } from "@veloom/shared/Mindmap.js";
-import type { CanvasDraftRecord, SearchLocation } from "@veloom/shared";
+import { basenameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
+import { AlignHorizontalSpaceAround, GitFork, ListTree, Network, Rows3 } from "lucide-react";
+import type React from "react";
+import { createContext } from "react";
 import type { AutoSaveScope } from "../AutoSaveRegistry.js";
 import type { DocumentAiStatus } from "../DocumentAiStatusCapsule.js";
 import type { MindMapBox } from "./Layout.js";
@@ -155,7 +156,7 @@ export function getNodeFileRefs(node: MindMapNode): MindMapRef[] {
   };
   if (node.filePath?.trim()) {
     const target = node.filePath.trim();
-    pushRef({ kind: "file", label: target.split("/").pop() || target, target });
+    pushRef({ kind: "file", label: basenameWorkspacePath(target) || target, target });
   }
   for (const ref of node.refs ?? []) {
     if (ref.kind === "file" || ref.kind === "loom_note") {

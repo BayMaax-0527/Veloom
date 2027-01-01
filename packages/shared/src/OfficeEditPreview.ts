@@ -54,7 +54,8 @@ export async function officeEditPreview(path: string, ops: (XlsxEditOp | DocxEdi
   }
   const sheets = new Map<string, WorksheetCells>();
   const sheetOrigin = new Map<string, string>();
-  const rowShiftedSheets = new Set<string>();
+  const shiftedSheets = new Set<string>();
+  const deletedSheets = new Set<string>();
   const stagedCells = new Map<string, string>();
   let totalChars = 0;
   let processed = 0;
@@ -67,7 +68,8 @@ export async function officeEditPreview(path: string, ops: (XlsxEditOp | DocxEdi
       break;
     }
     processed += 1;
-    const rawSheet = ("sheet" in op && op.sheet) || book?.sheets[0]?.name || "首个工作表";
+    const defaultSheet = book?.sheets.find((s) => !deletedSheets.has(s.name))?.name || "首个工作表";
+    const rawSheet = ("sheet" in op && op.sheet) || defaultSheet;
     const originalSheetName = sheetOrigin.get(rawSheet) ?? rawSheet;
     let line = "";
     switch (op.op) {
@@ -79,8 +81,8 @@ export async function officeEditPreview(path: string, ops: (XlsxEditOp | DocxEdi
         const stageKey = `${rawSheet}!${address}`;
         if (stagedCells.has(stageKey)) {
           previous = stagedCells.get(stageKey)!;
-        } else if (rowShiftedSheets.has(rawSheet)) {
-          previous = "受前序行变更影响，原值未预览";
+        } else if (shiftedSheets.has(rawSheet)) {
+          previous = "受前序行列变更影响，原值未预览";
         } else {
           try {
             const part = book?.sheets.find((s) => s.name === originalSheetName);
@@ -113,7 +115,7 @@ export async function officeEditPreview(path: string, ops: (XlsxEditOp | DocxEdi
       }
       case "insert_rows": {
         const count = Array.isArray(op.rows) ? op.rows.length : Number(op.count ?? 1);
-        rowShiftedSheets.add(rawSheet);
+        shiftedSheets.add(rawSheet);
         for (const key of Array.from(stagedCells.keys())) {
           if (key.startsWith(`${rawSheet}!`)) stagedCells.delete(key);
         }
@@ -130,19 +132,36 @@ export async function officeEditPreview(path: string, ops: (XlsxEditOp | DocxEdi
         line = rawSheet + " · 追加 " + (op.rows?.length ?? 0) + " 行 " + clip(JSON.stringify(op.rows?.[0]));
         break;
       case "delete_rows":
-        rowShiftedSheets.add(rawSheet);
+        shiftedSheets.add(rawSheet);
         for (const key of Array.from(stagedCells.keys())) {
           if (key.startsWith(`${rawSheet}!`)) stagedCells.delete(key);
         }
         line = rawSheet + " · 从第 " + op.startRow + " 行删除 " + (op.count ?? 1) + " 行";
         break;
-      case "delete_sheet":
+      case "delete_sheet": {
+        const targetSheet = String(op.sheet ?? op.name ?? "");
+        if (targetSheet) {
+          deletedSheets.add(sheetOrigin.get(targetSheet) ?? targetSheet);
+          shiftedSheets.delete(targetSheet);
+          for (const key of Array.from(stagedCells.keys())) {
+            if (key.startsWith(`${targetSheet}!`)) stagedCells.delete(key);
+          }
+        }
         line = "删除工作表 " + clip(op.sheet ?? op.name);
         break;
+      }
       case "insert_cols":
+        shiftedSheets.add(rawSheet);
+        for (const key of Array.from(stagedCells.keys())) {
+          if (key.startsWith(`${rawSheet}!`)) stagedCells.delete(key);
+        }
         line = rawSheet + " · 第 " + op.beforeCol + " 列前插入 " + (op.count ?? 1) + " 列";
         break;
       case "delete_cols":
+        shiftedSheets.add(rawSheet);
+        for (const key of Array.from(stagedCells.keys())) {
+          if (key.startsWith(`${rawSheet}!`)) stagedCells.delete(key);
+        }
         line = rawSheet + " · 从第 " + op.startCol + " 列删除 " + (op.count ?? 1) + " 列";
         break;
       case "add_sheet":
@@ -153,7 +172,7 @@ export async function officeEditPreview(path: string, ops: (XlsxEditOp | DocxEdi
         const toName = String(op.newName ?? op.to ?? "");
         if (toName) {
           sheetOrigin.set(toName, sheetOrigin.get(fromName) ?? fromName);
-          if (rowShiftedSheets.has(fromName)) rowShiftedSheets.add(toName);
+          if (shiftedSheets.has(fromName)) shiftedSheets.add(toName);
         }
         line = "工作表 " + fromName + " → " + clip(toName);
         break;

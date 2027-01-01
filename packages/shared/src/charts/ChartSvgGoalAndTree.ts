@@ -207,7 +207,8 @@ export function renderGoalAndTreeChartBody(
   const progressItems = data.rows.map((rawRow, idx) => {
     const label = chartCategoryLabel(rawRow[definition.xField]);
     const curRaw = rawRow[primaryY.field] ?? null;
-    const curVal = chartPlotNumber(curRaw) ?? 0;
+    const isPctString = typeof curRaw === "string" && curRaw.trim().endsWith("%");
+    const rawCurVal = chartPlotNumber(curRaw) ?? 0;
     const targetRaw = targetYField ? (rawRow[targetYField.field] ?? null) : null;
     const explicitTarget =
       targetRaw !== null
@@ -215,17 +216,28 @@ export function renderGoalAndTreeChartBody(
         : definition.targetValue !== undefined
           ? definition.targetValue
           : isPctField
-            ? Math.abs(curVal) > 1.5
-              ? 100
-              : 1
+            ? 1
             : 100;
     const safeTarget = explicitTarget > 0 ? explicitTarget : 1;
+    const scaleRawNumericPct =
+      isPctField &&
+      !isPctString &&
+      targetRaw === null &&
+      definition.targetValue === undefined &&
+      Math.abs(rawCurVal) > 1.5;
+    const curVal = scaleRawNumericPct ? rawCurVal / 100 : rawCurVal;
+    const formatCurAsPct = isPctField && (isPctString || scaleRawNumericPct || safeTarget <= 1.5);
+    const formatTargetAsPct = isPctField && safeTarget <= 1.5;
     const ratio = Math.max(0, curVal / safeTarget);
     const pctDisplay = chartRichNumberFormat(ratio, 1, "percent");
-    const curFormatted = chartRichNumberFormat(curRaw, precision, isPctField ? "percent" : "number") + unit;
+    const curFormatted =
+      chartRichNumberFormat(
+        scaleRawNumericPct ? curVal : curRaw,
+        precision,
+        formatCurAsPct ? "percent" : "number"
+      ) + unit;
     const targetFormatted =
-      chartRichNumberFormat(safeTarget, precision, isPctField && safeTarget <= 1 ? "percent" : "number") +
-      unit;
+      chartRichNumberFormat(safeTarget, precision, formatTargetAsPct ? "percent" : "number") + unit;
     const col = chartSchemeColor(colorMap[label] ?? palette[idx % palette.length]!, scheme);
     return {
       idx,

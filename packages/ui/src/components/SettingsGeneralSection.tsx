@@ -17,6 +17,18 @@ import { formatIpcError } from "../app/ErrorMessages.js";
 import { syncDocumentLocale, useT } from "../app/UseLocale.js";
 import { formatAcceleratorLabel, isMacPlatform } from "./LoomiShortcut.js";
 
+function isLinuxPlatform(): boolean {
+  if (typeof navigator !== "undefined") {
+    const uaData = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData;
+    const platform = navigator.platform || uaData?.platform || "";
+    if (platform) return /linux|x11/i.test(platform);
+    const ua = navigator.userAgent || "";
+    if (/linux|x11/i.test(ua)) return true;
+    return false;
+  }
+  return typeof process !== "undefined" && process.platform === "linux";
+}
+
 interface SettingsGeneralSectionProps {
   themePreference: ThemePreference;
   onChangeThemePreference: (theme: ThemePreference) => void;
@@ -52,6 +64,7 @@ export function SettingsGeneralSection({
 }: SettingsGeneralSectionProps) {
   const { t } = useT();
   const mac = isMacPlatform();
+  const isLinux = isLinuxPlatform();
   const loomiName = getLoomiDisplayName(preferences.loomiAppearance);
   const loomiShortcutLabel = formatAcceleratorLabel(preferences.globalShortcut, mac);
   const shortcutCheatsheet = buildShortcutCheatsheet(loomiName, loomiShortcutLabel, mac, t);
@@ -164,7 +177,7 @@ export function SettingsGeneralSection({
             </div>
           </div>
 
-          <div className="vl-settings-row">
+          <div className="vl-settings-row" data-setting-id="general-theme">
             <div>
               <div className="vl-setting-label">{t("settings.general.themeLabel")}</div>
             </div>
@@ -202,7 +215,7 @@ export function SettingsGeneralSection({
             </div>
           </div>
 
-          <div className="vl-settings-row">
+          <div className="vl-settings-row" data-setting-id="general-font">
             <div>
               <div className="vl-setting-label">{t("settings.general.contentFont")}</div>
               <p>{t("settings.general.contentFontDesc")}</p>
@@ -251,7 +264,7 @@ export function SettingsGeneralSection({
           <h3>{t("settings.general.windowGroup")}</h3>
         </header>
         <div className="vl-settings-list">
-          <div className="vl-settings-row">
+          <div className="vl-settings-row" data-setting-id="general-window">
             <div>
               <div className="vl-setting-label">{t("settings.general.closeBehavior")}</div>
               <p>
@@ -282,22 +295,24 @@ export function SettingsGeneralSection({
             </div>
           </div>
 
-          <div className="vl-settings-row">
-            <div>
-              <div className="vl-setting-label">{t("settings.general.openAtLogin")}</div>
-              <p>{t("settings.general.openAtLoginDesc")}</p>
+          {!isLinux && (
+            <div className="vl-settings-row">
+              <div>
+                <div className="vl-setting-label">{t("settings.general.openAtLogin")}</div>
+                <p>{t("settings.general.openAtLoginDesc")}</p>
+              </div>
+              <Switch.Root
+                className="switch-root"
+                aria-label={t("settings.general.openAtLogin")}
+                checked={preferences.openAtLogin}
+                onCheckedChange={(checked) => void applyPreferences({ openAtLogin: checked })}
+              >
+                <Switch.Thumb className="switch-thumb" />
+              </Switch.Root>
             </div>
-            <Switch.Root
-              className="switch-root"
-              aria-label={t("settings.general.openAtLogin")}
-              checked={preferences.openAtLogin}
-              onCheckedChange={(checked) => void applyPreferences({ openAtLogin: checked })}
-            >
-              <Switch.Thumb className="switch-thumb" />
-            </Switch.Root>
-          </div>
+          )}
 
-          <div className="vl-settings-row">
+          <div className="vl-settings-row" data-setting-id="general-shortcuts">
             <div>
               <div className="vl-setting-label">{t("settings.general.enterKey")}</div>
               <p>
@@ -357,7 +372,7 @@ export function SettingsGeneralSection({
           </details>
 
           {onReopenOnboarding && (
-            <div className="vl-settings-row">
+            <div className="vl-settings-row" data-setting-id="general-onboarding">
               <div>
                 <div className="vl-setting-label">{t("settings.general.onboardingTitle")}</div>
                 <p>{t("settings.general.onboardingDesc", { loomiName })}</p>

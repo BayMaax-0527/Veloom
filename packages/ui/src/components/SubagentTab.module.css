@@ -46,7 +46,7 @@
   }
 
   .lineageSep {
-    color: var(--vl-caption);
+    color: var(--vl-muted);
     flex-shrink: 0;
   }
 
@@ -71,7 +71,7 @@
   }
 
   .lineageDot {
-    color: var(--vl-caption);
+    color: var(--vl-muted);
     font-size: var(--vl-text-xs);
     flex-shrink: 0;
   }

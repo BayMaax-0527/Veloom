@@ -46,6 +46,7 @@ type Entry = Omit<DeliveryReceipt, "detail"> & {
   calendarEventId?: string;
   calendarTimezone?: string;
   calendarRange?: { startIso: string; endIso: string };
+  namespace?: Namespace;
 };
 
 export type MaterialResolver = (item: DeliverySelection) => DeliveryMaterial;
@@ -155,14 +156,16 @@ const JOURNAL_TEXT: Record<
   },
 };
 
-function publicEntry(e: Entry, locale: LocaleCode): DeliveryReceipt {
+function publicEntry(e: Entry, locale: LocaleCode, statusOverride?: DeliveryStatus): DeliveryReceipt {
   const msgs = JOURNAL_TEXT[locale];
-  const { ticket, item, kind, status, notBefore, expiresAt, updatedAt, proof } = e;
+  const { ticket, item, kind, notBefore, expiresAt, updatedAt, proof, namespace } = e;
+  const status = statusOverride ?? e.status;
   return {
     ticket,
     item,
     kind,
     status,
+    ...(namespace ? { namespace } : {}),
     notBefore,
     expiresAt,
     updatedAt,
@@ -345,8 +348,19 @@ export class ActionJournal<TNamespace extends Namespace = Namespace> {
     for (const entry of this.rows(
       "WHERE json_extract(data,'$.submitted')=1 OR json_extract(data,'$.status') IN ('attempting','unknown','accepted','verified')"
     )) {
-      for (const id of deliveryKeys(entry.action, hash(entry.output, entry.destination), this.locale)) {
-        result.add(id);
+      const [actionGuard, copyGuard] = deliveryKeys(
+        entry.action,
+        hash(entry.output, entry.destination),
+        this.locale
+      );
+      result.add(actionGuard);
+      // Standing mail mandates allow identical template copy across distinct explicit windows;
+      // only the occurrence-specific action guard is exported so restore never blocks future runs.
+      const isMandateMail = Boolean(
+        entry.item?.id?.startsWith("mandate:") && !entry.calendar && !entry.plugin
+      );
+      if (!isMandateMail) {
+        result.add(copyGuard);
       }
     }
     for (const row of this.db
@@ -355,6 +369,51 @@ export class ActionJournal<TNamespace extends Namespace = Namespace> {
       result.add(String(row.ticket).slice(6));
     }
     return [...result].sort();
+  }
+
+  private resolveEntryNamespace(e: Entry): Namespace | undefined {
+    if (e.namespace) return e.namespace;
+    if (this.history && e.source) {
+      try {
+        const row = this.history
+          .prepare("SELECT domain FROM sources_cursor WHERE source_id=? LIMIT 1")
+          .get<{ domain?: string }>(e.source);
+        if (typeof row?.domain === "string" && row.domain.trim()) return row.domain.trim();
+      } catch {
+        // Ignore lookup failures on closed or incompatible history handle
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Genuine read-only receipt inspection: NEVER calls `material()`, NEVER mutates any row to
+   * `"changed"` or compacts/deletes entries, and enforces optional namespace scoping.
+   */
+  listReceipts(options?: {
+    namespace?: Namespace;
+    allowedNamespaces?: ReadonlySet<string> | readonly string[];
+  }): DeliveryReceipt[] {
+    const allowedSet =
+      options?.allowedNamespaces !== undefined
+        ? options.allowedNamespaces instanceof Set
+          ? options.allowedNamespaces
+          : new Set(options.allowedNamespaces)
+        : undefined;
+    const nowMs = this.now();
+    const rows = this.rows(
+      "WHERE json_extract(data,'$.status') IS NOT NULL ORDER BY json_extract(data,'$.status') IN ('authorized','attempting') DESC,json_extract(data,'$.updatedAt') DESC,rowid DESC LIMIT 1024"
+    );
+    const out: DeliveryReceipt[] = [];
+    for (const entry of rows) {
+      const ns = this.resolveEntryNamespace(entry);
+      if (allowedSet && (!ns || !allowedSet.has(ns))) continue;
+      if (options?.namespace !== undefined && ns !== options.namespace) continue;
+      const isExpiredNow = active(entry) && !entry.submitted && nowMs >= date(entry.expiresAt);
+      const effectiveEntry = ns && !entry.namespace ? { ...entry, namespace: ns } : entry;
+      out.push(publicEntry(effectiveEntry, this.locale, isExpiredNow ? "expired" : undefined));
+    }
+    return out;
   }
 
   importGuards(guards: readonly string[]): void {
@@ -370,11 +429,19 @@ export class ActionJournal<TNamespace extends Namespace = Namespace> {
 
   private available(m: DeliveryMaterial, material: MaterialResolver): void {
     const msgs = JOURNAL_TEXT[this.locale];
-    const guards = deliveryKeys(m.action, hash(m.output, m.destination), this.locale);
-    guards.push(hash("prior-unresolved", m.destination));
+    const [actionGuard, copyGuard] = deliveryKeys(m.action, hash(m.output, m.destination), this.locale);
+    const isActiveMandateMail = Boolean(
+      m.item.id.startsWith("mandate:") &&
+        m.standaloneMail &&
+        this.mandates.active(this.now()).some((v) => "mandate:" + v.id === m.item.id)
+    );
+    const guards = isActiveMandateMail
+      ? [actionGuard, hash("prior-unresolved", m.destination)]
+      : [actionGuard, copyGuard, hash("prior-unresolved", m.destination)];
+    const placeholders = guards.map(() => "?").join(",");
     check(
       !this.db
-        .prepare("SELECT 1 FROM actions WHERE ticket IN (?,?,?) LIMIT 1")
+        .prepare(`SELECT 1 FROM actions WHERE ticket IN (${placeholders}) LIMIT 1`)
         .get(...guards.map((k) => "guard:" + k)),
       msgs.duplicate
     );
@@ -461,6 +528,9 @@ export class ActionJournal<TNamespace extends Namespace = Namespace> {
   ): ActionJournalResult {
     const msgs = JOURNAL_TEXT[this.locale];
     return this.transaction(() => {
+      if (command.op === "list" && command.revalidate === false) {
+        return { list: this.listReceipts() };
+      }
       if (command.op === "list" || command.op === "invalidate") {
         if (command.op === "invalidate") {
           this.mandates.invalidate();
@@ -472,10 +542,11 @@ export class ActionJournal<TNamespace extends Namespace = Namespace> {
         this.db.exec(
           "DELETE FROM actions WHERE ticket IN (SELECT ticket FROM actions WHERE json_extract(data,'$.status') IN ('expired','changed','revoked','rejected') AND json_extract(data,'$.submitted') IS NOT 1 ORDER BY rowid DESC LIMIT -1 OFFSET 128)"
         );
-        // Once final, the duplicate guard needs neither account nor submission tokens.
+        // Once final, the duplicate guard needs neither account nor submission tokens,
+        // but retains minimal { status, action } so ActionMandates.delivery() stays accurate.
         this.db
           .prepare(
-            "UPDATE actions SET data=json_object('action',json_extract(data,'$.action'),'destination',json_extract(data,'$.destination'),'output',json_extract(data,'$.output'),'submitted',1) WHERE json_extract(data,'$.status') IN ('verified','rejected') AND json_extract(data,'$.submitted')=1 AND json_extract(data,'$.updatedAt')<?"
+            "UPDATE actions SET data=json_object('status',json_extract(data,'$.status'),'action',json_extract(data,'$.action'),'destination',json_extract(data,'$.destination'),'output',json_extract(data,'$.output'),'submitted',1) WHERE json_extract(data,'$.status') IN ('verified','rejected') AND json_extract(data,'$.submitted')=1 AND json_extract(data,'$.updatedAt')<?"
           )
           .run(receiptCutoff(this.now()));
         const rows = this.rows(
@@ -496,11 +567,25 @@ export class ActionJournal<TNamespace extends Namespace = Namespace> {
         const sources = Array.from(new Set([m.source, ...m.refs.map((r) => r.source)]));
         const sent = m.mail?.sentSource ?? m.standaloneMail?.sentSource;
         if (sent && !sources.includes(sent)) sources.push(sent);
+        let namespace: Namespace | undefined;
+        if (this.history && m.source) {
+          try {
+            const nsRow = this.history
+              .prepare("SELECT domain FROM sources_cursor WHERE source_id=? LIMIT 1")
+              .get<{ domain?: string }>(m.source);
+            if (typeof nsRow?.domain === "string" && nsRow.domain.trim()) {
+              namespace = nsRow.domain.trim();
+            }
+          } catch {
+            // Optional namespace tag
+          }
+        }
         return this.set(
           {
             ticket: randomUUID(),
             item: m.item,
             kind: m.kind,
+            ...(namespace ? { namespace } : {}),
             ...window,
             updatedAt: iso(this.now()),
             status: "authorized",

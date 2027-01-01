@@ -1,5 +1,6 @@
 import type { CanvasDraftRecord, DocumentCompareWordSpan, OfficeDraftDiffRow } from "@veloom/shared";
 import { isMarkdownExt } from "@veloom/shared/AttachmentTypes.js";
+import { basenameWorkspacePath, relativeWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import { Check, Columns2, ExternalLink, Rows2 } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -14,6 +15,8 @@ export interface RightDraftCardProps {
   projectRoot: string | null;
   layout: DraftDiffLayout;
   focused?: boolean;
+  /** True when a sibling draft targeting the same file is currently applying or rejecting. */
+  fileBusy?: boolean;
   onToggleLayout: () => void;
   onOpenFile: (filePath: string) => void;
   onApplyDraft: (draft: CanvasDraftRecord) => Promise<void>;
@@ -21,13 +24,12 @@ export interface RightDraftCardProps {
 }
 
 function formatFriendlyPath(draft: CanvasDraftRecord, projectRoot: string | null): string {
-  const rawPath = draft.filePath?.replace(/\\/g, "/") ?? "";
-  const cleanRoot = projectRoot?.replace(/\\/g, "/").replace(/\/+$/, "") ?? "";
-  const rootPrefix = cleanRoot ? `${cleanRoot}/` : "";
-  if (rawPath && rootPrefix && rawPath.startsWith(rootPrefix)) {
-    return rawPath.slice(rootPrefix.length).replace(/^\/+/, "") || rawPath.split("/").pop() || draft.targetId;
+  const rawPath = draft.filePath ?? "";
+  if (rawPath && projectRoot) {
+    const rel = relativeWorkspacePath(rawPath, projectRoot);
+    if (rel !== null) return rel || basenameWorkspacePath(rawPath) || draft.targetId;
   }
-  if (rawPath) return rawPath.split("/").filter(Boolean).pop() || draft.targetId;
+  if (rawPath) return basenameWorkspacePath(rawPath) || draft.targetId;
   return draft.targetId;
 }
 
@@ -120,6 +122,7 @@ export function RightDraftCard({
   projectRoot,
   layout,
   focused = false,
+  fileBusy = false,
   onToggleLayout,
   onOpenFile,
   onApplyDraft,
@@ -128,6 +131,7 @@ export function RightDraftCard({
   const { t } = useT();
   const cardRef = useRef<HTMLDivElement | null>(null);
   const [busy, setBusy] = useState<"apply" | "reject" | null>(null);
+  const isLocked = busy !== null || fileBusy;
 
   useEffect(() => {
     if (focused) {
@@ -170,7 +174,7 @@ export function RightDraftCard({
       : t("dr.git.aiDraft");
 
   const handleApply = async () => {
-    if (busy) return;
+    if (isLocked) return;
     setBusy("apply");
     try {
       await onApplyDraft(draft);
@@ -180,7 +184,7 @@ export function RightDraftCard({
   };
 
   const handleReject = async () => {
-    if (busy) return;
+    if (isLocked) return;
     setBusy("reject");
     try {
       await onRejectDraft(draft.draftId);
@@ -299,7 +303,7 @@ export function RightDraftCard({
         <button
           type="button"
           className="vl-modal-text-btn is-danger vl-rev-btn-reject"
-          disabled={busy !== null}
+          disabled={isLocked}
           onClick={() => void handleReject()}
         >
           {t("dr.git.rejectDraft")}
@@ -308,7 +312,7 @@ export function RightDraftCard({
           <button
             type="button"
             className="vl-modal-pill-btn is-primary vl-rev-btn-accept"
-            disabled={busy !== null}
+            disabled={isLocked}
             onClick={() => void handleApply()}
           >
             <Check size={12} />
@@ -319,7 +323,7 @@ export function RightDraftCard({
           <button
             type="button"
             className="vl-modal-pill-btn"
-            disabled={busy !== null}
+            disabled={isLocked}
             onClick={() => onOpenFile(draft.filePath)}
           >
             <ExternalLink size={12} />

@@ -126,7 +126,21 @@ export function verifyReleaseReadiness(options: ReleasePreflightOptions = {}): R
       if (strict) errors.push(msg);
       else warnings.push(msg);
     }
+    const helperEntitlementsPath = join(repoRoot, "apps/desktop/build/entitlements.mac.helper.plist");
+    if (!existsSync(helperEntitlementsPath)) {
+      const msg = `Missing macOS non-TCC helper entitlements file: ${helperEntitlementsPath}`;
+      if (strict) errors.push(msg);
+      else warnings.push(msg);
+    }
     signedReady = hasNonEmpty(env, "APPLE_SIGNING_IDENTITY");
+    const hasCscLink = hasNonEmpty(env, "CSC_LINK");
+    const hasCscPassword = hasNonEmpty(env, "CSC_KEY_PASSWORD");
+    if (hasCscLink && !hasCscPassword) {
+      errors.push("macOS CSC_LINK requires paired CSC_KEY_PASSWORD");
+    }
+    if (strict && hasNonEmpty(env, "CI") && (!hasCscLink || !hasCscPassword)) {
+      errors.push("Strict macOS CI signing requires CSC_LINK and CSC_KEY_PASSWORD");
+    }
 
     const hasAppleIdNotary =
       hasNonEmpty(env, "APPLE_ID") &&
@@ -173,7 +187,11 @@ export function verifyReleaseReadiness(options: ReleasePreflightOptions = {}): R
   } else {
     signedReady = hasNonEmpty(env, "GPG_SIGNING_KEY");
     if (!signedReady) {
-      warnings.push("Linux package signing key (GPG_SIGNING_KEY) is optional and not set");
+      if (strict) {
+        errors.push("Strict Linux release requires GPG_SIGNING_KEY");
+      } else {
+        warnings.push("Linux package signing key (GPG_SIGNING_KEY) is optional and not set");
+      }
     }
   }
 

@@ -34,7 +34,7 @@ export function registerComputerUseIpc(rt: MainRuntime): void {
     async (): Promise<ComputerUseStatusSnapshot> => {
       invalidateComputerUseDetectionCache();
       const ks = getComputerUseKillSwitch(rt);
-      return getComputerUseStatus(rt, Boolean(ks?.isActive()));
+      return getComputerUseStatus(rt, Boolean(ks?.isActive()), ks?.getShortcutStatus());
     },
     { argsSchema: z.tuple([]) }
   );
@@ -49,7 +49,7 @@ export function registerComputerUseIpc(rt: MainRuntime): void {
         await closeAllLiveSessions(rt, { preserveActiveTurns: true }).catch(() => {});
       }
       const ks = getComputerUseKillSwitch(rt);
-      const status = await getComputerUseStatus(rt, Boolean(ks?.isActive()));
+      const status = await getComputerUseStatus(rt, Boolean(ks?.isActive()), ks?.getShortcutStatus());
       return { ok: res.ok && Boolean(status.cliPath && status.versionOk), status, error: res.error };
     },
     { argsSchema: z.tuple([]) }
@@ -111,7 +111,7 @@ export function registerComputerUseIpc(rt: MainRuntime): void {
       await setComputerUseRoutePolicy(rt.dataDir, routePolicy);
       await closeAllLiveSessions(rt, { preserveActiveTurns: true }).catch(() => {});
       const ks = getComputerUseKillSwitch(rt);
-      return getComputerUseStatus(rt, Boolean(ks?.isActive()));
+      return getComputerUseStatus(rt, Boolean(ks?.isActive()), ks?.getShortcutStatus());
     },
     { argsSchema: z.tuple([z.enum(["auto", "direct_only", "force_inject"])]) }
   );
@@ -123,7 +123,7 @@ export function registerComputerUseIpc(rt: MainRuntime): void {
       // Clear in-memory approvals, top-bar grants, and active CUA MCP sessions immediately.
       await clearComputerUseAppGrantState(rt, appKey);
       const ks = getComputerUseKillSwitch(rt);
-      return getComputerUseStatus(rt, Boolean(ks?.isActive()));
+      return getComputerUseStatus(rt, Boolean(ks?.isActive()), ks?.getShortcutStatus());
     },
     { argsSchema: z.tuple([z.string().trim().min(1).max(256)]) }
   );

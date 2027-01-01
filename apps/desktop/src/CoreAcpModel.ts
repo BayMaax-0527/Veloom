@@ -1,23 +1,27 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  assertAllowedCliProvider,
-  BLOCKED_CLAUDE_POLICY_REASON,
-  findBlockedConfigModel,
-} from "@veloom/shared/BlockedProviders.js";
-import { extractStructuredJson, isContextOverflowError } from "@veloom/shared/LlmResilience.js";
-import { AcpGatewaySession } from "@veloom/acp-gateway";
+import { AcpGatewaySession, extractProviderConfigState } from "@veloom/acp-gateway";
 import {
   check,
   type ModelResponse,
   matchesReportedModel,
   type Request,
 } from "@veloom/context-loom/core/Contracts.js";
-import type { CompiledOutputContract } from "@veloom/shared/JsonSchemaTargets.js";
 import type { ProviderConfigState, ProviderInfo, UsageInfo } from "@veloom/shared";
+import {
+  assertAllowedCliProvider,
+  BLOCKED_CLAUDE_POLICY_REASON,
+  findBlockedConfigModel,
+} from "@veloom/shared/BlockedProviders.js";
+import type { CompiledOutputContract } from "@veloom/shared/JsonSchemaTargets.js";
+import { extractStructuredJson, isContextOverflowError } from "@veloom/shared/LlmResilience.js";
 import { extractAcpPromptUsage } from "./AcpPromptUsage.js";
 import type { CoreRoute } from "./CoreProvider.js";
-import { engineSpawnEnv, type MainRuntime } from "./MainRuntime.js";
+import { isPermissiveAcpMode, selectPlanSafeAcpMode } from "./MainAcpConfig.js";
+import type { MainRuntime } from "./MainRuntime.js";
+import { prepareScopedAcpProviderLaunch } from "./MainRuntimeEnv.js";
+import { isUnsolicitedReadOnlyModeViolation } from "./SubagentAcpRunner.js";
 
 export type CoreCharge = { amount: number; currency: string };
 export type CoreUsageReceipt = (response: ModelResponse, charge: CoreCharge | null) => void;
@@ -102,26 +106,74 @@ interface PooledAcpClient {
   onToolAttempt?: () => void;
   onUsageUpdate?: (usage: UsageInfo) => void;
   onBlockedModel?: (modelId: string) => void;
+  onModeUpdate?: (modeId: string) => void;
+  onConfigUpdate?: (configOptions: Parameters<typeof extractProviderConfigState>[1]) => void;
 }
 
 const runtimePools = new WeakMap<object, Map<string, PooledAcpClient>>();
-const sandboxInitialized = new Set<string>();
+const runtimeSandboxDirs = new WeakMap<object, string>();
 
-async function ensureIsolatedSandbox(dataDir: string): Promise<string> {
-  const sandboxDir = join(dataDir, "loom-acp-sandbox");
-  if (!sandboxInitialized.has(sandboxDir)) {
-    await mkdir(sandboxDir, { recursive: true });
-    await Promise.all([
-      writeFile(join(sandboxDir, ".mcp.json"), '{"mcpServers":{}}\n', "utf8").catch(() => {}),
-      writeFile(
-        join(sandboxDir, "AGENTS.md"),
-        "# Loom Isolated Inference Sandbox\nDo not invoke tools or external commands. Output only the requested text/JSON.\n",
-        "utf8"
-      ).catch(() => {}),
-    ]);
-    sandboxInitialized.add(sandboxDir);
+async function ensureIsolatedSandbox(rt: MainRuntime): Promise<string> {
+  const existing = runtimeSandboxDirs.get(rt);
+  if (existing) {
+    try {
+      await access(existing);
+      return existing;
+    } catch {
+      runtimeSandboxDirs.delete(rt);
+    }
   }
+  const sandboxDir = await mkdtemp(join(tmpdir(), "vl-loom-acp-"));
+  await chmod(sandboxDir, 0o700).catch(() => {});
+  await Promise.all([
+    mkdir(sandboxDir, { recursive: true }),
+    writeFile(join(sandboxDir, ".mcp.json"), '{"mcpServers":{}}\n', "utf8").catch(() => {}),
+    writeFile(
+      join(sandboxDir, "AGENTS.md"),
+      "# Loom Isolated Inference Sandbox\nDo not invoke tools or external commands. Output only the requested text/JSON.\n",
+      "utf8"
+    ).catch(() => {}),
+  ]);
+  runtimeSandboxDirs.set(rt, sandboxDir);
   return sandboxDir;
+}
+
+function applyCoreDenyAllOpenCodeOverrides(
+  providerId: string,
+  env: Record<string, string | undefined>
+): Record<string, string | undefined> {
+  const lower = providerId.trim().toLowerCase();
+  if (lower !== "opencode" && !lower.startsWith("opencode-")) return env;
+  const denyAllRule = { action: "*", resource: "*", effect: "deny" as const };
+  const denyAllObj = {
+    "*": "deny",
+    bash: "deny",
+    read: "deny",
+    edit: "deny",
+    external_directory: "deny",
+  };
+  let existingConfig: Record<string, unknown> = {};
+  if (env.OPENCODE_CONFIG_CONTENT) {
+    try {
+      const parsed = JSON.parse(env.OPENCODE_CONFIG_CONTENT) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        existingConfig = { ...(parsed as Record<string, unknown>) };
+      }
+    } catch {
+      existingConfig = {};
+    }
+  }
+  const priorRules = Array.isArray(existingConfig.permissions) ? existingConfig.permissions : [];
+  const mergedConfig: Record<string, unknown> = {
+    ...existingConfig,
+    permissions: [...priorRules, denyAllRule],
+    permission: denyAllObj,
+  };
+  return {
+    ...env,
+    OPENCODE_PERMISSION: JSON.stringify(denyAllObj),
+    OPENCODE_CONFIG_CONTENT: JSON.stringify(mergedConfig),
+  };
 }
 
 function schedulePoolEviction(pool: Map<string, PooledAcpClient>, entry: PooledAcpClient): void {
@@ -152,8 +204,12 @@ async function acquirePooledClient(
   rt: MainRuntime,
   provider: ProviderInfo,
   sandboxDir: string,
-  env: Record<string, string | undefined>
+  launchArgs: string[],
+  env: Record<string, string | undefined>,
+  effectiveSignature: string,
+  signal: AbortSignal
 ): Promise<{ entry: PooledAcpClient; pooled: boolean }> {
+  signal.throwIfAborted();
   let pool = runtimePools.get(rt);
   if (!pool) {
     pool = new Map();
@@ -167,7 +223,8 @@ async function acquirePooledClient(
     provider.launchCommand,
     provider.cliPath,
     provider.cliVersion,
-    provider.launchArgs,
+    launchArgs,
+    effectiveSignature,
     env.PATH ?? "",
     env.HTTPS_PROXY ?? "",
     env.HTTP_PROXY ?? "",
@@ -191,15 +248,20 @@ async function acquirePooledClient(
   };
   const client = new AcpGatewaySession({
     command: provider.launchCommand!,
-    args: provider.launchArgs,
+    args: launchArgs,
     cwd: sandboxDir,
     env,
     onPermission: async () => {
       entry.onToolAttempt?.();
       return { outcome: { outcome: "cancelled" } };
     },
+    onElicitation: async () => ({ action: "cancel" }),
     onEvent: (event) => {
       entry.onActivity?.();
+      if (event.type === "current_mode_update") {
+        entry.onModeUpdate?.(event.currentModeId);
+        return;
+      }
       if (event.type === "config_option_update") {
         const blocked = findBlockedConfigModel(event.configOptions);
         if (blocked) {
@@ -210,7 +272,9 @@ async function acquirePooledClient(
             if (activePool?.get(entry.key) === entry) activePool.delete(entry.key);
             void client.close().catch(() => {});
           }
+          return;
         }
+        entry.onConfigUpdate?.(event.configOptions);
         return;
       }
       if (event.type === "text_delta") {
@@ -223,7 +287,23 @@ async function acquirePooledClient(
     },
   });
   entry.client = client;
-  await client.connect();
+  const onConnectAbort = () => {
+    void client.close().catch(() => {});
+  };
+  signal.addEventListener("abort", onConnectAbort, { once: true });
+  try {
+    await client.connect();
+    if (signal.aborted) {
+      await client.close().catch(() => {});
+      signal.throwIfAborted();
+    }
+  } catch (err) {
+    await client.close().catch(() => {});
+    if (signal.aborted) signal.throwIfAborted();
+    throw err;
+  } finally {
+    signal.removeEventListener("abort", onConnectAbort);
+  }
   if (!pool.has(envKey)) {
     pool.set(envKey, entry);
     return { entry, pooled: true };
@@ -257,14 +337,17 @@ export async function runCoreAcpCompletion(
     `CLI 引擎「${route.provider}」尚未就绪，请在模型设置中核对安装与登录状态`
   );
 
-  const sandboxDir = await ensureIsolatedSandbox(rt.dataDir);
+  const sandboxDir = await ensureIsolatedSandbox(rt);
   signal.throwIfAborted();
 
-  const baseEnv = await engineSpawnEnv(rt, provider);
+  const preparedLaunch = await prepareScopedAcpProviderLaunch(rt, provider, sandboxDir, true);
+  signal.throwIfAborted();
+  const scopedEnv = applyCoreDenyAllOpenCodeOverrides(provider.id, preparedLaunch.env);
   const env: Record<string, string | undefined> = {
-    ...baseEnv,
+    ...scopedEnv,
     VELOOM_LOOM_ISOLATED: "1",
   };
+  const effectiveSignature = `${preparedLaunch.effectiveSignature}::core-deny-all`;
   const idleController = new AbortController();
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   const resetIdleTimer = () => {
@@ -282,22 +365,41 @@ export async function runCoreAcpCompletion(
   let overflowed = false;
   let destroyClient = false;
   let blockedModelError: Error | null = null;
+  let modeViolationError: Error | null = null;
+  let modeGuardArmed = false;
+  let lockedSafeModeId: string | null = null;
+  let observedModeId: string | null = null;
+  let trackedConfig: ProviderConfigState | null = null;
 
   let entry: PooledAcpClient;
   let pooled: boolean;
   try {
-    ({ entry, pooled } = await acquirePooledClient(rt, provider, sandboxDir, env));
+    ({ entry, pooled } = await acquirePooledClient(
+      rt,
+      provider,
+      sandboxDir,
+      preparedLaunch.args,
+      env,
+      effectiveSignature,
+      combined
+    ));
   } catch (err) {
     if (idleTimer) clearTimeout(idleTimer);
     throw err;
   }
   const { client } = entry;
 
+  const triggerModeViolation = (err: Error) => {
+    if (!modeViolationError) modeViolationError = err;
+    destroyClient = true;
+    void client.close().catch(() => {});
+  };
+
   entry.onActivity = () => {
     resetIdleTimer();
   };
   entry.onTextDelta = (chunk) => {
-    if (overflowed) return;
+    if (overflowed || toolAttempted || modeViolationError) return;
     if (text.length + chunk.length > MAX_ACP_REPLY_CHARS) {
       overflowed = true;
       destroyClient = true;
@@ -308,6 +410,8 @@ export async function runCoreAcpCompletion(
   };
   entry.onToolAttempt = () => {
     toolAttempted = true;
+    destroyClient = true;
+    void client.close().catch(() => {});
   };
   entry.onUsageUpdate = (u) => {
     lastUsage = u;
@@ -316,6 +420,45 @@ export async function runCoreAcpCompletion(
     if (!blockedModelError) blockedModelError = new Error(BLOCKED_CLAUDE_POLICY_REASON);
     destroyClient = true;
     void client.close().catch(() => {});
+  };
+  entry.onModeUpdate = (nextModeId) => {
+    observedModeId = nextModeId;
+    if (
+      modeGuardArmed &&
+      isUnsolicitedReadOnlyModeViolation({
+        enforceReadOnlyMode: true,
+        lockedSafeModeId,
+        nextModeId,
+      })
+    ) {
+      triggerModeViolation(
+        new Error(
+          `ACP provider "${provider.id}" attempted unsolicited mode switch to "${nextModeId}" during isolated Loom reasoning.`
+        )
+      );
+      return;
+    }
+    if (trackedConfig) trackedConfig = { ...trackedConfig, currentModeId: nextModeId };
+  };
+  entry.onConfigUpdate = (configOptions) => {
+    const nextConfig = extractProviderConfigState(provider.id, configOptions, undefined, trackedConfig);
+    if (nextConfig.currentModeId) observedModeId = nextConfig.currentModeId;
+    if (
+      modeGuardArmed &&
+      isUnsolicitedReadOnlyModeViolation({
+        enforceReadOnlyMode: true,
+        lockedSafeModeId,
+        nextModeId: nextConfig.currentModeId,
+      })
+    ) {
+      triggerModeViolation(
+        new Error(
+          `ACP provider "${provider.id}" attempted unsolicited config mode switch to "${nextConfig.currentModeId ?? "unknown"}" during isolated Loom reasoning.`
+        )
+      );
+      return;
+    }
+    trackedConfig = nextConfig;
   };
 
   const onAbort = () => {
@@ -332,16 +475,46 @@ export async function runCoreAcpCompletion(
       additionalDirectories: [],
     });
     const requestedModel = normalizeAcpModelChoice(route.model);
+    const initialConfig = extractProviderConfigState(provider.id, created.configOptions, created.modes);
+    trackedConfig = initialConfig;
+    const safeMode = selectPlanSafeAcpMode(initialConfig.modes, initialConfig.currentModeId);
+    if (
+      !safeMode &&
+      (isPermissiveAcpMode(initialConfig.currentModeId) || (initialConfig.modes?.length ?? 0) > 0)
+    ) {
+      throw new Error(
+        `CLI 引擎「${provider.label}」未提供只读/规划安全模式（当前：${initialConfig.currentModeId ?? "unknown"}），已拒绝执行隔离脉络推理。`
+      );
+    }
+    observedModeId = null;
     const config: ProviderConfigState = await client.applySessionPreferences(
       {
         providerId: provider.id,
         modelId: requestedModel,
         thoughtLevel: route.thoughtLevel,
+        ...(safeMode ? { modeId: safeMode } : {}),
       },
-      created.configOptions
+      created.configOptions,
+      created.modes
     );
     if (blockedModelError) throw blockedModelError;
+    if (modeViolationError) throw modeViolationError;
     combined.throwIfAborted();
+
+    trackedConfig = config;
+    const effectiveMode = observedModeId ?? config.currentModeId;
+    if (
+      isPermissiveAcpMode(config.currentModeId) ||
+      isPermissiveAcpMode(effectiveMode) ||
+      (safeMode && config.currentModeId !== safeMode) ||
+      (safeMode && observedModeId && observedModeId !== safeMode)
+    ) {
+      throw new Error(
+        `CLI 引擎「${provider.label}」未能确认只读安全模式（期望：${safeMode ?? "(none)"}，实际：${effectiveMode ?? "unknown"}），已拒绝执行隔离脉络推理。`
+      );
+    }
+    lockedSafeModeId = safeMode;
+    modeGuardArmed = true;
 
     if (
       authorizeSummary &&
@@ -350,7 +523,18 @@ export async function runCoreAcpCompletion(
       throw new Error("摘要目标已变更或引擎未确认所选模型。");
     const promptResult = await client.prompt(buildPureInferencePrompt(request, route.thoughtLevel));
     if (blockedModelError) throw blockedModelError;
+    if (modeViolationError) throw modeViolationError;
     combined.throwIfAborted();
+
+    if (toolAttempted) {
+      const rejectedResult: ModelResponse = {
+        text: "",
+        reported: (config.currentModelId || provider.cliVersion || provider.id).slice(0, 256),
+        rejected: "模型尝试调用已禁用的工具，已立即中断并保留当前断点",
+      };
+      onUsage?.(rejectedResult, null);
+      return rejectedResult;
+    }
 
     const finalUsage = lastUsage as UsageInfo | null;
     const extracted = extractAcpPromptUsage(promptResult, finalUsage);

@@ -1,5 +1,5 @@
 import type { CanvasDraftRecord, GitDiffResult, GitFileChange, GitStatusResult } from "@veloom/shared";
-import { sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
+import { sameWorkspacePath, workspacePathCompareKey } from "@veloom/shared/WorkspacePath.js";
 import {
   ArrowLeft,
   Columns2,
@@ -120,6 +120,25 @@ export function RightChangesTab({
   const [committing, setCommitting] = useState(false);
   const [applyingHunk, setApplyingHunk] = useState(false);
   const applyingHunkRef = useRef(false);
+  const [busyDraftFiles, setBusyDraftFiles] = useState<ReadonlySet<string>>(() => new Set());
+  const busyDraftFilesRef = useRef<Set<string>>(new Set());
+
+  const runWithDraftFileLock = useCallback(async (filePath: string | undefined, fn: () => Promise<void>) => {
+    const key = filePath ? workspacePathCompareKey(filePath) : "";
+    if (!key) {
+      await fn();
+      return;
+    }
+    if (busyDraftFilesRef.current.has(key)) return;
+    busyDraftFilesRef.current.add(key);
+    setBusyDraftFiles(new Set(busyDraftFilesRef.current));
+    try {
+      await fn();
+    } finally {
+      busyDraftFilesRef.current.delete(key);
+      setBusyDraftFiles(new Set(busyDraftFilesRef.current));
+    }
+  }, []);
   const mountedRef = useRef(true);
   const projectRootRef = useRef(projectRoot);
   projectRootRef.current = projectRoot;
@@ -553,19 +572,23 @@ export function RightChangesTab({
             <div className="dp-placeholder">{t("dr.git.noDrafts")}</div>
           ) : (
             <div className="vl-changes-scroll">
-              {drafts.map((draft) => (
-                <RightDraftCard
-                  key={draft.draftId}
-                  draft={draft}
-                  projectRoot={projectRoot}
-                  layout={diffLayout}
-                  focused={focusedDraftId === draft.draftId}
-                  onToggleLayout={() => setDiffLayout((m) => (m === "unified" ? "split" : "unified"))}
-                  onOpenFile={(filePath) => onOpenFile(filePath)}
-                  onApplyDraft={onApplyDraft}
-                  onRejectDraft={onRejectDraft}
-                />
-              ))}
+              {drafts.map((draft) => {
+                const fileKey = draft.filePath ? workspacePathCompareKey(draft.filePath) : "";
+                return (
+                  <RightDraftCard
+                    key={draft.draftId}
+                    draft={draft}
+                    projectRoot={projectRoot}
+                    layout={diffLayout}
+                    focused={focusedDraftId === draft.draftId}
+                    fileBusy={Boolean(fileKey && busyDraftFiles.has(fileKey))}
+                    onToggleLayout={() => setDiffLayout((m) => (m === "unified" ? "split" : "unified"))}
+                    onOpenFile={(filePath) => onOpenFile(filePath)}
+                    onApplyDraft={(d) => runWithDraftFileLock(d.filePath, () => onApplyDraft(d))}
+                    onRejectDraft={(id) => runWithDraftFileLock(draft.filePath, () => onRejectDraft(id))}
+                  />
+                );
+              })}
             </div>
           )
         ) : selectedFile ? (
@@ -730,6 +753,7 @@ export function RightChangesTab({
                         className="vl-git-file-main"
                         onClick={() => void openDiff(file, true)}
                         title={file.relativePath}
+                        aria-label={file.relativePath}
                       >
                         <span className={`vl-git-badge ${badge.cls}`} title={badge.title}>
                           {badge.letter}
@@ -748,6 +772,7 @@ export function RightChangesTab({
                           type="button"
                           className="icon-btn-sm"
                           title={t("dr.git.openFile")}
+                          aria-label={t("dr.git.openFile")}
                           onClick={() => onOpenFile(file.path)}
                         >
                           <ExternalLink size={12} />
@@ -756,6 +781,7 @@ export function RightChangesTab({
                           type="button"
                           className="icon-btn-sm"
                           title={t("dr.git.unstage")}
+                          aria-label={t("dr.git.unstage")}
                           onClick={() => void handleUnstage(file)}
                         >
                           <Minus size={12} />
@@ -786,6 +812,7 @@ export function RightChangesTab({
                         className="vl-git-file-main"
                         onClick={() => void openDiff(file, false)}
                         title={file.relativePath}
+                        aria-label={file.relativePath}
                       >
                         <span className={`vl-git-badge ${badge.cls}`} title={badge.title}>
                           {badge.letter}
@@ -804,6 +831,7 @@ export function RightChangesTab({
                           type="button"
                           className="icon-btn-sm"
                           title={t("dr.git.openFile")}
+                          aria-label={t("dr.git.openFile")}
                           onClick={() => onOpenFile(file.path)}
                         >
                           <ExternalLink size={12} />
@@ -812,6 +840,7 @@ export function RightChangesTab({
                           type="button"
                           className="icon-btn-sm"
                           title={t("dr.git.stage")}
+                          aria-label={t("dr.git.stage")}
                           onClick={() => void handleStage(file)}
                         >
                           <Plus size={12} />
@@ -820,6 +849,7 @@ export function RightChangesTab({
                           type="button"
                           className="icon-btn-sm"
                           title={t("dr.git.discard")}
+                          aria-label={t("dr.git.discard")}
                           onClick={() => void handleDiscard(file)}
                         >
                           <RotateCcw size={12} />

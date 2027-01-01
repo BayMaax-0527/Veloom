@@ -1,5 +1,7 @@
 # Veloom 通用办公基础能力补齐实施方案（六波次批量执行蓝图）
 
+> **状态更新（2026-12-31）**：本方案 Waves 1–6 已全部落地并合入 `main`。其中，独立 `.eml` 文件预览（`EmlDocumentReader.ts`）与手选两份文件的 `DocumentComparePanel.tsx` 随后按 [TODO.md](TODO.md) 主动退役收口，邮件改由内置邮箱连接器处理，Office 待审修订对照整合至 `RightChangesTab.tsx`（`DocumentCompareEngine.ts` 保留用于 Office 草稿 Diff）。
+
 > **版本**：v1.0 · **日期**：2026-12-30 · **执行目标**：面向 Antigravity 逐波次独立分支实现与全门禁验收  
 > **关联文档**：[架构与安全总纲](architecture.md) · [开发待办清单](TODO.md) · [核心通用底座能力增强方案](CoreCapabilitiesPlan.md) · [前端工程约定](FrontendConventions.md) · [工程铁则](../AGENTS.md)
 

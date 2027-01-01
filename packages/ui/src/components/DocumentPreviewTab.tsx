@@ -7,8 +7,9 @@ import type {
   SpreadsheetPreviewData,
 } from "@veloom/shared";
 import { isChartFileName, isMarkdownExt, isMindMapFileName } from "@veloom/shared/AttachmentTypes.js";
-import { isAudioMediaExt, isVideoMediaExt } from "@veloom/shared/MediaPortals.js";
+import { buildLocalMediaUrl, isAudioMediaExt, isVideoMediaExt } from "@veloom/shared/MediaPortals.js";
 import { sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
+import { PencilLine } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
@@ -31,27 +32,17 @@ import {
   isExtendedSpreadsheetExt,
   type ZipArchivePreviewData,
 } from "./ExtraFormatTypes.js";
+import { publishFileChanged } from "./FileChangeBus.js";
 import { useFloatingToast } from "./FloatingToast.js";
+import { ImageAnnotateLightbox } from "./ImageAnnotateLightbox.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import {
   buildMediaTranscribeToolbarItems,
   isTranscribableMediaExt,
   useMediaTranscribeRunner,
 } from "./MediaTranscribeActions.js";
-import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
 import { OfficeDraftBanner } from "./OfficeDraftBanner.js";
-import {
-  type ActivePreviewSelectionScope,
-  buildMindMapBranchAttachment,
-  buildPdfAnchorDocScope,
-  buildPdfPagesDocScope,
-  buildPptAnchorDocScope,
-  buildPptSlidesDocScope,
-  buildScopedFileAttachment,
-  buildSpreadsheetDocScope,
-  buildWordDocScope,
-  type PromptAttachmentDocScope,
-} from "./ScopedPreviewSelection.js";
+import type { ActivePreviewSelectionScope } from "./ScopedPreviewSelection.js";
 import {
   matchesDeletedPath,
   observeHiddenMediaPause,
@@ -59,6 +50,8 @@ import {
   subscribeProjectFileDeleted,
 } from "./SpaceViewHelpers.js";
 import { useDocumentCanvasSync } from "./UseDocumentCanvasSync.js";
+import { useDocumentFreshnessSync } from "./UseDocumentFreshnessSync.js";
+import { useDocumentPreviewSelection } from "./UseDocumentPreviewSelection.js";
 import { usePreviewTransferSync } from "./UseWorkbenchDockSync.js";
 
 interface DocumentPreviewTabProps {
@@ -78,6 +71,7 @@ interface DocumentPreviewTabProps {
   onOpenInSpace?: (filePath: string) => void;
   onAskAiForSelection: (promptText: string, reference?: PromptAttachment) => void;
   onAttachFileToChat?: (attachment: PromptAttachment) => void | boolean | Promise<void | boolean>;
+  onAttachImageToChat?: (attachment: PromptAttachment) => void | boolean | Promise<void | boolean>;
   onRegisterActivePreviewSelection?: (selection: ActivePreviewSelectionScope | null) => void;
   inlineAiStatus?: DocumentAiStatus | null;
   onInlineAiRewrite?: (payload: {
@@ -111,6 +105,7 @@ function DocumentPreviewFile({
   onOpenInSpace,
   onAskAiForSelection,
   onAttachFileToChat,
+  onAttachImageToChat,
   onRegisterActivePreviewSelection,
   inlineAiStatus = null,
   onInlineAiRewrite,
@@ -128,14 +123,15 @@ function DocumentPreviewFile({
   );
   const [zipData, setZipData] = useState<ZipArchivePreviewData | null>(null);
   const [imageZoom, setImageZoom] = useState(1);
+  const [annotateOpen, setAnnotateOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const dirtyRef = useRef(false);
   const [externalConflict, setExternalConflict] = useState(false);
   const revisionRef = useRef("");
-  const lastSelfSaveAtRef = useRef(0);
-  const lastHandledSignalSeqRef = useRef(0);
+  const officeRevisionRef = useRef("");
+  const sheetRevisionRef = useRef("");
   const reloadingRef = useRef(false);
   const deletedRef = useRef(false);
   const dpRootRef = useRef<HTMLDivElement | null>(null);
@@ -156,17 +152,35 @@ function DocumentPreviewFile({
   const isArchive = isArchiveFileExt(entry.ext);
   const isSvg = entry.ext.toLowerCase() === ".svg";
   const isImage = !isSvg && isExtendedImageExt(entry.ext);
+  const isHeic = entry.ext.toLowerCase() === ".heic" || entry.ext.toLowerCase() === ".heif";
+  const streamedImageUrl = isImage && !isHeic ? buildLocalMediaUrl(projectRoot, entry.path) : null;
+  const resolvedImageSrc = isHeic ? (imageData?.dataUrl ?? null) : streamedImageUrl;
   const isVideo = isVideoMediaExt(entry.ext);
   const isAudio = isAudioMediaExt(entry.ext);
   const isTranscribableMedia = isVideo || isAudio || isTranscribableMediaExt(entry.ext);
   const transcribeRunner = useMediaTranscribeRunner({
     projectId,
     projectRoot,
-    onCreatedMarkdown: (mdPath) => onOpenLocalFile?.(mdPath),
+    onCreatedMarkdown: (mdPath) => {
+      publishFileChanged(mdPath);
+      onOpenLocalFile?.(mdPath);
+    },
+    onRefreshedFiles: () => publishFileChanged(entry.path),
   });
   const mediaToolbarItems = isTranscribableMedia
     ? buildMediaTranscribeToolbarItems({ runner: transcribeRunner, filePath: entry.path, t })
-    : undefined;
+    : isImage && resolvedImageSrc && onAttachImageToChat
+      ? [
+          {
+            id: "image-annotate",
+            label: t("cm.annotate.askWithAnnotations"),
+            icon: <PencilLine size={14} />,
+            display: "pill" as const,
+            priority: 10,
+            onSelect: () => setAnnotateOpen(true),
+          },
+        ]
+      : undefined;
   const isTextEditable =
     !isMap &&
     !isChart &&
@@ -187,7 +201,7 @@ function DocumentPreviewFile({
   }, []);
 
   const tabAutoSaveScope: AutoSaveScope = `workbench:${entry.path}`;
-  usePreviewTransferSync(entry, dpRootRef, initialMode);
+  usePreviewTransferSync(entry, dpRootRef, initialMode, undefined, loading);
   const isManualDirtyEditor = isOffice || (isSheet && !csvSourceMode);
   // A new file anchor can switch preview mode or replace the loaded sheet window.
   // Defer that jump until the current editor has saved or discarded its changes.
@@ -267,6 +281,7 @@ function DocumentPreviewFile({
             setExternalConflict(false);
           }
           setSpreadsheetData(data);
+          sheetRevisionRef.current = data.revision ?? "";
           if (csvSnap) {
             setContent(csvSnap.content);
             revisionRef.current = csvSnap.revision;
@@ -283,12 +298,17 @@ function DocumentPreviewFile({
             setExternalConflict(false);
           }
           setOfficeData(data);
+          officeRevisionRef.current = data.revision ?? "";
           setSpreadsheetData(null);
           setImageData(null);
         } else if (isImage) {
-          const data = await files.readImageDataUrl(entry.path, projectRoot);
-          if (sequence !== loadSequence.current) return false;
-          setImageData(data);
+          if (isHeic) {
+            const data = await files.readImageDataUrl(entry.path, projectRoot);
+            if (sequence !== loadSequence.current) return false;
+            setImageData(data);
+          } else {
+            setImageData(null);
+          }
           setSpreadsheetData(null);
           setOfficeData(null);
           setZipData(null);
@@ -333,6 +353,7 @@ function DocumentPreviewFile({
       entry.relativePath,
       isArchive,
       isAudio,
+      isHeic,
       isImage,
       isCsvOrTsv,
       isMap,
@@ -376,154 +397,44 @@ function DocumentPreviewFile({
     officeKind: officeData?.kind,
   });
 
-  const registerSelectionRef = useRef(onRegisterActivePreviewSelection);
-  registerSelectionRef.current = onRegisterActivePreviewSelection;
-  const activeSelectionRef = useRef<ActivePreviewSelectionScope | null>(null);
+  const {
+    handleSendMindMapSelection,
+    handleAskAiScoped,
+    handleTrackedMindMapAnchor,
+    handleTrackedSheetRange,
+    handleTrackedOfficeAnchor,
+    handleTrackedChartAnchor,
+    handleAskAiForChart,
+  } = useDocumentPreviewSelection({
+    active,
+    entry,
+    onAttachFileToChat,
+    onAskAiForSelection,
+    onRegisterActivePreviewSelection,
+    handleMindMapAnchor,
+    handleChartAnchor,
+    handleSheetRange,
+    handleOfficeAnchor,
+  });
 
-  const reportPreviewSelection = useCallback(
-    (next: ActivePreviewSelectionScope | null) => {
-      activeSelectionRef.current = next;
-      if (active) registerSelectionRef.current?.(next);
-    },
-    [active]
-  );
-
-  useEffect(() => {
-    if (!active || !entry.path) return;
-    registerSelectionRef.current?.(activeSelectionRef.current);
-    return () => {
-      registerSelectionRef.current?.(null);
-    };
-  }, [active, entry.path]);
-
-  const emitScopedAttachment = useCallback(
-    (attachment: PromptAttachment) => {
-      if (onAttachFileToChat) {
-        void onAttachFileToChat(attachment);
-      } else {
-        onAskAiForSelection("", attachment);
-      }
-    },
-    [onAttachFileToChat, onAskAiForSelection]
-  );
-
-  const handleSendMindMapSelection = useCallback(
-    (nodeIds?: string[]) => {
-      emitScopedAttachment(buildMindMapBranchAttachment(entry, nodeIds ?? []));
-    },
-    [emitScopedAttachment, entry]
-  );
-
-  const handleAskAiScoped = useCallback(
-    (scope: PromptAttachmentDocScope) => {
-      emitScopedAttachment(buildScopedFileAttachment(entry, scope));
-    },
-    [emitScopedAttachment, entry]
-  );
-
-  const handleTrackedMindMapAnchor = useCallback(
-    (anchor: { nodeId?: string; nodeIds?: string[]; nodePath: string[]; summary: string } | null) => {
-      handleMindMapAnchor(anchor);
-      const ids = anchor?.nodeIds?.length ? anchor.nodeIds : [];
-      if (ids.length === 0) {
-        reportPreviewSelection(null);
-        return;
-      }
-      const label =
-        ids.length === 1 && anchor?.nodePath?.length
-          ? anchor.nodePath[anchor.nodePath.length - 1]!
-          : t("cm.scope.mindmapNodes", { count: ids.length });
-      reportPreviewSelection({
-        label,
-        buildAttachment: () => buildMindMapBranchAttachment(entry, ids),
-      });
-    },
-    [entry, handleMindMapAnchor, reportPreviewSelection, t]
-  );
-
-  const handleTrackedSheetRange = useCallback(
-    (
-      anchor: { range: string; sourceRange?: string; selectedRows?: number[]; previewText: string } | null
-    ) => {
-      handleSheetRange(anchor);
-      if (!anchor?.range) {
-        reportPreviewSelection(null);
-        return;
-      }
-      const scope = buildSpreadsheetDocScope(
-        anchor.sourceRange ?? anchor.range,
-        anchor.previewText,
-        anchor.selectedRows
-      );
-      reportPreviewSelection({
-        label: scope.label,
-        buildAttachment: () => buildScopedFileAttachment(entry, scope),
-      });
-    },
-    [entry, handleSheetRange, reportPreviewSelection]
-  );
-
-  const handleTrackedOfficeAnchor = useCallback(
-    (anchor: OfficeAnchorPayload | null) => {
-      handleOfficeAnchor(anchor);
-      if (!anchor) {
-        reportPreviewSelection(null);
-        return;
-      }
-      let scope: PromptAttachmentDocScope | null = null;
-      if (anchor.multiPages && anchor.multiPages.length > 0) {
-        scope =
-          anchor.kind === "ppt"
-            ? buildPptSlidesDocScope(anchor.multiPages)
-            : buildPdfPagesDocScope(anchor.multiPages);
-      } else if (anchor.kind === "pdf" && anchor.pageNumber) {
-        scope = buildPdfAnchorDocScope({
-          pageNumber: anchor.pageNumber,
-          regionRect: anchor.regionRect,
-          extractedText: anchor.selectedText,
-        });
-      } else if (anchor.kind === "word" && (anchor.paragraphIndex || anchor.selectedText)) {
-        scope = buildWordDocScope({
-          blockIndex: anchor.paragraphIndex,
-          endParagraph: anchor.endParagraph,
-          selectedText: anchor.selectedText,
-        });
-      } else if (anchor.kind === "ppt" && anchor.slideNumber) {
-        scope = buildPptAnchorDocScope({
-          slideNumber: anchor.slideNumber,
-          regionRect: anchor.regionRect,
-          selectedText: anchor.selectedText,
-          isBlock: Boolean(anchor.slideBlockId),
-        });
-      }
-      if (!scope) {
-        reportPreviewSelection(null);
-        return;
-      }
-      const resolvedScope = scope;
-      reportPreviewSelection({
-        label: resolvedScope.label,
-        buildAttachment: () => buildScopedFileAttachment(entry, resolvedScope),
-      });
-    },
-    [entry, handleOfficeAnchor, reportPreviewSelection]
-  );
-
-  // Handle external disk updates
-  useEffect(() => {
-    if (!fileChangedSignal || !sameWorkspacePath(fileChangedSignal.filePath, entry.path)) return;
-    if (lastHandledSignalSeqRef.current === fileChangedSignal.seq) return;
-    lastHandledSignalSeqRef.current = fileChangedSignal.seq;
-    // Ignore file-watcher echo triggered by our own auto-save
-    if (Date.now() - lastSelfSaveAtRef.current < 1600) return;
-    if (dirtyRef.current) {
-      setExternalConflict(true);
-      return;
-    }
-    void loadContent(false, isOffice || isSheet).then((ok) => {
-      if (ok) toast.info(t("cm.doc.syncedExternalUpdate"));
-    });
-  }, [fileChangedSignal, entry.path, isOffice, isSheet, loadContent, toast, t]);
+  useDocumentFreshnessSync({
+    active,
+    entryPath: entry.path,
+    projectRoot,
+    isTextBased: isMap || isChart || isTextEditable,
+    isOffice,
+    isSheet,
+    isCsvOrTsv,
+    csvSourceMode,
+    dirtyRef,
+    revisionRef,
+    officeRevisionRef,
+    sheetRevisionRef,
+    fileChangedSignal,
+    loadContent,
+    setExternalConflict,
+    onSyncedToast: () => toast.info(t("cm.doc.syncedExternalUpdate")),
+  });
 
   const fileActions = (
     <DocumentPreviewFileActions
@@ -552,24 +463,17 @@ function DocumentPreviewFile({
   const handleSaveText = async (nextContent: string) => {
     if (deletedRef.current) return;
     if (retiredOrReloading()) throw new DOMException(t("cm.doc.switchedToDisk"), "AbortError");
-    lastSelfSaveAtRef.current = Date.now();
-    try {
-      const saved = await getVeloomClient().files.writeText(
-        entry.path,
-        projectRoot,
-        nextContent,
-        revisionRef.current || revision
-      );
-      if (retiredOrReloading()) return;
-      lastSelfSaveAtRef.current = Date.now();
-      revisionRef.current = saved.revision;
-      setRevision(saved.revision);
-      setContent(nextContent);
-      setExternalConflict(false);
-    } catch (err) {
-      lastSelfSaveAtRef.current = 0;
-      throw err;
-    }
+    const saved = await getVeloomClient().files.writeText(
+      entry.path,
+      projectRoot,
+      nextContent,
+      revisionRef.current || revision
+    );
+    if (retiredOrReloading()) return;
+    revisionRef.current = saved.revision;
+    setRevision(saved.revision);
+    setContent(nextContent);
+    setExternalConflict(false);
   };
 
   const syncDiskAfterFailedApply = async (expectedRevision: string, sequence: number) => {
@@ -606,7 +510,6 @@ function DocumentPreviewFile({
       await syncDiskAfterFailedApply(expectedRevision, sequence);
       throw new Error(res.error);
     }
-    lastSelfSaveAtRef.current = Date.now();
     if (sequence === loadSequence.current && !retiredOrReloading()) {
       if (res.revision) {
         revisionRef.current = res.revision;
@@ -643,7 +546,6 @@ function DocumentPreviewFile({
       throw new Error(res.error);
     }
     if (accept && mergedJson) {
-      lastSelfSaveAtRef.current = Date.now();
       if (sequence === loadSequence.current && !retiredOrReloading()) {
         if (res.revision) {
           revisionRef.current = res.revision;
@@ -699,7 +601,6 @@ function DocumentPreviewFile({
   };
 
   const handleReloadAfterEdit = () => {
-    lastSelfSaveAtRef.current = Date.now();
     handleDirtyChange(false);
     return loadContent(false, true);
   };
@@ -714,10 +615,7 @@ function DocumentPreviewFile({
     toast.success(t("dr.pane.applyDraftOk", { target: res.copyPath ?? aiDraft.targetId }));
     if (!res.copyPath) {
       if (dirtyRef.current) setExternalConflict(true);
-      else {
-        lastSelfSaveAtRef.current = Date.now();
-        await loadContent(false, true);
-      }
+      else await loadContent(false, true);
     }
     await onRefreshDrafts?.();
   };
@@ -806,10 +704,12 @@ function DocumentPreviewFile({
         </div>
       )}
 
-      {(isOffice || isSheet) && (
+      {(isOffice || (isSheet && !csvSourceMode)) && (
         <OfficeDraftBanner
           projectRoot={projectRoot}
           drafts={fileDrafts}
+          includeTextDrafts={isCsvOrTsv && !csvSourceMode}
+          onSwitchToSource={isCsvOrTsv && !csvSourceMode ? handleEnterCsvSourceMode : undefined}
           onApplyDraft={(draft) =>
             handleApplyOfficeDraft(draft).catch((err) => {
               toast.error(err instanceof Error ? err.message : String(err));
@@ -838,6 +738,7 @@ function DocumentPreviewFile({
           spreadsheetData={spreadsheetData}
           officeData={officeData}
           imageData={imageData}
+          imageSrc={resolvedImageSrc}
           zipData={zipData}
           imageZoom={imageZoom}
           onImageZoomChange={setImageZoom}
@@ -866,11 +767,11 @@ function DocumentPreviewFile({
           onSaveText={handleSaveText}
           onDirtyChange={handleDirtyChange}
           onMindMapAnchor={handleTrackedMindMapAnchor}
-          onChartAnchorChange={handleChartAnchor}
+          onChartAnchorChange={handleTrackedChartAnchor}
           onSheetRange={handleTrackedSheetRange}
           onOfficeAnchor={handleTrackedOfficeAnchor}
           onTextSelection={handleTextSelection}
-          onAskAiForSelection={onAskAiForSelection}
+          onAskAiForSelection={isChart ? handleAskAiForChart : onAskAiForSelection}
           onSendMindMapSelection={handleSendMindMapSelection}
           onAskAiScoped={handleAskAiScoped}
           onAskMindMapBranch={handleAskMindMapBranch}
@@ -880,10 +781,31 @@ function DocumentPreviewFile({
           onRefineAiDraft={handleRefineAiDraft}
           onExitCsvSourceMode={handleExitCsvSourceMode}
           onEnterCsvSourceMode={handleEnterCsvSourceMode}
+          onRefreshFiles={() => publishFileChanged(entry.path)}
           onOpenLocalFile={onOpenLocalFile}
           onOpenWebUrl={onOpenWebUrl}
         />
       </div>
+      {annotateOpen && resolvedImageSrc && onAttachImageToChat && (
+        <ImageAnnotateLightbox
+          src={resolvedImageSrc}
+          alt={entry.name}
+          mode="inspect"
+          mimeType={imageData?.mimeType ?? "image/png"}
+          onClose={() => setAnnotateOpen(false)}
+          onAskWithAnnotations={(result) => {
+            void onAttachImageToChat({
+              id: `annotated-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              kind: "image",
+              name: entry.name,
+              dataBase64: result.dataBase64,
+              mimeType: result.mimeType,
+              size: result.size,
+            });
+            setAnnotateOpen(false);
+          }}
+        />
+      )}
     </div>
   );
 }

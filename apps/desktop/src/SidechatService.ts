@@ -1,4 +1,3 @@
-import { checkTurnCompletion } from "@veloom/shared/TurnCompletion.js";
 import { randomUUID } from "node:crypto";
 import {
   type ApiChatTurnMessage,
@@ -8,9 +7,10 @@ import {
   runApiTurn,
 } from "@veloom/acp-gateway";
 import { assertAllowedApiProfile, assertAllowedCliProvider } from "@veloom/shared/BlockedProviders.js";
-import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
+import { resolveTurnCostsByCurrency } from "./DirectUsageCounter.js";
 import { evaluatePrivacySignals, isLocalOnlyModelEndpoint } from "@veloom/shared/PrivacyRouting.js";
 import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
+import { checkTurnCompletion } from "@veloom/shared/TurnCompletion.js";
 import type {
   ApiProviderProfile,
   MessageRecord,
@@ -69,6 +69,7 @@ export interface SidechatAcpRunnerParams {
   projectId?: string;
   providerId: ProviderId;
   modelId?: string | null;
+  thoughtLevel?: string | null;
   projectPath: string;
   systemPrompt: string;
   promptText: string;
@@ -99,6 +100,7 @@ export interface SidechatServiceOptions {
   } | null>;
   listApiProfiles: () => Promise<ApiProviderProfile[]>;
   getDefaultProviderId?: () => ProviderId | null | undefined;
+  getCustomInstructions?: () => string;
   recordUsageEvent?: (input: UsageEventInput) => void;
   fetchImpl?: typeof fetch;
   breaker?: EndpointCircuitBreaker;
@@ -354,9 +356,15 @@ export class SidechatService {
     const textUnmasker = shield ? shield.createStreamUnmasker() : null;
     const thoughtUnmasker = shield ? shield.createStreamUnmasker() : null;
 
-    const systemPrompt = buildSidechatSystemPrompt(
+    const rawCustomInstructions = this.opts.getCustomInstructions?.().trim() ?? "";
+    const maskedCustomInstructions =
+      rawCustomInstructions && shield ? shield.mask(rawCustomInstructions).text : rawCustomInstructions;
+    const baseSystemPrompt = buildSidechatSystemPrompt(
       shield && thread.quoteText ? shield.mask(thread.quoteText).text : thread.quoteText
     );
+    const systemPrompt = maskedCustomInstructions
+      ? `${baseSystemPrompt}\n\n<veloom_user_instructions>\n${maskedCustomInstructions}\n</veloom_user_instructions>`
+      : baseSystemPrompt;
     const onTextDelta = (chunk: string) => {
       if (!chunk || controller.signal.aborted) return;
       const outChunk = textUnmasker ? textUnmasker.push(chunk) : chunk;
@@ -429,15 +437,16 @@ export class SidechatService {
               Object.keys(totals.costsByCurrency).length > 0)
           ) {
             try {
-              const hasUpstreamCost = Object.keys(totals.costsByCurrency).length > 0;
-              const estUsd =
-                !hasUpstreamCost && totals.inputTokens + totals.outputTokens > 0
-                  ? estimateModelCostUsd(runner.modelId, {
-                      inputTokens: totals.inputTokens,
-                      outputTokens: totals.outputTokens,
-                      cachedTokens: totals.cachedTokens,
-                    })
-                  : null;
+              const { costsByCurrency, costEstimated } = resolveTurnCostsByCurrency({
+                modelId: runner.modelId,
+                protocol: runner.profile.protocol,
+                baseUrl: runner.profile.baseUrl,
+                inputTokens: totals.inputTokens,
+                outputTokens: totals.outputTokens,
+                thoughtTokens: totals.thoughtTokens,
+                cachedTokens: totals.cachedTokens,
+                costsByCurrency: totals.costsByCurrency,
+              });
               this.opts.recordUsageEvent({
                 sessionId: thread.parentSessionId,
                 projectId: thread.projectId,
@@ -452,8 +461,8 @@ export class SidechatService {
                 totalTokens: totals.totalTokens,
                 contextUsed: totals.maxContextUsed,
                 contextSize: totals.maxContextSize,
-                costsByCurrency: estUsd && estUsd > 0 ? { USD: estUsd } : totals.costsByCurrency,
-                costEstimated: Boolean(estUsd && estUsd > 0),
+                costsByCurrency,
+                costEstimated,
                 actorKind: "sidechat",
                 searchCount: 0,
                 durationMs: Date.now() - startedAt,
@@ -474,6 +483,7 @@ export class SidechatService {
           projectId: thread.projectId,
           providerId: runner.providerId,
           modelId: runner.modelId,
+          thoughtLevel: parentSession?.thoughtLevel ?? null,
           projectPath: thread.projectPath,
           systemPrompt,
           promptText: transcript,

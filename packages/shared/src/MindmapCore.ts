@@ -156,6 +156,17 @@ export function sanitizeMindMapWebUrl(raw: unknown): string | undefined {
   }
 }
 
+const SAFE_MINDMAP_IMAGE_DATA_RE =
+  /^data:image\/(?:png|jpeg|jpg|webp|gif|bmp|avif);base64,[A-Za-z0-9+/=\s]+$/i;
+
+export function sanitizeMindMapImageUrl(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || UNSAFE_MINDMAP_URL_CTRL_RE.test(trimmed)) return undefined;
+  if (SAFE_MINDMAP_IMAGE_DATA_RE.test(trimmed)) return trimmed;
+  return sanitizeMindMapWebUrl(trimmed);
+}
+
 function sanitizeRefs(raw: unknown): MindMapRef[] | undefined {
   if (!Array.isArray(raw) || raw.length === 0) return undefined;
   const seen = new Set<string>();
@@ -238,7 +249,7 @@ export function parseMindMapJson(raw: string, fallbackTitle = "思维导图"): M
             typeof item.branchLabel === "string" && item.branchLabel ? item.branchLabel : undefined,
           url: sanitizeMindMapWebUrl(item.url) ?? legacyUrl,
           filePath: typeof item.filePath === "string" && item.filePath ? item.filePath : legacyFile,
-          image: typeof item.image === "string" && item.image ? item.image : undefined,
+          image: sanitizeMindMapImageUrl(item.image),
           imageName: typeof item.imageName === "string" && item.imageName ? item.imageName : undefined,
           refs,
           collapsed: Boolean(item.collapsed),
@@ -284,7 +295,7 @@ export function parseMindMapJson(raw: string, fallbackTitle = "思维导图"): M
             typeof item.branchLabel === "string" && item.branchLabel ? item.branchLabel : undefined,
           url: sanitizeMindMapWebUrl(item.url) ?? legacyUrl,
           filePath: typeof item.filePath === "string" && item.filePath ? item.filePath : legacyFile,
-          image: typeof item.image === "string" && item.image ? item.image : undefined,
+          image: sanitizeMindMapImageUrl(item.image),
           imageName: typeof item.imageName === "string" && item.imageName ? item.imageName : undefined,
           refs,
           collapsed: Boolean(item.collapsed),
@@ -472,7 +483,10 @@ export function serializeMindMapToPlaybook(
         lines.push(`${indent}  - ${customMarker}`);
       } else {
         const alt = (n.imageName || "节点图片").replace(/[[\]]/g, "");
-        lines.push(includeImageData ? `${indent}  - ![${alt}](${n.image})` : `${indent}  - 图片：${alt}`);
+        const safeImage = sanitizeMindMapImageUrl(n.image);
+        lines.push(
+          includeImageData && safeImage ? `${indent}  - ![${alt}](${safeImage})` : `${indent}  - 图片：${alt}`
+        );
       }
     }
     for (const ref of n.refs ?? []) {

@@ -13,14 +13,53 @@ import { investigation, reviewResult } from "./ResearchContract.js";
 
 const wireId = z.string().min(1).max(128);
 const wireText = z.string().trim().min(1).max(3000);
-const wireInstant = z.iso.datetime({ offset: true });
+const wireInstant = z.iso
+  .datetime({ offset: true })
+  .describe("ISO-8601 datetime with timezone offset, e.g. 2026-08-01T14:00:00Z");
 const wireMoment = z
-  .union([wireInstant, z.iso.date().transform((s) => new Date(`${s}T09:00:00`).toISOString())])
+  .union([
+    wireInstant,
+    z.iso
+      .date()
+      .describe("ISO-8601 date YYYY-MM-DD")
+      .transform((s) => new Date(`${s}T09:00:00`).toISOString()),
+  ])
   .nullish();
 const wireEffective = z
-  .union([wireInstant, z.iso.date().transform((s) => new Date(`${s}T00:00:00`).toISOString())])
+  .union([
+    wireInstant,
+    z.iso
+      .date()
+      .describe("ISO-8601 date YYYY-MM-DD")
+      .transform((s) => new Date(`${s}T00:00:00`).toISOString()),
+  ])
   .nullish();
-const wireDueMoment = z.union([wireInstant, z.iso.date()]).nullish();
+const wireDueMoment = z.union([wireInstant, z.iso.date().describe("ISO-8601 date YYYY-MM-DD")]).nullish();
+
+const OPTIONAL_DATETIME_KEYS = new Set([
+  "verifyAt",
+  "validFrom",
+  "invalidAt",
+  "dueAt",
+  "checkAt",
+  "endAt",
+  "at",
+  "alertWindow",
+]);
+
+function normalizeEmptyOptionalDatetimes(raw: unknown): unknown {
+  if (Array.isArray(raw)) return raw.map(normalizeEmptyOptionalDatetimes);
+  if (!isRecord(raw)) return raw;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (OPTIONAL_DATETIME_KEYS.has(k) && typeof v === "string" && v.trim() === "") {
+      out[k] = null;
+    } else {
+      out[k] = normalizeEmptyOptionalDatetimes(v);
+    }
+  }
+  return out;
+}
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   Boolean(v) && typeof v === "object" && !Array.isArray(v);
@@ -198,6 +237,7 @@ export const triageBatchSignature: LoomSignature<TriageBatchContext, TriageBatch
   defaultLocale: DEFAULT_LOCALE,
   defaultDomainPreset: DEFAULT_DOMAIN_PRESET,
   wireSchema: (ctx) => buildTriageBatchWireSchema(ctx),
+  normalizeInbound: (raw) => normalizeEmptyOptionalDatetimes(raw),
   policies: triageBatchPolicies,
 };
 

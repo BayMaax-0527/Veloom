@@ -15,6 +15,64 @@ export const VELOOM_SELF_BUNDLE_IDS = [
 ] as const;
 
 /**
+ * Extra bundle identifier protected ONLY when running unpackaged in local development
+ * (where Electron's own host app bundle hosts Veloom).
+ */
+export const VELOOM_DEV_SELF_BUNDLE_IDS = ["com.github.electron"] as const;
+
+/**
+ * True when executing inside an unpackaged Electron dev runtime or when explicitly opted in
+ * via `VELOOM_DEV_SELF_PROTECT=1`.
+ */
+export function isVeloomDevSelfProtectEnabled(): boolean {
+  const proc = process as NodeJS.Process & { defaultApp?: boolean };
+  return proc.defaultApp === true || process.env.VELOOM_DEV_SELF_PROTECT === "1";
+}
+
+export function getVeloomSelfBundleIds(isDev = isVeloomDevSelfProtectEnabled()): readonly string[] {
+  return isDev ? [...VELOOM_SELF_BUNDLE_IDS, ...VELOOM_DEV_SELF_BUNDLE_IDS] : VELOOM_SELF_BUNDLE_IDS;
+}
+
+/**
+ * Single source of truth for password managers & OS keychains hard-blocked by Computer Use
+ * across both the host target policy and the standalone Cordis observer bundle.
+ */
+export const HARD_BLOCKED_SENSITIVE_APPS = [
+  "1password",
+  "com.1password",
+  "bitwarden",
+  "com.bitwarden",
+  "keepassxc",
+  "keepass",
+  "keychain access",
+  "com.apple.keychainaccess",
+  "com.apple.passwords",
+  "apple passwords",
+  "lastpass",
+  "dashlane",
+  "enpass",
+  "nordpass",
+  "钥匙串访问",
+  "钥匙串",
+] as const;
+
+/** Exact normalized app names blocked without triggering on prose substrings. */
+export const HARD_BLOCKED_EXACT_APP_NAMES: ReadonlySet<string> = new Set([
+  "passwords",
+  "passwords.app",
+  "密码",
+  "密码.app",
+]);
+
+export function isHardBlockedSensitiveApp(appName: string, rawMessage?: string): boolean {
+  const appKey = appName.trim().toLowerCase().replace(/\s+/g, " ");
+  const hay = `${appName} ${rawMessage ?? ""}`.toLowerCase();
+  return (
+    HARD_BLOCKED_EXACT_APP_NAMES.has(appKey) || HARD_BLOCKED_SENSITIVE_APPS.some((tok) => hay.includes(tok))
+  );
+}
+
+/**
  * Resolves a path inside an Electron `app.asar` archive to its sibling `app.asar.unpacked`
  * filesystem location when that unpacked target exists on disk; otherwise returns `rawPath`.
  */

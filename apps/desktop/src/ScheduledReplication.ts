@@ -277,7 +277,14 @@ export async function prepareScheduledReplay(
       }
       if (count !== files.size || linked.size || (completed && !questions.size))
         rt.db.checkpointScheduledReplication(run);
-      if ((completed && !state.question) || signal.aborted)
+      const userAborted =
+        signal.aborted &&
+        !(
+          signal.reason &&
+          typeof signal.reason === "object" &&
+          (signal.reason as { name?: unknown }).name === "TimeoutError"
+        );
+      if ((completed && !state.question) || userAborted)
         await scratch?.finish(sessionId, runId).catch(() => {});
     },
   };

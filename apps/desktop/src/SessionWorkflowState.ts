@@ -44,25 +44,55 @@ export {
   TIMED_QUESTION_PENDING_MESSAGE,
 } from "./SessionWorkflowHelpers.js";
 
+export const MAX_SESSION_WORKFLOW_RECORDS = 500;
+
 export class SessionWorkflowManager {
   private readonly sessions = new Map<string, SessionWorkflowRecord>();
   private readonly staleStepsThreshold: number;
   private readonly now: () => number;
+  private readonly maxSessions: number;
 
-  constructor(private readonly deps: SessionWorkflowDeps) {
+  constructor(private readonly deps: SessionWorkflowDeps & { maxSessions?: number }) {
     this.staleStepsThreshold = deps.staleTodoReminderSteps ?? STALE_TODO_REMINDER_STEPS;
     this.now = deps.now ?? (() => Date.now());
+    this.maxSessions = Math.max(16, Math.floor(deps.maxSessions ?? MAX_SESSION_WORKFLOW_RECORDS));
+  }
+
+  private isIdleRecord(rec: SessionWorkflowRecord): boolean {
+    return (
+      !rec.running &&
+      !rec.questionWaiter &&
+      !rec.planReviewWaiter &&
+      !rec.pendingQuestion &&
+      !rec.pendingPlanReview &&
+      rec.pendingApprovalIds.size === 0
+    );
+  }
+
+  private evictIdleIfNeeded(): void {
+    if (this.sessions.size < this.maxSessions) return;
+    for (const [id, entry] of this.sessions) {
+      if (this.sessions.size < this.maxSessions) break;
+      if (this.isIdleRecord(entry)) {
+        this.sessions.delete(id);
+      }
+    }
   }
 
   private getOrCreate(sessionId: string): SessionWorkflowRecord {
     let rec = this.sessions.get(sessionId);
     if (!rec) {
+      this.evictIdleIfNeeded();
       rec = createSessionWorkflowRecord(this.now());
       const question = this.deps.getReplicationQuestion?.(sessionId);
       if (question) {
         rec.pendingQuestion = question;
         rec.replicationQuestionId = question.id;
       }
+      this.sessions.set(sessionId, rec);
+    } else {
+      // Refresh LRU insertion order on access.
+      this.sessions.delete(sessionId);
       this.sessions.set(sessionId, rec);
     }
     return rec;
@@ -559,6 +589,7 @@ export class SessionWorkflowManager {
   }
 
   disposeAll(): void {
+    const hadAny = this.sessions.size > 0;
     for (const rec of this.sessions.values()) {
       if (rec.questionWaiter) {
         this.clearQuestionWaiter(rec, { kind: "skipped", questionId: rec.questionWaiter.requestId });
@@ -570,5 +601,8 @@ export class SessionWorkflowManager {
       rec.pendingPlanReview = null;
     }
     this.sessions.clear();
+    if (hadAny) {
+      this.deps.onSessionStatusesUpdated?.({});
+    }
   }
 }

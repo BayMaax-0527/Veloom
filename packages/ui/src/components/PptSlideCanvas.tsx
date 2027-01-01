@@ -1,7 +1,8 @@
+import type { PptBlockPreview, PptSlidePreview } from "@veloom/shared";
 import { ImagePlus } from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
-import type { PptBlockPreview, PptSlidePreview } from "@veloom/shared";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import editStyles from "./OfficeLightweightEditor.module.css";
 import styles from "./PptSlideCanvas.module.css";
@@ -294,21 +295,35 @@ export function PptSlideCanvas({
                   : buildPadding(block.paddingPt),
             };
 
+            const isInteractive = !isDecorative && !thumbnail && !editable && Boolean(onSelectBlock);
             return (
               <div
                 key={block.id}
                 ref={isSelected ? selectedBlockRef : undefined}
                 className={blockClasses}
                 style={blockStyle}
+                role={isInteractive ? "button" : undefined}
+                tabIndex={isInteractive ? 0 : undefined}
                 aria-hidden={isDecorative || thumbnail || undefined}
                 data-ppt-block-id={thumbnail ? undefined : block.id}
                 data-ppt-block-kind={thumbnail ? undefined : block.kind}
                 onClick={
-                  isDecorative || thumbnail || editable || !onSelectBlock
+                  !isInteractive
                     ? undefined
                     : (e) => {
                         e.stopPropagation();
-                        onSelectBlock(block);
+                        onSelectBlock?.(block);
+                      }
+                }
+                onKeyDown={
+                  !isInteractive
+                    ? undefined
+                    : (e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onSelectBlock?.(block);
+                        }
                       }
                 }
               >
@@ -392,7 +407,7 @@ export function PptSlideCanvas({
                           onFocus={() => setEditingBlockId(block.id)}
                           onBlur={() => setEditingBlockId((cur) => (cur === block.id ? null : cur))}
                           onKeyDown={(e) => {
-                            if (e.key === "Escape") {
+                            if (e.key === "Escape" && !isImeComposing(e)) {
                               e.stopPropagation();
                               e.currentTarget.blur();
                             }

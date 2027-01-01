@@ -247,7 +247,8 @@ export function defaultLoCoMoAnswerer(input: LoCoMoAnswererInput): LoCoMoPredict
     return { answer: DEFAULT_ABSTENTION_ANSWER, citedDialogIds: [], abstained: true };
   }
 
-  if (question.category === "adversarial") {
+  // Uniform relevance gate without leaking ground-truth question.category labels.
+  if (compiledContext.facts.length === 0) {
     const queryTokens = new Set(tokenizeQaAnswer(question.question));
     const bestOverlap = topOriginals.reduce((best, item) => {
       const toks = tokenizeQaAnswer(item.original.raw_text);

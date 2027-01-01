@@ -24,6 +24,13 @@
   user-select: none !important;
 }
 
+/* biome-ignore lint/correctness/noUnknownTypeSelector: Electron guest <webview> tag */
+.vl-resizing webview,
+.vl-resizing iframe {
+  /* biome-ignore lint/complexity/noImportantStyles: override guest surface pointer-events during drag */
+  pointer-events: none !important;
+}
+
 /* Unified 40px Frameless Titlebar */
 .vl-window-chrome {
   grid-column: 1 / -1;
@@ -88,7 +95,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  width: calc(var(--vl-sidebar-width, 240px) - 90px);
+  width: calc(var(--vl-sidebar-width, 240px) - var(--vl-traffic-light-inset));
   padding-inline-end: 6px;
   flex-shrink: 0;
 }
@@ -388,7 +395,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  overflow-x: visible;
+  overflow-x: hidden;
 }
 
 .vl-session-section {
@@ -672,7 +679,9 @@
   flex-shrink: 0;
 }
 
-.vl-menu-project-row:hover .vl-menu-row-close {
+.vl-menu-project-row:hover .vl-menu-row-close,
+.vl-menu-project-row:focus-within .vl-menu-row-close,
+.vl-menu-row-close:focus-visible {
   opacity: 1;
 }
 

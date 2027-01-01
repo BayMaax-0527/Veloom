@@ -38,13 +38,19 @@ export type VeloomHardDenyVerdict =
 const GUI_AUTOMATION_TOOLS_RE =
   /\b(?:AXUIElement|AXApplication|CGEvent(?:Create|Post)|osascript|cliclick|xdotool|ydotool|wtype|dotool|kdotool|screencapture|UI\s*Scripting|System\s+Events|Accessibility|AppKit|ApplicationServices|CoreGraphics|SendKeys|pyautogui|pynput|robotjs)\b/i;
 
+const UNTARGETED_GUI_SYNTHESIS_RE =
+  /\b(?:cliclick|xdotool|ydotool|wtype|dotool|kdotool|SendKeys|CGEventPost|CGEventCreateKeyboardEvent|CGEventCreateMouseEvent)\b/i;
+
+const OSASCRIPT_SYSTEM_EVENTS_INPUT_RE =
+  /\bSystem\s+Events\b[\s\S]{0,200}\b(?:keystroke|key\s+code|click|frontmost)\b/i;
+
 const SELF_WINDOW_TARGETS_RE =
   /\b(?:veloom(?:-dev)?|com\.veloom(?:\.[a-z0-9-]+)*|veloom-desktop|Electron(?:\.app)?|com\.github\.Electron)\b/i;
 
 const COMPILER_OR_SCRIPT_GUI_RE = /\b(?:swiftc|swift|osascript|python3?|node|ruby|perl)\b/i;
 
 const SENSITIVE_DATA_TOKENS_RE =
-  /(?:^|[\s"'`=:/\\])(?:veloom\.sqlite(?:-wal|-shm)?|veloom-data|file-snapshots|api-providers\.json|mail-accounts\.json|mcp-tokens\.json|web-search\.json|calendar-feeds\.json|\.ssh(?:[/\\]|$)|\.aws(?:[/\\]|$)|\.gnupg(?:[/\\]|$)|\.kube(?:[/\\]|$)|\.config[/\\]gh(?:[/\\]|$)|Library[/\\]Keychains)/i;
+  /(?:^|[\s"'`=:/\\])(?:veloom\.sqlite(?:-wal|-shm)?|veloom-data|file-snapshots|api-providers\.json|mail-accounts\.json|mcp-tokens\.json|preferences\.json|mcp\.json|token-vault\.json|web-search\.json|calendar-feeds\.json|Library[/\\]Application\s+Support[/\\]Veloom(?:[/\\]|$)|AppData[/\\](?:Roaming|Local)[/\\]Veloom(?:[/\\]|$)|\.ssh(?:[/\\]|$)|\.aws(?:[/\\]|$)|\.gnupg(?:[/\\]|$)|\.kube(?:[/\\]|$)|\.config[/\\]gh(?:[/\\]|$)|Library[/\\]Keychains)/i;
 
 const BARE_SENSITIVE_FILENAME_RE =
   /^(?:\.env(?:\.[^.\s/\\]+)?|\.npmrc|\.netrc|\.pypirc|\.pgpass|id_rsa|id_ed25519|id_ecdsa|id_dsa|hosts\.yml|credentials\.json|[^/\s]+\.(?:pem|key|p12|pfx|kdbx))$/i;
@@ -85,15 +91,40 @@ function checkBlockedPath(
   return { deny: false };
 }
 
+function expandHomePrefix(val: string): string {
+  const home = homedir();
+  if (val === "~") return home;
+  if (val.startsWith("~/") || val.startsWith("~\\")) {
+    return join(home, val.slice(2));
+  }
+  const homeEnvMatch = /^(?:\$\{HOME\}|\$HOME|%USERPROFILE%|\$env:USERPROFILE)(?:([/\\])(.*))?$/i.exec(val);
+  if (homeEnvMatch) {
+    return homeEnvMatch[2] ? join(home, homeEnvMatch[2]) : home;
+  }
+  // Handle embedded $HOME / ${HOME} / %USERPROFILE% / $env:USERPROFILE anywhere in a path token.
+  return val
+    .replace(/\$\{HOME\}/gi, home)
+    .replace(/\$HOME(?=$|[/\\\s])/g, home)
+    .replace(/%USERPROFILE%/gi, home)
+    .replace(/\$env:USERPROFILE(?=$|[/\\\s])/gi, home);
+}
+
+function unescapeShellToken(rawVal: string): string {
+  if (process.platform === "win32") {
+    return rawVal.replace(/["']/g, "");
+  }
+  // Unescape POSIX backslash-escaped characters (e.g., `Application\ Support` -> `Application Support`)
+  // and drop inline quote splits (`~/.s""sh/config` -> `~/.ssh/config`).
+  return rawVal.replace(/\\(.)/g, "$1").replace(/["']/g, "");
+}
+
 function extractCommandPathCandidates(commandText: string): string[] {
   const candidates: string[] = [];
-  const tokenRe = /"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s;|&<>()]+)/g;
+  const tokenRe = /"([^"\r\n]+)"|'([^'\r\n]+)'|((?:\\.|[^\s;|&<>()\\])+)/g;
   const pushCandidate = (rawVal: string) => {
-    const val = dequoteShellFragments(rawVal).trim();
+    const val = expandHomePrefix(unescapeShellToken(rawVal).trim());
     if (!val) return;
-    if (val.startsWith("~/")) {
-      candidates.push(join(homedir(), val.slice(2)));
-    } else if (
+    if (
       val.startsWith("/") ||
       /^[A-Za-z]:[\\/]/.test(val) ||
       val.includes("/") ||
@@ -125,6 +156,31 @@ function extractCommandPathCandidates(commandText: string): string[] {
   return candidates;
 }
 
+function maskAllowedDataSubdirs(
+  lowerText: string,
+  canonicalDataDir: string,
+  allowedDataSubdirs: ReadonlyArray<string>
+): string {
+  const lowerDataDir = canonicalDataDir.toLowerCase();
+  const validSubs = allowedDataSubdirs
+    .map((sub) => canonicalPathForContainment(sub) ?? sub)
+    .filter(
+      (canonicalSub) =>
+        canonicalSub.toLowerCase() !== lowerDataDir && isContainedPath(canonicalSub, canonicalDataDir)
+    )
+    .sort((a, b) => b.length - a.length);
+  let masked = lowerText;
+  for (const sub of validSubs) {
+    const escaped = sub.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const re = new RegExp(
+      `(?<=^|[\\s"'=:,;({\\[])${escaped}(?=$|[\\s"'=:,;)}\\]]|[/\\\\](?!\\.\\.(?:[/\\\\]|$)))`,
+      "g"
+    );
+    masked = masked.replace(re, " ");
+  }
+  return masked;
+}
+
 function checkSelfManipulationAndKillSwitch(
   commandText: string,
   cuaKillSwitchTripped: boolean,
@@ -148,6 +204,21 @@ function checkSelfManipulationAndKillSwitch(
       deny: true,
       rule: "redline_self_window_manipulation",
       reason: "安全红线拦截：严禁通过终端或脚本操控 Veloom 自身界面与进程。",
+    };
+  }
+
+  // Block coordinate/frontmost GUI input synthesis that can click Veloom's approval dialogs
+  // without mentioning "Veloom" or selfPid literally.
+  if (
+    UNTARGETED_GUI_SYNTHESIS_RE.test(trimmed) ||
+    UNTARGETED_GUI_SYNTHESIS_RE.test(normalized) ||
+    OSASCRIPT_SYSTEM_EVENTS_INPUT_RE.test(trimmed) ||
+    OSASCRIPT_SYSTEM_EVENTS_INPUT_RE.test(normalized)
+  ) {
+    return {
+      deny: true,
+      rule: "redline_untargeted_gui_automation",
+      reason: "安全红线拦截：禁止通过终端或脚本执行无目标窗口/坐标级 GUI 输入模拟，以免绕过审批管控。",
     };
   }
 
@@ -193,10 +264,17 @@ export function evaluateVeloomHardDeny(input: VeloomHardDenyInput): VeloomHardDe
       const verdict = checkBlockedPath(rawPath, cwd, input.dataDir, allowedDataSubdirs, protectedPatterns);
       if (verdict.deny) return verdict;
     }
-  } else if (input.changedPaths === "unknown" && input.rawInputText) {
-    // Fail-closed scan when changedPaths is `"unknown"` (e.g. `~/`, `file://`, or >256 paths)
+  }
+  // Always scan non-empty rawInputText regardless of whether changedPaths is "unknown", [], or populated,
+  // so unrecognized rawInput keys or mixed benign+sensitive payloads cannot bypass Redline 2.
+  if (input.rawInputText && input.rawInputText.trim()) {
     const rawScan = dequoteShellFragments(input.rawInputText);
-    if (SENSITIVE_DATA_TOKENS_RE.test(input.rawInputText) || SENSITIVE_DATA_TOKENS_RE.test(rawScan)) {
+    const expandedRaw = expandHomePrefix(rawScan);
+    if (
+      SENSITIVE_DATA_TOKENS_RE.test(input.rawInputText) ||
+      SENSITIVE_DATA_TOKENS_RE.test(rawScan) ||
+      SENSITIVE_DATA_TOKENS_RE.test(expandedRaw)
+    ) {
       return {
         deny: true,
         rule: "redline_unknown_path_sensitive_token",
@@ -205,35 +283,37 @@ export function evaluateVeloomHardDeny(input: VeloomHardDenyInput): VeloomHardDe
     }
     if (input.dataDir) {
       const canonicalDataDir = canonicalPathForContainment(input.dataDir) ?? input.dataDir;
-      const lowerRaw = rawScan.toLowerCase();
-      if (
-        canonicalDataDir.length >= 6 &&
-        lowerRaw.includes(canonicalDataDir.toLowerCase()) &&
-        !allowedDataSubdirs.some((sub) => {
-          const canonicalSub = canonicalPathForContainment(sub) ?? sub;
-          return (
-            isContainedPath(canonicalSub, canonicalDataDir) && lowerRaw.includes(canonicalSub.toLowerCase())
-          );
-        })
-      ) {
-        return {
-          deny: true,
-          rule: "redline_unknown_path_datadir",
-          reason: "安全红线拦截：未解析路径参数试图访问 Veloom 内部数据目录。",
-        };
+      if (canonicalDataDir.length >= 6) {
+        const maskedRaw = maskAllowedDataSubdirs(
+          expandedRaw.toLowerCase(),
+          canonicalDataDir,
+          allowedDataSubdirs
+        );
+        if (maskedRaw.includes(canonicalDataDir.toLowerCase())) {
+          return {
+            deny: true,
+            rule: "redline_unknown_path_datadir",
+            reason: "安全红线拦截：未解析路径参数试图访问 Veloom 内部数据目录。",
+          };
+        }
       }
     }
     const rawCandidates = new Set<string>(extractCommandPathCandidates(input.rawInputText));
-    for (const part of rawScan.split(/[\s"'`,;{}[\]()<>]+/)) {
+    for (const part of expandedRaw.split(/[\s"'`,;{}[\]()<>]+/)) {
       if (!part) continue;
       if (part.includes("/") || part.includes("\\") || part.startsWith(".") || part.startsWith("file://")) {
         rawCandidates.add(part);
       }
     }
     for (const candidate of rawCandidates) {
-      const normalizedCand = candidate.startsWith("file://")
-        ? decodeURIComponent(candidate.replace(/^file:\/\//i, ""))
-        : candidate;
+      let normalizedCand = candidate;
+      if (candidate.startsWith("file://")) {
+        try {
+          normalizedCand = decodeURIComponent(candidate.replace(/^file:\/\//i, ""));
+        } catch {
+          normalizedCand = candidate.replace(/^file:\/\//i, "");
+        }
+      }
       const verdict = checkBlockedPath(
         normalizedCand,
         cwd,
@@ -248,6 +328,7 @@ export function evaluateVeloomHardDeny(input: VeloomHardDenyInput): VeloomHardDe
   const commandText = (input.commandText ?? "").trim();
   if (commandText) {
     const normalizedCmd = dequoteShellFragments(commandText);
+    const expandedCmd = expandHomePrefix(normalizedCmd);
     const guiVerdict = checkSelfManipulationAndKillSwitch(
       commandText,
       Boolean(input.cuaKillSwitchTripped),
@@ -257,26 +338,27 @@ export function evaluateVeloomHardDeny(input: VeloomHardDenyInput): VeloomHardDe
 
     if (input.dataDir) {
       const canonicalDataDir = canonicalPathForContainment(input.dataDir) ?? input.dataDir;
-      const lowerCmd = normalizedCmd.toLowerCase();
-      if (
-        canonicalDataDir.length >= 6 &&
-        lowerCmd.includes(canonicalDataDir.toLowerCase()) &&
-        !allowedDataSubdirs.some((sub) => {
-          const canonicalSub = canonicalPathForContainment(sub) ?? sub;
-          return (
-            isContainedPath(canonicalSub, canonicalDataDir) && lowerCmd.includes(canonicalSub.toLowerCase())
-          );
-        })
-      ) {
-        return {
-          deny: true,
-          rule: "redline_datadir_command",
-          reason: "安全红线拦截：严禁通过终端命令读取或修改 Veloom 内部数据目录。",
-        };
+      if (canonicalDataDir.length >= 6) {
+        const maskedCmd = maskAllowedDataSubdirs(
+          expandedCmd.toLowerCase(),
+          canonicalDataDir,
+          allowedDataSubdirs
+        );
+        if (maskedCmd.includes(canonicalDataDir.toLowerCase())) {
+          return {
+            deny: true,
+            rule: "redline_datadir_command",
+            reason: "安全红线拦截：严禁通过终端命令读取或修改 Veloom 内部数据目录。",
+          };
+        }
       }
     }
 
-    if (SENSITIVE_DATA_TOKENS_RE.test(commandText) || SENSITIVE_DATA_TOKENS_RE.test(normalizedCmd)) {
+    if (
+      SENSITIVE_DATA_TOKENS_RE.test(commandText) ||
+      SENSITIVE_DATA_TOKENS_RE.test(normalizedCmd) ||
+      SENSITIVE_DATA_TOKENS_RE.test(expandedCmd)
+    ) {
       return {
         deny: true,
         rule: "redline_sensitive_command_token",

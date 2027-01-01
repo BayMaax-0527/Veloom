@@ -752,6 +752,7 @@ export function Composer({
             isQuickPanel={isQuickPanel}
             acceptDocumentDrop={acceptDocumentDrop}
             dragActive={dragActive}
+            loomEnabled={loomEnabled}
             loomReferenceEnabled={loomReferenceEnabled}
             onToggleLoomReference={onToggleLoomReference}
           />

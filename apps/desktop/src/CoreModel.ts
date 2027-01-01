@@ -388,18 +388,31 @@ export async function coreCompletion(
   const maxRetries = Math.max(0, resilience?.maxRetries ?? 0);
   const idleMs = resilience?.streamIdleTimeoutMs ?? 120_000;
   const dispatchRequest = async (bodyObj: Record<string, unknown>, streaming = false): Promise<Response> => {
-    const headersController = new AbortController();
-    const headersTimer = setTimeout(() => headersController.abort(), idleMs);
-    headersTimer.unref?.();
-    const attemptSignal = AbortSignal.any([signal, headersController.signal]);
+    let lastAttemptTimedOut = false;
     try {
       return await fetchWithResilience({
-        fetchImpl: send,
+        // Create a fresh per-attempt header timeout inside fetchImpl so queue wait and retry
+        // backoffs do not consume a single shared timeout across attempts.
+        fetchImpl: async (reqUrl, reqInit) => {
+          const headersController = new AbortController();
+          const headersTimer = setTimeout(() => headersController.abort(), idleMs);
+          headersTimer.unref?.();
+          const attemptSignal = AbortSignal.any([signal, headersController.signal]);
+          try {
+            return await send(reqUrl, { ...(reqInit ?? {}), signal: attemptSignal });
+          } catch (attemptErr) {
+            if (headersController.signal.aborted && !signal.aborted) {
+              lastAttemptTimedOut = true;
+            }
+            throw attemptErr;
+          } finally {
+            clearTimeout(headersTimer);
+          }
+        },
         url: streaming ? streamUrlHref : url.href,
         init: {
           method: "POST",
           headers,
-          signal: attemptSignal,
           redirect: "error",
           credentials: "omit",
           body: JSON.stringify(bodyObj),
@@ -407,7 +420,7 @@ export async function coreCompletion(
         providerName: profile.name || profile.id || protocol,
         modelId: model,
         priority: "background",
-        signal: attemptSignal,
+        signal,
         maxRetries,
         breaker: resilience?.breaker,
         sleep: resilience?.sleep,
@@ -427,7 +440,7 @@ export async function coreCompletion(
       signal.throwIfAborted();
       if (error instanceof CircuitOpenError || (error instanceof Error && error.name === "CoreBudgetError"))
         throw error;
-      const timedOutLocally = headersController.signal.aborted && !signal.aborted;
+      const timedOutLocally = lastAttemptTimedOut;
       const wrapped = new Error(
         timedOutLocally ? "模型响应超时，请稍后重试" : "模型连接失败，请核对服务地址和网络"
       );
@@ -435,8 +448,6 @@ export async function coreCompletion(
         (wrapped as Error & { timeoutDrop?: boolean }).timeoutDrop = true;
       }
       throw wrapped;
-    } finally {
-      clearTimeout(headersTimer);
     }
   };
 

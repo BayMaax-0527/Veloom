@@ -5,6 +5,7 @@ import { type MindMapDocument, parseMindMapJson } from "../../../shared/src/Mind
 import type { FileEntry, PptSlidePreview } from "../../../shared/src/Types.js";
 import { resetVeloomClient } from "../services/VeloomClient.js";
 import { flushAllAutoSaves, registerAutoSaveFlush } from "./AutoSaveRegistry.js";
+import { ConfirmDialogHost } from "./ConfirmDialog.js";
 import { CodeFileEditor, isSensitiveCodeDraftTarget } from "./CodeFileEditor.js";
 import { DocumentPreviewTab } from "./DocumentPreviewTab.js";
 import { MarkdownView } from "./MarkdownView.js";
@@ -194,8 +195,15 @@ describe("R2-P2-15 & R2-P2-16: Deletion broadcast prevents writeText resurrectio
       openEntry: vi.fn(async () => true),
     });
 
+    render(<ConfirmDialogHost />);
+    let delPromise!: Promise<void>;
+    act(() => {
+      delPromise = mutations.handleDelete(entry);
+    });
+    const confirmBtn = await screen.findByRole("button", { name: t("sf.common.moveToTrash") });
     await act(async () => {
-      await mutations.handleDelete(entry);
+      fireEvent.click(confirmBtn);
+      await delPromise;
     });
     expect(localStorage.getItem("veloom:md-draft:/proj/note.txt")).toBeNull();
     unmount();

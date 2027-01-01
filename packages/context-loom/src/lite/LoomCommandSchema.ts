@@ -1,5 +1,5 @@
-import { validPageRanges } from "@veloom/shared/ScopedAttachmentHelpers.js";
 import type { LiteRequest } from "@veloom/shared/LoomLite.js";
+import { validPageRanges } from "@veloom/shared/ScopedAttachmentHelpers.js";
 import { taskAccessSchema } from "@veloom/shared/TaskAccess.js";
 import { z } from "zod";
 
@@ -115,6 +115,7 @@ export const popupForegroundOptions = z.strictObject({
   access: taskAccessSchema.optional(),
   modeId: token.optional(),
   webSearch: webSearchTurnRequestSchema.optional(),
+  privacyProtected: z.boolean().optional(),
 });
 
 export const foregroundOptions = z.strictObject({

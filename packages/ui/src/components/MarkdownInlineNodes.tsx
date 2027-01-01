@@ -19,7 +19,7 @@ import type { MdxJsxFlowElement, MdxJsxTextElement } from "mdast-util-mdx-jsx";
 import React from "react";
 import { MarkdownDocumentImage } from "./MarkdownMediaBlocks.js";
 import { isSafeDocumentUrl, parseInlineCssObject } from "./markdown/RichFormattingPure.js";
-import { parsePdfAnchorHash } from "./PdfPreviewHelpers.js";
+import { parsePdfAnchorHash } from "./PdfAnchorHelpers.js";
 import type { PreviewArtifact } from "./RightWorkbenchTypes.js";
 import type { SurfaceBridge } from "./surface/SurfaceSession.js";
 import { AttachmentKindIcon } from "./WorkspaceAttachmentPicker.js";

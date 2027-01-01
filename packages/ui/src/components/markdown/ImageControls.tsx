@@ -1,4 +1,3 @@
-import { useId, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import {
   $isImageNode,
   activeEditor$,
@@ -7,13 +6,14 @@ import {
   imageUploadState$,
   openEditImageDialog$,
   readOnly$,
+  type SaveImageParameters,
   saveImage$,
   useCellValue,
   usePublisher,
-  type SaveImageParameters,
 } from "@mdxeditor/editor";
 import { $getNodeByKey, getNearestEditorFromDOMNode } from "lexical";
 import { ImagePlus, Pencil, Trash2 } from "lucide-react";
+import { type FormEvent, type MouseEvent, useId, useRef, useState } from "react";
 import { isImeComposing } from "../../app/ImeGuard.js";
 import { useT } from "../../app/UseLocale.js";
 import {
@@ -169,9 +169,15 @@ function ImageModalForm({
               />
             </label>
 
-            {invalidAddress && <div className="mm-modal-error">{t("mr.image.invalidSrc")}</div>}
+            {invalidAddress && (
+              <div className="mm-modal-error" role="alert">
+                {t("mr.image.invalidSrc")}
+              </div>
+            )}
             {upload === "error" && file?.length ? (
-              <div className="mm-modal-error">{t("mr.image.uploadError")}</div>
+              <div className="mm-modal-error" role="alert">
+                {t("mr.image.uploadError")}
+              </div>
             ) : null}
           </form>
         </DialogBody>

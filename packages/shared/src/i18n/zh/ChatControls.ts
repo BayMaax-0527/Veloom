@@ -260,7 +260,7 @@ export const ZH_CHAT_CONTROLS = {
   "cc.inbox.daysAria": "按日期查看本地收集原件",
   "cc.inbox.entryCount": "{count} 条",
   "cc.inbox.scopeAria": "查看记录范围",
-  "cc.inbox.revealDayTooltip": "在访达中显示当天原件",
+  "cc.inbox.revealDayTooltip": "在文件管理器中显示当天原件",
   "cc.inbox.viewOriginal": "查看原件",
   "cc.inbox.noDomainRecords": "当天没有{domain}记录",
   "cc.inbox.promoteBtn": "转存 {summary}到「{name}」",
@@ -337,7 +337,7 @@ export const ZH_CHAT_CONTROLS = {
   // DocumentPreviewHeader
   "cc.preview.openInSpace": "在空间打开",
   "cc.preview.locateInTree": "在文件树中定位",
-  "cc.preview.revealInFinder": "在访达中显示",
+  "cc.preview.revealInFinder": "在文件管理器中显示",
   "cc.preview.discardTitle": "放弃未保存修改？",
   "cc.preview.discardDesc": "从磁盘重新读取将覆盖当前未保存内容，确定继续吗？",
   "cc.preview.discardConfirm": "放弃并重新读取",

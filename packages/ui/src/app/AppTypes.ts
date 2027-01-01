@@ -1,21 +1,7 @@
-import { DEFAULT_LOOMI_APPEARANCE } from "@veloom/shared";
-import { t, type VeloomLocale } from "@veloom/shared/I18n.js";
-import { createContext, useContext } from "react";
-import { matterSelectionKey } from "@veloom/shared/MatterAttachment.js";
-import {
-  buildBoundedFileAttachmentId,
-  docScopeKey,
-  getAttachmentDocScope,
-  type PromptAttachmentDocScope,
-  type ScopedPromptAttachment,
-} from "../components/ScopedPreviewSelection.js";
-import { isSensitiveMatter } from "../components/CoreOverview.js";
-import { libraryAttachment, matchesLibraryPin } from "@veloom/shared/LibraryAccess.js";
-import type { LibraryDocument } from "@veloom/shared/LoomCoreTypes.js";
 import type {
   AppPreferences,
-  ConversationOrganization,
   CanvasDraftRecord,
+  ConversationOrganization,
   EnterKeyMode,
   MessageRecord,
   ProjectRecord,
@@ -25,12 +11,27 @@ import type {
   TimelineBlock,
   TurnStage,
 } from "@veloom/shared";
+import { DEFAULT_LOOMI_APPEARANCE } from "@veloom/shared";
+import { t, type VeloomLocale } from "@veloom/shared/I18n.js";
+import { libraryAttachment, matchesLibraryPin } from "@veloom/shared/LibraryAccess.js";
+import type { LibraryDocument } from "@veloom/shared/LoomCoreTypes.js";
+import { matterSelectionKey } from "@veloom/shared/MatterAttachment.js";
+import { createContext, useContext } from "react";
 import type { ChatTurnRailItem } from "../components/ChatTurnNavigator.js";
 import type { PaletteAction } from "../components/CommandPalette.js";
+import { isSensitiveMatter } from "../components/CoreOverview.js";
 import type { DocumentAiStatus } from "../components/DocumentAiStatusCapsule.js";
 import type { PluginsNavView } from "../components/PluginsSidebar.js";
 import type { ScheduleSidebarView } from "../components/SchedulesView.js";
+import {
+  buildBoundedFileAttachmentId,
+  docScopeKey,
+  getAttachmentDocScope,
+  type PromptAttachmentDocScope,
+  type ScopedPromptAttachment,
+} from "../components/ScopedPreviewSelection.js";
 import type { SpaceCategory } from "../components/SpaceViewHelpers.js";
+import { stripInternalProtocolTags } from "./InternalProtocolMessage.js";
 
 export type AppNavTab = "chat" | "todo" | "space" | "loom" | "schedules" | "plugins";
 
@@ -309,8 +310,9 @@ export function buildChatTurnRailItems(
   activeLiveTurn: LiveTurnState | null,
   locale?: VeloomLocale
 ): ChatTurnRailItem[] {
+  const MAX_RAW_PREVIEW_CHARS = 600;
   const cleanPreview = (raw: string, maxLen: number): string =>
-    raw
+    stripInternalProtocolTags(raw.length > MAX_RAW_PREVIEW_CHARS ? raw.slice(0, MAX_RAW_PREVIEW_CHARS) : raw)
       .replace(/```[\s\S]*?```/g, ` ${t("ah.timeline.codePlaceholder", undefined, locale)} `)
       .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
       .replace(/[`*_#>~|]+/g, " ")
@@ -332,20 +334,28 @@ export function buildChatTurnRailItems(
           ).slice(0, 120)
         : "");
     const responseParts: string[] = [];
+    let responseLen = 0;
+    const pushResponsePart = (text: string) => {
+      if (!text || responseLen >= MAX_RAW_PREVIEW_CHARS) return;
+      const slice = text.slice(0, MAX_RAW_PREVIEW_CHARS - responseLen);
+      responseParts.push(slice);
+      responseLen += slice.length + 1;
+    };
     let j = i + 1;
     while (j < messages.length && messages[j].role !== "user") {
       if (messages[j].role === "assistant" && messages[j].content) {
-        responseParts.push(messages[j].content);
+        pushResponsePart(messages[j].content);
       }
       j += 1;
     }
     const isTrailingTurn = j >= messages.length;
-    if (isTrailingTurn && activeLiveTurn) {
-      const liveText = activeLiveTurn.blocks
-        .filter((b): b is Extract<TimelineBlock, { type: "text" }> => b.type === "text")
-        .map((b) => b.text)
-        .join(" ");
-      if (liveText) responseParts.push(liveText);
+    if (isTrailingTurn && activeLiveTurn && responseLen < MAX_RAW_PREVIEW_CHARS) {
+      for (const b of activeLiveTurn.blocks) {
+        if (b.type === "text") {
+          pushResponsePart(b.text);
+          if (responseLen >= MAX_RAW_PREVIEW_CHARS) break;
+        }
+      }
     }
     turns.push({
       turn: turns.length + 1,

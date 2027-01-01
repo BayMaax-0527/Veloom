@@ -1,6 +1,8 @@
 import { join } from "node:path";
 import { getLoomiDisplayName } from "@veloom/shared";
-import { app, BrowserWindow, Menu, nativeImage, nativeTheme, Tray } from "electron";
+import { canonicalPathsEqualSync } from "@veloom/shared/WinFsHelpers.js";
+import * as electronNs from "electron";
+import { app, BrowserWindow, type IpcMainInvokeEvent, Menu, nativeImage, nativeTheme, Tray } from "electron";
 import {
   loadNativeAppIcon,
   loadNativeTrayIcon,
@@ -15,10 +17,15 @@ import {
   registeredRoot,
   stopActiveFileWatcher,
 } from "./MainRuntime.js";
+import { syncAppAttentionBadge } from "./MainRuntimeSystem.js";
 import { registerVeloomMediaProtocol } from "./MediaSession.js";
 import { platformAdapter } from "./PlatformAdapter.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
-import { guardSurfaceNavigation, installSurfaceSandbox } from "./SurfaceSandbox.js";
+import {
+  guardSurfaceNavigation,
+  installSurfaceSandbox,
+  setVeloomMediaRequestGuard,
+} from "./SurfaceSandbox.js";
 import { buildTrayCopy, formatTrayScanTime } from "./TrayMenuLabels.js";
 import { attachHardenedWebviewHost, installHostSessionCsp } from "./WebviewHostGuard.js";
 import { attachWindowStatePersistence, loadWindowState } from "./WindowState.js";
@@ -84,6 +91,59 @@ export function headlessSmoke() {
   );
 }
 
+const hiddenForTrayWindows = new WeakMap<MainRuntime, Set<BrowserWindow>>();
+
+function hideMainAndDetachedToTray(rt: MainRuntime): void {
+  const hiddenSet = new Set<BrowserWindow>();
+  for (const detachedWin of rt.workbenchHub?.getDetachedBrowserWindows?.() ?? []) {
+    if (!detachedWin.isDestroyed() && detachedWin.isVisible()) {
+      detachedWin.hide();
+      hiddenSet.add(detachedWin);
+    }
+  }
+  hiddenForTrayWindows.set(rt, hiddenSet);
+  if (rt.mainWindow && !rt.mainWindow.isDestroyed()) {
+    rt.mainWindow.hide();
+  }
+}
+
+function restoreDetachedFromTray(rt: MainRuntime): void {
+  const hiddenSet = hiddenForTrayWindows.get(rt);
+  if (!hiddenSet) return;
+  hiddenForTrayWindows.delete(rt);
+  for (const win of hiddenSet) {
+    if (!win.isDestroyed()) {
+      if (win.isMinimized()) win.restore();
+      win.showInactive();
+    }
+  }
+}
+
+export function installApplicationMenu(): void {
+  if (process.env.VELOOM_SMOKE_TEST === "1") return;
+  try {
+    if (process.platform === "darwin") {
+      // Keep standard macOS App/Edit/Window roles without binding Cmd+W so detached
+      // workbench windows and integrated terminals handle tab close cleanly.
+      const template: Electron.MenuItemConstructorOptions[] = [
+        { role: "appMenu" },
+        { role: "editMenu" },
+        {
+          role: "windowMenu",
+          submenu: [{ role: "minimize" }, { role: "zoom" }, { type: "separator" }, { role: "front" }],
+        },
+      ];
+      Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+    } else {
+      // On Windows & Linux, removing the default Chromium menu hides the unlocalized
+      // English bar and prevents Ctrl+W / Ctrl+R / Ctrl+Shift+I from hijacking tabs/terminals.
+      Menu.setApplicationMenu(null);
+    }
+  } catch {
+    // ignore in restricted/headless test harnesses
+  }
+}
+
 export function showMainWindow(rt: MainRuntime, options?: { force?: boolean }): void {
   if (headlessSmoke() || (rt.isQuitting && !options?.force)) return;
   if (rt.openInteractive) {
@@ -103,6 +163,7 @@ export function showMainWindow(rt: MainRuntime, options?: { force?: boolean }): 
   if (rt.mainWindow.isMinimized()) rt.mainWindow.restore();
   rt.mainWindow.show();
   rt.mainWindow.focus();
+  restoreDetachedFromTray(rt);
 }
 
 export interface AppNavigatePayload {
@@ -211,19 +272,7 @@ export function refreshTrayMenu(rt: MainRuntime): void {
     // The rest of the tray remains available.
   }
 
-  const totalTodos = workCount + personalCount;
-  try {
-    if (
-      process.platform === "darwin" &&
-      !headlessSmoke() &&
-      process.env.VELOOM_SMOKE_TEST !== "1" &&
-      app.dock
-    ) {
-      app.dock.setBadge(totalTodos > 0 ? (totalTodos > 99 ? "99+" : String(totalTodos)) : "");
-    }
-  } catch {
-    // ignore dock badge error
-  }
+  syncAppAttentionBadge(rt);
   const copy = buildTrayCopy({
     loomiName,
     workCount,
@@ -261,7 +310,9 @@ export function refreshTrayMenu(rt: MainRuntime): void {
     ? [
         {
           label: copy.openPopup,
-          accelerator: rt.cachedPreferences?.globalShortcut || "Alt+Space",
+          accelerator:
+            rt.cachedPreferences?.globalShortcut ||
+            (process.platform === "darwin" ? "Alt+Space" : "CommandOrControl+Shift+Space"),
           click: () => rt.toggleLoomiPopup?.(),
         },
         { type: "separator" },
@@ -297,14 +348,13 @@ export function refreshTrayMenu(rt: MainRuntime): void {
         {
           label: copy.hideToTray,
           click: () => {
-            if (rt.mainWindow && !rt.mainWindow.isDestroyed()) rt.mainWindow.hide();
+            hideMainAndDetachedToTray(rt);
           },
         },
         { type: "separator" },
         {
           label: copy.quitLabel,
           click: () => {
-            rt.isQuitting = true;
             app.quit();
           },
         },
@@ -331,6 +381,38 @@ export function ensureTray(rt: MainRuntime): void {
 }
 
 export function registerMediaProtocol(rt: MainRuntime): void {
+  setVeloomMediaRequestGuard((rawUrl, webContentsId) => {
+    let url: URL;
+    try {
+      url = new URL(rawUrl);
+    } catch {
+      return false;
+    }
+    const mainWc = rt.mainWindow && !rt.mainWindow.isDestroyed() ? rt.mainWindow.webContents : null;
+    const isMain = Boolean(mainWc && !mainWc.isDestroyed() && mainWc.id === webContentsId);
+    if (url.hostname === "plugin-icon") {
+      return isMain;
+    }
+    if (url.hostname !== "asset") {
+      return false;
+    }
+    if (isMain) return true;
+    const rawRoot = url.searchParams.get("root") ?? "";
+    if (!rawRoot) return false;
+    const wc = (
+      electronNs as {
+        webContents?: { fromId?: (id: number) => import("electron").WebContents | undefined };
+      }
+    ).webContents?.fromId?.(webContentsId);
+    if (!wc || wc.isDestroyed()) return false;
+    const winId = rt.workbenchHub?.resolveWindowIdForEvent({
+      sender: wc,
+      senderFrame: wc.mainFrame,
+    } as IpcMainInvokeEvent);
+    if (!winId) return false;
+    const pinnedRoot = rt.workbenchHub?.getState(winId).group.projectRoot;
+    return Boolean(pinnedRoot && canonicalPathsEqualSync(pinnedRoot, rawRoot));
+  });
   installSurfaceSandbox();
   registerVeloomMediaProtocol({
     registeredRoot: (projectRoot) => registeredRoot(rt, projectRoot),
@@ -445,10 +527,9 @@ export function createWindow(rt: MainRuntime): void {
     }
     if (rt.isQuitting || process.env.VELOOM_SMOKE_TEST === "1") return;
     event.preventDefault();
-    if (rt.cachedPreferences.closeBehavior === "tray") {
-      rt.mainWindow?.hide();
+    if (rt.cachedPreferences.closeBehavior === "tray" && rt.tray && !rt.tray.isDestroyed()) {
+      hideMainAndDetachedToTray(rt);
     } else {
-      rt.isQuitting = true;
       app.quit();
     }
   });

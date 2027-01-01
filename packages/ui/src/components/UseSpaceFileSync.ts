@@ -154,6 +154,7 @@ export function useSpaceFileSync({
   const openFileInProject = Boolean(
     openFilePath && projectRoot && isPathWithinRoot(openFilePath, projectRoot)
   );
+  const prevActiveRef = useRef(active);
 
   useEffect(() => {
     const files = tryGetVeloomClient()?.files;
@@ -169,6 +170,42 @@ export function useSpaceFileSync({
       void files.setActiveCanvas(projectRoot, null).catch(() => {});
     };
   }, [active, openFilePath, projectRoot, openFileInProject]);
+
+  // Re-check disk freshness when Space returns from inactive -> active.
+  useEffect(() => {
+    const wasActive = prevActiveRef.current;
+    prevActiveRef.current = active;
+    if (wasActive || !active || !projectRoot) return;
+    void refreshFiles();
+    if (!openFile || !openFileInProject) return;
+    const files = tryGetVeloomClient()?.files;
+    if (!files) return;
+    let cancelled = false;
+    void files
+      .inspectProjectFile(openFile.path, projectRoot)
+      .then((identity) => {
+        if (cancelled) return;
+        const expected = visitedFiles.current.get(openFile.path);
+        if (expected && identity === expected) return;
+        void openEntry(openFile, initialEditorMode, "watch", false).then((loaded) => {
+          if (!cancelled && loaded) onSyncedExternalToast(translate("sf.space.syncedExternal"));
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    active,
+    projectRoot,
+    openFile,
+    openFileInProject,
+    initialEditorMode,
+    visitedFiles,
+    refreshFiles,
+    openEntry,
+    onSyncedExternalToast,
+  ]);
 
   const canvas = useMemo<ActiveCanvasState | null>(() => {
     if (!openFile || !openFileInProject) return null;
@@ -234,7 +271,32 @@ export function useSpaceFileSync({
     if (!sameWorkspacePath(fileChangedSignal.filePath, openFile.path)) return;
     if (lastHandledWatchSeqRef.current === fileChangedSignal.seq) return;
     lastHandledWatchSeqRef.current = fileChangedSignal.seq;
-    if (Date.now() - lastSelfSaveAtRef.current < 1600) return;
+    // Deduplicate by disk revision/identity inside openEntry rather than dropping events by wall clock.
+    void lastSelfSaveAtRef;
+    const files = tryGetVeloomClient()?.files;
+    const isBinaryLike =
+      classifyFileEntry(openFile) === "office" ||
+      (classifyFileEntry(openFile) === "spreadsheet" &&
+        openFile.ext.toLowerCase() !== ".csv" &&
+        openFile.ext.toLowerCase() !== ".tsv") ||
+      (classifyFileEntry(openFile) === "media" && openFile.ext.toLowerCase() !== ".svg");
+    if (isBinaryLike && files) {
+      let cancelled = false;
+      void files
+        .inspectProjectFile(openFile.path, projectRoot)
+        .then((identity) => {
+          if (cancelled) return;
+          const expected = visitedFiles.current.get(openFile.path);
+          if (expected && identity === expected) return;
+          void openEntry(openFile, initialEditorMode, "watch", false).then((loaded) => {
+            if (!cancelled && loaded) onSyncedExternalToast(translate("sf.space.syncedExternal"));
+          });
+        })
+        .catch(() => {});
+      return () => {
+        cancelled = true;
+      };
+    }
     void openEntry(openFile, initialEditorMode, "watch", false).then((loaded) => {
       if (loaded) onSyncedExternalToast(translate("sf.space.syncedExternal"));
     });
@@ -244,6 +306,7 @@ export function useSpaceFileSync({
     projectRoot,
     initialEditorMode,
     openEntry,
+    visitedFiles,
     lastSelfSaveAtRef,
     lastHandledWatchSeqRef,
     onSyncedExternalToast,

@@ -100,6 +100,11 @@ export function App() {
   }, [loom.refreshLoom2State, loom.setLoom2RefreshSignal, prefs.setPreferences]);
 
   // Subscribe to macOS Menu Bar Tray & Desktop Notification deep-link navigation
+  const pendingPrefillRef = useRef<{
+    projectId: string | null;
+    sessionId: string | null;
+    prompt: string;
+  } | null>(null);
   const trayNavigateRef = useRef<
     (payload: Parameters<Parameters<VeloomApi["loom2"]["onTrayNavigate"]>[0]>[0]) => Promise<void>
   >(async () => {});
@@ -119,7 +124,9 @@ export function App() {
     );
     const targetTab = hasLoomiTarget && payload.tab === "todo" ? "loom" : payload.tab;
     if (!(await nav.setNavTab(targetTab, payload.projectId))) return;
-    if (payload.projectId && payload.projectId !== activeProjectId) {
+    const switchingProject = Boolean(payload.projectId && payload.projectId !== activeProjectId);
+    const switchingSession = Boolean(payload.sessionId && payload.sessionId !== activeSessionId);
+    if (switchingProject && payload.projectId) {
       if (payload.sessionId) pendingJumpSessionIdRef.current = payload.sessionId;
       if (payload.tab === "schedules" && payload.scheduleTaskId) {
         pendingJumpScheduleTaskIdRef.current = payload.scheduleTaskId;
@@ -131,11 +138,22 @@ export function App() {
     if (payload.openBrief) agent.setFilter("all");
     if (payload.openScope) app.requestScope((v) => v + 1);
     if (payload.prefillPrompt) {
-      app.setInput(payload.prefillPrompt);
+      if (switchingProject || switchingSession) {
+        pendingPrefillRef.current = {
+          projectId: payload.projectId ?? activeProjectId ?? null,
+          sessionId: payload.sessionId ?? null,
+          prompt: payload.prefillPrompt,
+        };
+      } else {
+        app.setInput(payload.prefillPrompt);
+      }
     }
     if (payload.filePath) {
-      if (targetTab === "space") nav.openSpaceFile(payload.filePath);
-      else void handleOpenLocalFile(payload.filePath);
+      if (targetTab === "space") {
+        await nav.openSpaceFileInProject(payload.filePath, payload.projectId);
+      } else {
+        void handleOpenLocalFile(payload.filePath);
+      }
     }
     if (
       (payload.tab === "todo" || payload.tab === "loom") &&
@@ -157,6 +175,15 @@ export function App() {
       }
     }
   };
+  useEffect(() => {
+    const pending = pendingPrefillRef.current;
+    if (!pending) return;
+    if (pending.projectId && activeProjectId !== pending.projectId) return;
+    if (pending.sessionId && activeSessionId !== pending.sessionId) return;
+    pendingPrefillRef.current = null;
+    app.setInput(pending.prompt);
+  }, [activeProjectId, activeSessionId, app.setInput]);
+
   useEffect(() => {
     const onTrayNavigate = tryGetVeloomClient()?.loom2?.onTrayNavigate;
     if (!onTrayNavigate) return;
@@ -187,6 +214,11 @@ export function App() {
       <HistoryPreview />
       <div
         className={`vl-shell ${nav.draggingSide ? "vl-resizing" : ""}`}
+        data-platform={
+          typeof navigator !== "undefined" && /mac/i.test(navigator.platform || navigator.userAgent)
+            ? "darwin"
+            : "other"
+        }
         data-loomi={navTab === "loom" || navTab === "todo" || undefined}
         data-sidebar-collapsed={nav.sidebarCollapsed ? "true" : undefined}
         data-rightbar-docked={nav.rightbarDocked ? "true" : undefined}
@@ -248,9 +280,32 @@ export function App() {
         {!nav.sidebarCollapsed && (
           <div
             className="vl-sidebar-divider"
+            role="separator"
+            tabIndex={0}
+            aria-orientation="vertical"
+            aria-label={t("ah.resizeLeftSidebar")}
+            aria-valuemin={240}
+            aria-valuemax={Math.round(nav.columns.leftMax)}
+            aria-valuenow={Math.round(nav.columns.left)}
             data-side="left"
             data-dragging={nav.draggingSide === "left" ? "true" : undefined}
             onMouseDown={(e) => nav.startResize("left", e.clientX)}
+            onKeyDown={(e) => {
+              const step = e.shiftKey ? 48 : 16;
+              if (e.key === "ArrowLeft") {
+                e.preventDefault();
+                nav.resizeByKeyboard("left", nav.columns.left - step);
+              } else if (e.key === "ArrowRight") {
+                e.preventDefault();
+                nav.resizeByKeyboard("left", nav.columns.left + step);
+              } else if (e.key === "Home") {
+                e.preventDefault();
+                nav.resizeByKeyboard("left", 240);
+              } else if (e.key === "End") {
+                e.preventDefault();
+                nav.resizeByKeyboard("left", nav.columns.leftMax);
+              }
+            }}
           />
         )}
 
@@ -299,6 +354,7 @@ export function App() {
             )}
             {navTab === "schedules" && (
               <SchedulesView
+                onOpenSettings={() => app.openSettings("providers", { providersTab: "api" })}
                 onRepairCredentials={(profileId) =>
                   app.openSettings("providers", { providersTab: "api", repairProfileId: profileId })
                 }
@@ -432,8 +488,11 @@ export function App() {
               currentModelId={currentModelId}
               currentThoughtLevel={currentThoughtLevel}
               loomReferenceEnabled={
-                activeSession ? Boolean(activeSession.loomReferenceEnabled) : draftLoomRef
+                activeSession
+                  ? activeSession.projectId === activeProjectId && Boolean(activeSession.loomReferenceEnabled)
+                  : draftLoomRef
               }
+              loomEnabled={loom.loomEnabled}
               onRememberQuickFocus={nav.rememberQuickFocus}
               onOpenQuick={() => setQuickOpen(true)}
               onCollapseQuick={nav.collapseQuickChat}
@@ -468,9 +527,32 @@ export function App() {
           {(nav.rightbarDocked || nav.quickDocked) && (
             <div
               className="vl-sidebar-divider"
+              role="separator"
+              tabIndex={0}
+              aria-orientation="vertical"
+              aria-label={t("ah.resizeRightPane")}
+              aria-valuemin={240}
+              aria-valuemax={Math.round(nav.columns.rightMax)}
+              aria-valuenow={Math.round(nav.columns.right)}
               data-side="right"
               data-dragging={nav.draggingSide === "right" ? "true" : undefined}
               onMouseDown={(e) => nav.startResize("right", e.clientX)}
+              onKeyDown={(e) => {
+                const step = e.shiftKey ? 48 : 16;
+                if (e.key === "ArrowLeft") {
+                  e.preventDefault();
+                  nav.resizeByKeyboard("right", nav.columns.right + step);
+                } else if (e.key === "ArrowRight") {
+                  e.preventDefault();
+                  nav.resizeByKeyboard("right", nav.columns.right - step);
+                } else if (e.key === "Home") {
+                  e.preventDefault();
+                  nav.resizeByKeyboard("right", 240);
+                } else if (e.key === "End") {
+                  e.preventDefault();
+                  nav.resizeByKeyboard("right", nav.columns.rightMax);
+                }
+              }}
             />
           )}
 

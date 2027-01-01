@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
+import { confirmAction } from "./ConfirmDialog.js";
 import { formatSpeechBytes } from "./SpeechVoiceBar.js";
 
 interface SettingsPortableRuntimeCardProps {
@@ -99,6 +100,13 @@ export function SettingsPortableRuntimeCard({
   async function handleUninstall() {
     const uninstallFn = tryGetVeloomClient()?.portableRuntime?.uninstall;
     if (busy || typeof uninstallFn !== "function") return;
+    const ok = await confirmAction({
+      title: t("sc.net.pyUninstallConfirmTitle"),
+      description: t("sc.net.pyUninstallConfirmDesc"),
+      confirmLabel: t("sc.net.pyUninstall"),
+      tone: "danger",
+    });
+    if (!ok) return;
     setBusy("uninstall");
     try {
       const res = await uninstallFn();

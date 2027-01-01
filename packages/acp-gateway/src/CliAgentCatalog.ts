@@ -420,6 +420,15 @@ export function buildCuratedWithRegistryEnrichment(
     if (!clean || clean.startsWith("/") || clean.startsWith("\\") || /^[a-zA-Z]:/.test(clean)) return false;
     return !clean.split(/[/\\]/).some((seg) => seg === ".." || seg === "");
   };
+  const isExactNpmPinnedSpec = (pkg: string) => {
+    const trimmed = pkg.trim();
+    if (!isSafePackageSpec(trimmed)) return false;
+    return /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*@[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?$/i.test(
+      trimmed
+    );
+  };
+  const resolveRegistryNpmPackageSpec = (pkg: string) =>
+    isExactNpmPinnedSpec(pkg) ? pkg.trim() : stripNpmPackageVersion(pkg);
   const isSafeHttpsUrl = (url: string) => {
     try {
       const parsed = new URL(url);
@@ -538,17 +547,17 @@ export function buildCuratedWithRegistryEnrichment(
 
     const installOptions: CliInstallOption[] = [];
     if (npxSpec?.package) {
-      const pkgBase = stripNpmPackageVersion(npxSpec.package);
-      if (isSafePackageSpec(pkgBase)) {
+      const pkgSpec = resolveRegistryNpmPackageSpec(npxSpec.package);
+      if (isSafePackageSpec(pkgSpec)) {
         installOptions.push({
           id: `${rawId}-npm`,
           label: "npm 官方包（推荐）",
           kind: "npm_global",
-          commandPreview: `npm install -g ${pkgBase}`,
+          commandPreview: `npm install -g ${pkgSpec}`,
           supportsCustomDir: true,
           defaultSelected: true,
-          packageName: pkgBase,
-          binaryCmd: npmCliExecutable(pkgBase, rawId),
+          packageName: pkgSpec,
+          binaryCmd: npmCliExecutable(pkgSpec, rawId),
           binaryArgs: registryLaunchArgs(rawId, npxSpec.args),
         });
       }
@@ -617,7 +626,7 @@ export function buildCuratedWithRegistryEnrichment(
       probeCommand: binCmd,
       launchCommand: binCmd,
       launchArgs,
-      npxPackage: npxSpec?.package ? stripNpmPackageVersion(npxSpec.package) : undefined,
+      npxPackage: npxSpec?.package ? resolveRegistryNpmPackageSpec(npxSpec.package) : undefined,
       uvxPackage: uvxSpec?.package?.trim() || undefined,
       binaryTarget: binTarget,
       installOptions,

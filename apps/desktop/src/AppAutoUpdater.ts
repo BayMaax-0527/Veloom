@@ -1,10 +1,13 @@
-import { createHash } from "node:crypto";
-import { createWriteStream } from "node:fs";
+import { createHash, createPublicKey, verify as cryptoVerify } from "node:crypto";
+import { lookup as dnsLookup } from "node:dns/promises";
+import { createWriteStream, existsSync, readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
+import { isIP } from "node:net";
 import { basename, join } from "node:path";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type { AppUpdaterStatus } from "@veloom/shared/Types.js";
 import { classifyBrowserHostScope } from "./BrowserBridgePolicy.js";
+import { isPrivateOrReservedIp } from "./PublicWebDns.js";
 import { atomicReplaceFile } from "./SafeArchiveExtract.js";
 
 export interface UpdatePlatformAsset {
@@ -24,9 +27,66 @@ export interface AppAutoUpdaterOptions {
   currentVersion: string;
   dataDir: string;
   feedUrl?: string | null;
+  publicKey?: string | null;
   platformKey?: string;
   fetchImpl?: typeof fetch;
+  lookupImpl?: (hostname: string) => Promise<Array<{ address: string }>>;
   allowLoopbackHttp?: boolean;
+}
+
+export interface PackagedUpdateConfig {
+  feedUrl: string | null;
+  publicKey: string | null;
+}
+
+/** Reads `veloomUpdateFeedUrl` and `veloomUpdatePublicKey` baked into the packaged `package.json`. */
+export function readPackagedUpdateConfig(appPath: string): PackagedUpdateConfig {
+  try {
+    const pkgPath = join(appPath, "package.json");
+    if (!existsSync(pkgPath)) return { feedUrl: null, publicKey: null };
+    const parsed = JSON.parse(readFileSync(pkgPath, "utf8")) as Record<string, unknown>;
+    const feedUrl =
+      typeof parsed.veloomUpdateFeedUrl === "string" && parsed.veloomUpdateFeedUrl.trim()
+        ? parsed.veloomUpdateFeedUrl.trim()
+        : null;
+    const publicKey =
+      typeof parsed.veloomUpdatePublicKey === "string" && parsed.veloomUpdatePublicKey.trim()
+        ? parsed.veloomUpdatePublicKey.trim()
+        : null;
+    return { feedUrl, publicKey };
+  } catch {
+    return { feedUrl: null, publicKey: null };
+  }
+}
+
+/** Verifies a detached base64 Ed25519 signature over the exact manifest bytes. Fails closed. */
+export function verifyManifestSignature(
+  rawManifestBytes: Buffer | string,
+  signatureBase64: string,
+  rawPublicKey: string
+): boolean {
+  const sigText = signatureBase64.trim();
+  const keyText = rawPublicKey.trim();
+  if (!sigText || !keyText) return false;
+  try {
+    const unescaped =
+      keyText.includes("\\n") && !keyText.includes("\n") ? keyText.replace(/\\n/g, "\n") : keyText;
+    const keyObj = unescaped.includes("-----BEGIN ")
+      ? createPublicKey(unescaped)
+      : createPublicKey({
+          key: Buffer.from(unescaped.replace(/\s+/g, ""), "base64"),
+          format: "der",
+          type: "spki",
+        });
+    if (keyObj.asymmetricKeyType !== "ed25519") return false;
+    const sigBuf = Buffer.from(sigText.replace(/\s+/g, ""), "base64");
+    if (sigBuf.length !== 64) return false;
+    const payload =
+      typeof rawManifestBytes === "string" ? Buffer.from(rawManifestBytes, "utf8") : rawManifestBytes;
+    return cryptoVerify(null, payload, keyObj, sigBuf);
+  } catch {
+    return false;
+  }
 }
 
 interface ParsedSemver {
@@ -39,6 +99,44 @@ interface ParsedSemver {
 const SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
 const SHA256_RE = /^[a-f0-9]{64}$/i;
 const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
+const MAX_MANIFEST_BYTES = 1024 * 1024;
+const MAX_SIGNATURE_BYTES = 4096;
+
+async function readResponseTextCapped(res: Response, maxBytes: number): Promise<string> {
+  const declared = Number(res.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error("Update manifest size out of bounds");
+  }
+  if (!res.body) {
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.byteLength > maxBytes) throw new Error("Update manifest size out of bounds");
+    return buf.toString("utf8");
+  }
+  const reader = res.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error("Update manifest size out of bounds");
+      }
+      chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // ignore
+    }
+  }
+  return Buffer.concat(chunks, total).toString("utf8");
+}
 
 function parseSemver(raw: string): ParsedSemver | null {
   const match = SEMVER_RE.exec(raw.trim());
@@ -154,18 +252,24 @@ export class AppAutoUpdater {
   private readonly currentVersion: string;
   private readonly dataDir: string;
   private readonly feedUrl: string | null;
+  private readonly publicKey: string | null;
   private readonly platformKey: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly lookupImpl?: (hostname: string) => Promise<Array<{ address: string }>>;
   private readonly allowLoopbackHttp: boolean;
   private status: AppUpdaterStatus;
   private latestAsset: UpdatePlatformAsset | null = null;
+  private inFlightCheck: Promise<AppUpdaterStatus> | null = null;
+  private activeAbortController: AbortController | null = null;
 
   constructor(options: AppAutoUpdaterOptions) {
     this.currentVersion = options.currentVersion;
     this.dataDir = options.dataDir;
     this.feedUrl = options.feedUrl?.trim() || null;
+    this.publicKey = options.publicKey?.trim() || null;
     this.platformKey = options.platformKey ?? `${process.platform}-${process.arch}`;
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+    this.lookupImpl = options.lookupImpl;
     this.allowLoopbackHttp = Boolean(options.allowLoopbackHttp);
     this.status = {
       state: "idle",
@@ -173,13 +277,66 @@ export class AppAutoUpdater {
     };
   }
 
+  private async assertPublicUpdateHost(urlStr: string): Promise<void> {
+    const parsed = new URL(urlStr);
+    const scope = classifyBrowserHostScope(parsed.href).scope;
+    if (this.allowLoopbackHttp && scope === "loopback") return;
+    const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    if (isIP(host) !== 0) {
+      if (isPrivateOrReservedIp(host)) {
+        throw new Error("Update feed URL resolved to a non-public IP address");
+      }
+      return;
+    }
+    const lookup =
+      this.lookupImpl ??
+      (this.fetchImpl === globalThis.fetch
+        ? (h: string) => dnsLookup(h, { all: true, verbatim: true })
+        : null);
+    if (!lookup) return;
+    const addrs = await lookup(host);
+    if (!addrs.length || addrs.some((a) => isPrivateOrReservedIp(a.address))) {
+      throw new Error("Update feed URL resolved to a non-public IP address");
+    }
+  }
+
   getStatus(): AppUpdaterStatus {
     return { ...this.status };
+  }
+
+  abort(): void {
+    this.activeAbortController?.abort(new Error("Updater aborted"));
+    this.activeAbortController = null;
+  }
+
+  private createManagedSignal(callerSignal?: AbortSignal): {
+    signal: AbortSignal;
+    cleanup: () => void;
+  } {
+    const controller = new AbortController();
+    this.activeAbortController = controller;
+    const onCallerAbort = () => controller.abort(callerSignal?.reason);
+    if (callerSignal) {
+      if (callerSignal.aborted) controller.abort(callerSignal.reason);
+      else callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+    }
+    return {
+      signal: controller.signal,
+      cleanup: () => {
+        callerSignal?.removeEventListener("abort", onCallerAbort);
+        if (this.activeAbortController === controller) {
+          this.activeAbortController = null;
+        }
+      },
+    };
   }
 
   async checkForUpdates(signal?: AbortSignal): Promise<AppUpdaterStatus> {
     if (this.status.state === "downloading") {
       return this.getStatus();
+    }
+    if (this.inFlightCheck) {
+      return this.inFlightCheck;
     }
     if (!this.feedUrl) {
       this.status = {
@@ -192,50 +349,92 @@ export class AppAutoUpdater {
       state: "checking",
       currentVersion: this.currentVersion,
     };
-    try {
-      const safeUrl = validateUpdateFeedUrl(this.feedUrl, this.allowLoopbackHttp);
-      const res = await this.fetchImpl(safeUrl, { signal, redirect: "error" });
-      if (!res.ok) {
-        throw new Error(`Update check failed with HTTP ${res.status}`);
-      }
-      const json = (await res.json()) as unknown;
-      const manifest = parseUpdateManifest(json);
-      const checkedAt = new Date().toISOString();
-      const asset = manifest.platforms[this.platformKey] ?? null;
-      if (compareSemver(manifest.version, this.currentVersion) > 0 && asset) {
-        validateUpdateFeedUrl(asset.url, this.allowLoopbackHttp);
-        this.latestAsset = asset;
-        this.status = {
-          state: "available",
-          currentVersion: this.currentVersion,
-          availableVersion: manifest.version,
-          releaseDate: manifest.releaseDate,
-          notes: manifest.notes,
-          checkedAt,
-        };
-      } else {
+    const managed = this.createManagedSignal(signal);
+    const work = (async () => {
+      try {
+        const safeUrl = validateUpdateFeedUrl(this.feedUrl!, this.allowLoopbackHttp);
+        await this.assertPublicUpdateHost(safeUrl);
+        const res = await this.fetchImpl(safeUrl, { signal: managed.signal, redirect: "error" });
+        if (!res.ok) {
+          throw new Error(`Update check failed with HTTP ${res.status}`);
+        }
+        const rawText = await readResponseTextCapped(res, MAX_MANIFEST_BYTES);
+        if (this.publicKey) {
+          let sigB64 = res.headers.get("x-veloom-signature")?.trim() ?? "";
+          if (!sigB64) {
+            const sigUrl = validateUpdateFeedUrl(`${safeUrl}.sig`, this.allowLoopbackHttp);
+            await this.assertPublicUpdateHost(sigUrl);
+            const sigRes = await this.fetchImpl(sigUrl, { signal: managed.signal, redirect: "error" });
+            if (!sigRes.ok) {
+              throw new Error(`Update manifest signature missing or unreachable (HTTP ${sigRes.status})`);
+            }
+            sigB64 = (await readResponseTextCapped(sigRes, MAX_SIGNATURE_BYTES)).trim();
+          }
+          if (!sigB64 || !verifyManifestSignature(rawText, sigB64, this.publicKey)) {
+            throw new Error("Update manifest Ed25519 signature verification failed");
+          }
+        }
+        const json = JSON.parse(rawText) as unknown;
+        const manifest = parseUpdateManifest(json);
+        const checkedAt = new Date().toISOString();
+        const asset = manifest.platforms[this.platformKey] ?? null;
+        if (compareSemver(manifest.version, this.currentVersion) > 0) {
+          if (!asset) {
+            this.latestAsset = null;
+            this.status = {
+              state: "error",
+              currentVersion: this.currentVersion,
+              availableVersion: manifest.version,
+              releaseDate: manifest.releaseDate,
+              checkedAt,
+              error: `No update package available for platform ${this.platformKey}`,
+            };
+            return this.getStatus();
+          }
+          const safeAsset = validateUpdateFeedUrl(asset.url, this.allowLoopbackHttp);
+          await this.assertPublicUpdateHost(safeAsset);
+          this.latestAsset = asset;
+          this.status = {
+            state: "available",
+            currentVersion: this.currentVersion,
+            availableVersion: manifest.version,
+            releaseDate: manifest.releaseDate,
+            notes: manifest.notes,
+            checkedAt,
+          };
+        } else {
+          this.latestAsset = null;
+          this.status = {
+            state: "up_to_date",
+            currentVersion: this.currentVersion,
+            checkedAt,
+          };
+        }
+        return this.getStatus();
+      } catch (err) {
         this.latestAsset = null;
         this.status = {
-          state: "up_to_date",
+          state: "error",
           currentVersion: this.currentVersion,
-          checkedAt,
+          checkedAt: new Date().toISOString(),
+          error: err instanceof Error ? err.message : String(err),
         };
+        return this.getStatus();
+      } finally {
+        managed.cleanup();
+        this.inFlightCheck = null;
       }
-      return this.getStatus();
-    } catch (err) {
-      this.latestAsset = null;
-      this.status = {
-        state: "error",
-        currentVersion: this.currentVersion,
-        checkedAt: new Date().toISOString(),
-        error: err instanceof Error ? err.message : String(err),
-      };
-      return this.getStatus();
-    }
+    })();
+    this.inFlightCheck = work;
+    return work;
   }
 
   async downloadAvailableUpdate(signal?: AbortSignal): Promise<AppUpdaterStatus> {
-    if (this.status.state !== "available" || !this.latestAsset || !this.status.availableVersion) {
+    const canDownload =
+      (this.status.state === "available" || this.status.state === "error") &&
+      Boolean(this.latestAsset) &&
+      Boolean(this.status.availableVersion);
+    if (!canDownload || !this.latestAsset || !this.status.availableVersion) {
       return this.getStatus();
     }
     const version = this.status.availableVersion;
@@ -244,6 +443,7 @@ export class AppAutoUpdater {
     this.status = {
       ...this.status,
       state: "downloading",
+      error: undefined,
     };
     const safeVersion = version.replace(/[^0-9A-Za-z._-]/g, "_");
     const updateDir = join(this.dataDir, "updates", safeVersion);
@@ -253,13 +453,18 @@ export class AppAutoUpdater {
     const safeName = !rawBase || /^\.+$/.test(rawBase) ? `veloom-${safeVersion}.bin` : rawBase;
     const tempPath = join(updateDir, `${safeName}.tmp`);
     const finalPath = join(updateDir, safeName);
+    const managed = this.createManagedSignal(signal);
     try {
-      const res = await this.fetchImpl(safeAssetUrl, { signal, redirect: "error" });
+      const res = await this.fetchImpl(safeAssetUrl, { signal: managed.signal, redirect: "error" });
       if (!res.ok) throw new Error(`Update download failed with HTTP ${res.status}`);
       const declaredLen = Number(res.headers.get("content-length") ?? "0");
       if (Number.isFinite(declaredLen) && declaredLen > MAX_DOWNLOAD_BYTES) {
         await res.body?.cancel().catch(() => {});
         throw new Error("Update payload size out of bounds");
+      }
+      if (asset.size > 0 && declaredLen > asset.size) {
+        await res.body?.cancel().catch(() => {});
+        throw new Error(`Update payload size mismatch (expected ${asset.size}, got ${declaredLen})`);
       }
       const hash = createHash("sha256");
       let totalBytes = 0;
@@ -358,6 +563,10 @@ export class AppAutoUpdater {
         await moveToSystemTrash(tempPath).catch(() => {});
         throw new Error("Update SHA-256 verification failed");
       }
+      if (asset.size > 0 && totalBytes !== asset.size) {
+        await moveToSystemTrash(tempPath).catch(() => {});
+        throw new Error(`Update payload size mismatch (expected ${asset.size}, got ${totalBytes})`);
+      }
       await atomicReplaceFile(tempPath, finalPath);
       this.status = {
         ...this.status,
@@ -373,6 +582,8 @@ export class AppAutoUpdater {
         error: err instanceof Error ? err.message : String(err),
       };
       return this.getStatus();
+    } finally {
+      managed.cleanup();
     }
   }
 }

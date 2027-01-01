@@ -120,7 +120,9 @@ test("Batch 1: circuit breaker reset, Windows attrib placeholders, sandbox proxy
   assert.equal(noNetPrepared.env.OPENAI_API_KEY, undefined);
 
   const psScript = buildWindowsJobWrapperScript("node", ["-e", 'console.log("hi")']);
-  assert.match(psScript, /\$psi\.Arguments\s*=/);
+  assert.match(psScript, /CreateProcessW/);
+  assert.match(psScript, /0x00000004/);
+  assert.match(psScript, /AssignProcessToJobObject/);
   assert.doesNotMatch(psScript, /ArgumentList\.Add/);
 
   const preserved = buildInterruptedErrorBlocks(
@@ -169,7 +171,7 @@ test("Batch 2: PII shield history+thought+unmaskArgs, taint guard requireLiveCon
   });
   assert.ok(!history[0]!.content.includes("alice@example.com"));
   assert.ok(!history[0]!.content.includes("13800138000"));
-  const emailPlaceholder = /\{\{EMAIL_\d+\}\}/.exec(history[0]!.content)?.[0];
+  const emailPlaceholder = /\[\[VPII_[0-9a-f]{8}_EMAIL_\d+\]\]/.exec(history[0]!.content)?.[0];
   assert.ok(emailPlaceholder);
   const unmaskedArgs = ctx.unmaskArgs({ to: emailPlaceholder, nested: [emailPlaceholder] }) as {
     to: string;

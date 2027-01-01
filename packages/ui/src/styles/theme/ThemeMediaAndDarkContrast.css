@@ -279,7 +279,8 @@
 
 .mm-canvas .mm-topic-label span[style*="color: rgb(34, 38, 43)"],
 .mm-canvas .mm-topic-label span[style*="color: #22262b"] {
-  color: var(--vl-mm-ink-base);
+  /* biome-ignore lint/complexity/noImportantStyles: override inline mindmap span color in dark mode */
+  color: var(--vl-mm-ink-base) !important;
 }
 
 .mm-canvas .mm-topic:not(.depth-0) .mm-topic-label span[style*="color: #3466a4"]:not([style*="background"]),

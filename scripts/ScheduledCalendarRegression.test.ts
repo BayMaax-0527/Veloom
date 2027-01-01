@@ -131,6 +131,7 @@ test("disabled, stale, busy, personal and unselected calendar sources never reac
   let scopeError = false;
   const runtime = {
     ...host,
+    dataDir: isolatedRoot(t),
     configStore: {
       loomSwitches: async () => ({ calendarEnabled: enabled }),
       listCalendarFeeds: async () => feeds,

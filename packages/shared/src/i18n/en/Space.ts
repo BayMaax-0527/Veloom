@@ -13,7 +13,7 @@ export const EN_SPACE = {
   "sf.common.move": "Move",
   "sf.common.trash": "Trash",
   "sf.common.moveToTrash": "Move to Trash",
-  "sf.common.showInFinder": "Reveal in Finder",
+  "sf.common.showInFinder": "Reveal in File Manager",
   "sf.common.clearSearch": "Clear search",
   "sf.common.clearAnchor": "Clear anchor",
   "sf.common.askHere": "Send to AI",
@@ -109,7 +109,7 @@ export const EN_SPACE = {
   "sf.catalog.batchSelect": "Select Multiple",
   "sf.catalog.refreshDir": "Refresh Folder",
   "sf.catalog.openOtherFolder": "Open Another Local Folder…",
-  "sf.catalog.revealCurrentDir": "Reveal Current Folder in Finder",
+  "sf.catalog.revealCurrentDir": "Reveal Current Folder in File Manager",
   "sf.catalog.openFolder": "Open Folder",
   "sf.catalog.openFile": "Open File",
   "sf.catalog.openInDetachedWindow": "Open in independent window",
@@ -231,7 +231,7 @@ export const EN_SPACE = {
   "sf.stage.binaryKind": "binary",
   "sf.stage.binaryFile": "Binary file",
   "sf.stage.binaryUnsupported":
-    "This file type ({ext}) does not support built-in editing. Open it in Finder or ask AI to inspect it.",
+    "This file type ({ext}) does not support built-in editing. Open it in File Manager or ask AI to inspect it.",
   "sf.stage.binaryAskPrompt": "Please read and analyze project file `{path}`:",
   "sf.stage.externalOpen": "Open externally",
 
@@ -259,8 +259,8 @@ export const EN_SPACE = {
   "sf.office.wordLocSelected": "selected content",
   "sf.office.wordAskPrompt":
     "For {location} in Word document `{path}`:\n> {excerpt}\n\nPlease polish or directly edit this part of the document:",
-  "sf.office.wordStatus": "Word Document · {count} blocks",
-  "sf.office.wordReadMeta": "Word · {count} blocks",
+  "sf.office.wordStatus": "Word Document · {count} block(s)",
+  "sf.office.wordReadMeta": "Word · {count} block(s)",
   "sf.office.builtinLayoutHint": "Built-in layout preview · Install LibreOffice plugin for enhanced fidelity",
   "sf.office.slideToolbarAria": "Slide toolbar",
   "sf.office.slideNavAria": "Slide navigation",
@@ -291,7 +291,7 @@ export const EN_SPACE = {
   "sf.office.refSelectedPages": "Reference {count} selected pages",
   "sf.office.clearPageSelection": "Clear page selection",
   "sf.office.pptStatus": "Presentation · Slide {current} / {total}",
-  "sf.office.pptCompactStatus": "Presentation · {total} slides",
+  "sf.office.pptCompactStatus": "Presentation · {total} slide(s)",
 
   // Extra Formats (ZIP / EML / HEIC / Legacy XLS)
   "sf.archive.loading": "Inspecting archive entries…",
@@ -516,7 +516,7 @@ export const EN_SPACE = {
   "sf.tree.loading": "Loading…",
   "sf.tree.emptyFolder": "Empty folder",
   "sf.tree.collapseAll": "Collapse All Folders",
-  "sf.tree.revealRoot": "Reveal Root Folder in Finder",
+  "sf.tree.revealRoot": "Reveal Root Folder in File Manager",
   "sf.tree.openInTab": "Open in Tab",
   "sf.tree.openInDetachedWindow": "Open in independent window",
   "sf.tree.openInSpace": "Open in Space",

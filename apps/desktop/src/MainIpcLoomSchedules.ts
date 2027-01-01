@@ -1,8 +1,10 @@
+import { extractApiProfileId, isApiProviderId } from "@veloom/acp-gateway";
 import type { ScheduledRunRetry, ScheduledTaskInput } from "@veloom/shared";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { z } from "zod";
 import { registerCoreLoomIpc } from "./CoreLoomIpc.js";
 import { nextCronSlot, validateCronExpression } from "./Cron.js";
+import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { discardCollectionCheckpoint } from "./MainScheduledRuns.js";
 import { refreshTrayMenu } from "./MainWindow.js";
@@ -14,6 +16,28 @@ import {
   scheduleBlockReason,
   taskPermissions,
 } from "./TaskPermissions.js";
+
+async function assertScheduledProviderReady(rt: MainRuntime, providerId: string): Promise<void> {
+  if (isApiProviderId(providerId)) {
+    if (!rt.configStore || typeof rt.configStore.listApiProfiles !== "function") return;
+    const profileId = extractApiProfileId(providerId);
+    const profiles = await rt.configStore.listApiProfiles();
+    const matched = profiles.find((p) => p.id === profileId);
+    if (!matched || !matched.enabled || !matched.defaultModel) {
+      throw new Error(`所选模型引擎（${providerId}）尚未就绪，请先在设置中配置并启用`);
+    }
+    return;
+  }
+  if (!rt.cliAgentInstaller || typeof rt.cliAgentInstaller.loadCachedDynamicRecipes !== "function") return;
+  const acpProviders = await detectDesktopAcpProviders(rt, {
+    onlyInstalledOrAdded: true,
+    includeAuthStatus: true,
+  });
+  const matched = acpProviders.find((p) => p.id === providerId);
+  if (!matched || !matched.ready) {
+    throw new Error(`所选执行引擎（${providerId}）未就绪，请先完成安装或登录后再启用定时任务`);
+  }
+}
 
 export function registerLoomSchedulesIpc(rt: MainRuntime): void {
   const handle = createScopedIpcRegistrar(rt, "main-only");
@@ -35,6 +59,9 @@ export function registerLoomSchedulesIpc(rt: MainRuntime): void {
     const reason = existing?.retiredReason ?? scheduleBlockReason(input);
     if (reason) throw new Error(reason);
     const permissions = taskPermissions(input.permissions);
+    if (input.enabled) {
+      await assertScheduledProviderReady(rt, input.providerId);
+    }
     if (input.enabled && lacksNativeAuthorization({ providerId: input.providerId, permissions })) {
       throw new Error(nativeAuthorizationMessage);
     }
@@ -64,6 +91,7 @@ export function registerLoomSchedulesIpc(rt: MainRuntime): void {
     async (_e, taskId: string, enabled: boolean) => {
       const task = rt.db.getScheduledTask(taskId);
       if (enabled && task?.retiredReason) throw new Error(task.retiredReason);
+      if (enabled && task) await assertScheduledProviderReady(rt, task.providerId);
       if (enabled && task && lacksNativeAuthorization(task)) throw new Error(nativeAuthorizationMessage);
       const updated = rt.db.toggleScheduledTask(taskId, enabled);
       if (!enabled) await rt.scheduler.cancel(taskId);

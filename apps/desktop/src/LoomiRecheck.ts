@@ -124,14 +124,28 @@ export async function recheckAnswer(
   changes: unknown,
   facets: LiteFacets | undefined,
   signal: AbortSignal,
-  verify: () => Promise<void>
+  verify: () => Promise<void>,
+  options?: { forcePrivacyShield?: boolean; hasLocalOnlyMaterial?: boolean }
 ) {
   let effectiveModel = model;
   let effectiveProfile = profile;
   const allAcpProviders = await cachedAcpProviders(rt);
   const privacyEnabled = isPrivacyModeEnabled(rt.cachedPreferences);
-  const recheckTexts = [request, answer, JSON.stringify(changes ?? "")];
-  const needsPrivacy = privacyEnabled && evaluatePrivacySignals({ texts: recheckTexts }).isPrivate;
+  const productsPayload = reviewProducts(facets);
+  const recheckTexts = [
+    request,
+    answer,
+    JSON.stringify(changes ?? ""),
+    JSON.stringify(productsPayload ?? ""),
+  ];
+  const needsPrivacy =
+    privacyEnabled &&
+    (Boolean(options?.forcePrivacyShield) ||
+      Boolean(options?.hasLocalOnlyMaterial) ||
+      evaluatePrivacySignals({
+        texts: recheckTexts,
+        hasLocalOnlyMaterial: options?.hasLocalOnlyMaterial,
+      }).isPrivate);
   if (needsPrivacy) {
     const allProfiles = await rt.configStore.listApiProfiles().catch(() => []);
     const resolved = resolveConfiguredPrivacyTarget({
@@ -172,7 +186,7 @@ export async function recheckAnswer(
     },
     LateEvidenceRecheckSignature,
     recheckCtx,
-    { request, answer, changes, products: reviewProducts(facets) },
+    { request, answer, changes, products: productsPayload },
     { omitOwnerContext: true }
   );
   const effectiveRequest =

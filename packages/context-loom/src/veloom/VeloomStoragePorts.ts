@@ -85,9 +85,9 @@ function isTurnFullAccessOnly(
   } catch {
     return false;
   }
-  if (citations.length === 0) return true;
+  if (citations.length === 0) return visitedFacts.size === 0;
   const origStmt = driver.prepare(
-    `SELECT s.access_tier, s.collection_state
+    `SELECT o.source_id, o.external_object, s.access_tier, s.collection_state
      FROM originals o JOIN sources_cursor s USING(source_id)
      WHERE o.original_id=? AND o.domain=? AND s.domain=o.domain`
   );
@@ -104,8 +104,17 @@ function isTurnFullAccessOnly(
     );
 
   for (const cite of citations) {
+    if (!cite || typeof cite !== "object" || (!cite.originalId && !cite.sourceId && !cite.factId)) {
+      return false;
+    }
     if (cite.originalId) {
-      const row = origStmt.get<{ access_tier?: string; collection_state?: string }>(cite.originalId, domain);
+      const row = origStmt.get<{
+        source_id?: string;
+        external_object?: string;
+        access_tier?: string;
+        collection_state?: string;
+      }>(cite.originalId, domain);
+      if (!row || !row.external_object || (cite.sourceId && cite.sourceId !== row.source_id)) return false;
       if (!isSourceAllowed(row)) return false;
     } else if (cite.sourceId) {
       const row = srcStmt.get<{ access_tier?: string; collection_state?: string }>(cite.sourceId, domain);

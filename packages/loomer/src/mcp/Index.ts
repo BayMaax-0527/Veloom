@@ -12,6 +12,7 @@ export {
   DEFAULT_MAX_BODY_BYTES,
   DEFAULT_MCP_HTTP_HOST,
   DEFAULT_MCP_HTTP_PORT,
+  MAX_JSON_RPC_BATCH_SIZE,
   type McpHttpServerHandle,
   type McpHttpServerOptions,
   startMcpHttpServer,

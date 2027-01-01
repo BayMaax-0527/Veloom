@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 const COLD_SHOW_DELAY_MS = 110;
@@ -68,7 +68,13 @@ function resolveTooltipCandidate(raw: EventTarget | null): { target: HTMLElement
   const btn = raw.closest<HTMLElement>('button, [role="button"]');
   if (!btn) return null;
   if (isExpandedPopupTrigger(btn)) return null;
-  if (btn.matches(":disabled") || btn.getAttribute("aria-disabled") === "true") return null;
+  const isDisabled = btn.matches(":disabled") || btn.getAttribute("aria-disabled") === "true";
+  if (isDisabled) {
+    const explicit = btn.getAttribute("data-tooltip")?.trim();
+    const title = btn.getAttribute("title")?.trim() || btn.dataset.vlStashedTitle?.trim();
+    const reason = explicit || title || "";
+    return reason ? { target: btn, text: reason } : null;
+  }
   if (!isStandaloneIconButton(btn)) return null;
   const text = readTooltipText(btn, false);
   return text ? { target: btn, text } : null;
@@ -76,14 +82,21 @@ function resolveTooltipCandidate(raw: EventTarget | null): { target: HTMLElement
 
 function stashNativeTitle(el: HTMLElement): void {
   const nativeTitle = el.getAttribute("title");
-  if (nativeTitle) {
-    el.dataset.vlStashedTitle = nativeTitle;
-    el.removeAttribute("title");
+  if (!nativeTitle) return;
+  if (!el.hasAttribute("aria-label") && !el.hasAttribute("aria-labelledby")) {
+    el.setAttribute("aria-label", nativeTitle);
+    el.dataset.vlAddedAriaLabel = "true";
   }
+  el.dataset.vlStashedTitle = nativeTitle;
+  el.removeAttribute("title");
 }
 
 function restoreNativeTitle(el: HTMLElement | null): void {
   if (!el) return;
+  if (el.dataset.vlAddedAriaLabel === "true") {
+    el.removeAttribute("aria-label");
+    delete el.dataset.vlAddedAriaLabel;
+  }
   const stashed = el.dataset.vlStashedTitle;
   if (stashed !== undefined) {
     if (!el.hasAttribute("title") && el.isConnected) {
@@ -93,7 +106,34 @@ function restoreNativeTitle(el: HTMLElement | null): void {
   }
 }
 
+function linkAriaDescribedBy(el: HTMLElement, tooltipId: string): void {
+  if (!("vlPrevAriaDescribedBy" in el.dataset)) {
+    el.dataset.vlPrevAriaDescribedBy = el.getAttribute("aria-describedby") ?? "__none__";
+  }
+  const current = el.getAttribute("aria-describedby")?.split(/\s+/).filter(Boolean) ?? [];
+  if (!current.includes(tooltipId)) {
+    current.push(tooltipId);
+    el.setAttribute("aria-describedby", current.join(" "));
+  }
+}
+
+function restoreAriaDescribedBy(el: HTMLElement | null, tooltipId: string): void {
+  if (!el || !("vlPrevAriaDescribedBy" in el.dataset)) return;
+  const prev = el.dataset.vlPrevAriaDescribedBy;
+  delete el.dataset.vlPrevAriaDescribedBy;
+  if (prev === "__none__" || !prev) {
+    const remaining = (el.getAttribute("aria-describedby") ?? "")
+      .split(/\s+/)
+      .filter((id) => id && id !== tooltipId);
+    if (remaining.length > 0) el.setAttribute("aria-describedby", remaining.join(" "));
+    else el.removeAttribute("aria-describedby");
+  } else {
+    el.setAttribute("aria-describedby", prev);
+  }
+}
+
 export function GlobalOpticalTooltip() {
+  const tooltipId = `vl-optical-tooltip-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const [active, setActive] = useState<TooltipState | null>(null);
   const [coords, setCoords] = useState<{ left: number; top: number; side: "top" | "bottom"; ready: boolean }>(
     {
@@ -126,6 +166,7 @@ export function GlobalOpticalTooltip() {
     function hide(markWarm: boolean) {
       clearTimer();
       stopObserver();
+      restoreAriaDescribedBy(hoveredRef.current, tooltipId);
       restoreNativeTitle(hoveredRef.current);
       hoveredRef.current = null;
       setActive((prev) => {
@@ -141,6 +182,7 @@ export function GlobalOpticalTooltip() {
       stopObserver();
 
       if (hoveredRef.current && hoveredRef.current !== target) {
+        restoreAriaDescribedBy(hoveredRef.current, tooltipId);
         restoreNativeTitle(hoveredRef.current);
       }
       hoveredRef.current = target;
@@ -153,7 +195,7 @@ export function GlobalOpticalTooltip() {
         alignAttr === "start" ? "start" : alignAttr === "end" ? "end" : "center";
 
       const observer = new MutationObserver(() => {
-        if (!target.isConnected || isExpandedPopupTrigger(target) || target.matches(":disabled")) {
+        if (!target.isConnected || isExpandedPopupTrigger(target)) {
           hide(false);
           return;
         }
@@ -261,7 +303,15 @@ export function GlobalOpticalTooltip() {
       window.removeEventListener("resize", onDismissImmediate);
       window.removeEventListener("wheel", onDismissImmediate);
     };
-  }, []);
+  }, [tooltipId]);
+
+  useEffect(() => {
+    if (!active) return;
+    linkAriaDescribedBy(active.target, tooltipId);
+    return () => {
+      restoreAriaDescribedBy(active.target, tooltipId);
+    };
+  }, [active, tooltipId]);
 
   useLayoutEffect(() => {
     if (!active || !tipRef.current || !active.target.isConnected) return;
@@ -303,6 +353,7 @@ export function GlobalOpticalTooltip() {
   return createPortal(
     <div
       ref={tipRef}
+      id={tooltipId}
       role="tooltip"
       className={`vl-optical-tooltip${coords.ready ? " is-visible" : ""}`}
       data-side={coords.side}

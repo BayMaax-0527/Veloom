@@ -1,5 +1,6 @@
 import { isAbsolute, resolve } from "node:path";
 import { canvasDraftPath, readCanvasDrafts, writeCanvasDraft } from "@veloom/shared/CanvasState.js";
+import { withPathWriteLock } from "@veloom/shared/DirectoryWriteLock.js";
 import type { VeloomPushChannel, VeloomPushEventMap } from "@veloom/shared/IpcContract.js";
 import { readEditableText, resolveProjectPath, saveEditableText } from "@veloom/shared/ProjectFiles.js";
 import { applyTextReplacement } from "@veloom/shared/TextDrafts.js";
@@ -9,7 +10,11 @@ import type {
   DraftResolutionInput,
   StreamEvent,
 } from "@veloom/shared/Types.js";
-import { canonicalPathsEqualSync, safeRelativeInsideRoot } from "@veloom/shared/WinFsHelpers.js";
+import {
+  canonicalPathsEqualSync,
+  safeRelativeInsideRoot,
+  toProjectRelativePosixPath,
+} from "@veloom/shared/WinFsHelpers.js";
 import { isDetachedWorkbenchWindowId, type WorkbenchWindowId } from "@veloom/shared/WorkbenchWindowTypes.js";
 import {
   emitFileChangedDebounced,
@@ -25,6 +30,7 @@ import {
   rejectStagedOfficeDraft,
 } from "./OfficeDraftStaging.js";
 import { type SendRendererEventOptions, sendTypedRendererEvent } from "./SecureIpcPush.js";
+import { StreamingDeltaCoalescer } from "./TurnEvents.js";
 
 export interface LiveSessionForegroundHooks {
   verify: () => Promise<void>;
@@ -34,6 +40,25 @@ export interface LiveSessionForegroundHooks {
 }
 
 const activeEventSessionByPool = new WeakMap<MainRuntime, Map<string, string>>();
+const streamDeltaCoalescers = new WeakMap<MainRuntime, StreamingDeltaCoalescer>();
+
+function getStreamDeltaCoalescer(rt: MainRuntime): StreamingDeltaCoalescer {
+  let coalescer = streamDeltaCoalescers.get(rt);
+  if (!coalescer) {
+    coalescer = new StreamingDeltaCoalescer((event) => {
+      sendTypedRendererEvent(rt.mainWindow, "veloom:event", event);
+    });
+    streamDeltaCoalescers.set(rt, coalescer);
+  }
+  return coalescer;
+}
+
+export function flushStreamDeltas(rt: MainRuntime, sessionId?: string): void {
+  const coalescer = streamDeltaCoalescers.get(rt);
+  if (!coalescer) return;
+  if (sessionId) coalescer.flush(sessionId);
+  else coalescer.flushAll();
+}
 
 export function bindPoolEventSession(
   rt: MainRuntime,
@@ -65,9 +90,12 @@ const WORKBENCH_GLOBAL_STREAM_EVENTS = new Set<StreamEvent["type"]>(["theme_chan
 
 const WORKBENCH_SCOPED_STREAM_EVENTS = new Set<StreamEvent["type"]>([
   "file_changed",
+  "project_path_changed",
+  "project_file_deleted",
   "draft_proposed",
   "draft_updated",
   "workbench_focus",
+  "browser_open_url",
   "browser_download_updated",
   "turn_completed",
   "turn_released",
@@ -183,6 +211,31 @@ export function sendEvent(rt: MainRuntime, event: StreamEvent): void {
     !rt.loomiPopup.isDestroyed()
   )
     sendTypedRendererEvent(rt.loomiPopup, "veloom:event", event);
+  // Single-host routing for workbench_focus (view: "file"): deliver exclusively to the detached
+  // window holding the file (focusing it), or only to "main" if none does.
+  if (event.type === "workbench_focus" && event.view === "file" && event.path?.trim()) {
+    const match = rt.workbenchHub?.findDetachedFile?.({
+      projectRoot: event.projectRoot,
+      filePath: event.path,
+      focusIfFound: true,
+    });
+    if (match?.found && match.windowId) {
+      const targetWins = rt.workbenchHub?.getDetachedBrowserWindows?.([match.windowId]) ?? [];
+      for (const win of targetWins) {
+        sendTypedRendererEvent(win, "veloom:event", event);
+      }
+      return;
+    }
+    sendTypedRendererEvent(rt.mainWindow, "veloom:event", event);
+    return;
+  }
+  if (event.type === "text_delta" || event.type === "thought_delta") {
+    getStreamDeltaCoalescer(rt).push(event);
+    return;
+  }
+  if ("sessionId" in event && typeof event.sessionId === "string" && event.sessionId) {
+    streamDeltaCoalescers.get(rt)?.flush(event.sessionId);
+  }
   sendTypedRendererEvent(rt.mainWindow, "veloom:event", event);
   if (WORKBENCH_GLOBAL_STREAM_EVENTS.has(event.type)) {
     const detachedWindows = rt.workbenchHub?.getDetachedBrowserWindows?.() ?? [];
@@ -197,10 +250,17 @@ export function sendEvent(rt: MainRuntime, event: StreamEvent): void {
       targetIds = resolveScopedWorkbenchTargetIds(rt, { filePath: event.draft.filePath });
     } else if (event.type === "file_changed") {
       targetIds = resolveScopedWorkbenchTargetIds(rt, { filePath: event.filePath });
+    } else if (event.type === "project_path_changed" || event.type === "project_file_deleted") {
+      targetIds = resolveScopedWorkbenchTargetIds(rt, { filePath: event.projectRoot });
     } else if (event.type === "workbench_focus") {
       targetIds = resolveScopedWorkbenchTargetIds(rt, {
         sessionId: event.sessionId,
         filePath: event.path ?? event.projectRoot,
+      });
+    } else if (event.type === "browser_open_url") {
+      targetIds = resolveScopedWorkbenchTargetIds(rt, {
+        sessionId: event.sessionId,
+        projectId: event.projectId,
       });
     } else if (event.type === "browser_download_updated") {
       targetIds = resolveScopedWorkbenchTargetIds(rt, { filePath: event.savePath });
@@ -302,6 +362,47 @@ export function stopActiveFileWatcher(
   stopAllPooledFileWatchers(rt);
 }
 
+export function reconcileWindowWatcherPaths(
+  rt: MainRuntime,
+  options: { changes?: ReadonlyArray<{ from: string; to: string }>; deletedPath?: string }
+): void {
+  const byWindow = watchedFilesByWindow.get(rt);
+  if (!byWindow) return;
+  for (const files of byWindow.values()) {
+    if (options.deletedPath) {
+      for (const [key, ref] of [...files.entries()]) {
+        if (
+          canonicalPathsEqualSync(ref.filePath, options.deletedPath) ||
+          toProjectRelativePosixPath(options.deletedPath, ref.filePath) !== null
+        ) {
+          files.delete(key);
+        }
+      }
+    }
+    if (options.changes?.length) {
+      for (const [key, ref] of [...files.entries()]) {
+        for (const change of options.changes) {
+          const isExact = canonicalPathsEqualSync(ref.filePath, change.from);
+          const rel = isExact ? null : toProjectRelativePosixPath(change.from, ref.filePath);
+          if (!isExact && !rel) continue;
+          const sep = change.to.includes("\\") && !change.to.includes("/") ? "\\" : "/";
+          const trimmedTo = change.to.replace(/[\\/]+$/, "");
+          const nextPath = isExact
+            ? change.to
+            : `${trimmedTo}${sep}${sep === "\\" ? rel!.replaceAll("/", "\\") : rel!}`;
+          const normalized = resolve(nextPath).normalize("NFC");
+          const nextKey = normalizeWindowWatchKey(normalized);
+          files.delete(key);
+          const existing = files.get(nextKey);
+          if (existing) existing.count += ref.count;
+          else files.set(nextKey, { filePath: normalized, count: ref.count });
+          break;
+        }
+      }
+    }
+  }
+}
+
 export function watchProjectFile(
   rt: MainRuntime,
   safeFile: string,
@@ -342,108 +443,127 @@ export async function resolveCanvasDraft(
   if (rt.resolvingDrafts.has(params.draftId)) return { ok: false, error: "正在处理该草稿" };
   rt.resolvingDrafts.add(params.draftId);
   try {
-    const drafts = await readDraftsFromDisk(rt);
-    const target = drafts.find((draft) => draft.draftId === params.draftId);
-    if (!target || target.status !== "pending") return { ok: false, error: "修订草稿不存在或已处理" };
+    const initialDrafts = await readDraftsFromDisk(rt);
+    const initialTarget = initialDrafts.find((draft) => draft.draftId === params.draftId);
+    if (!initialTarget || initialTarget.status !== "pending") {
+      return { ok: false, error: "修订草稿不存在或已处理" };
+    }
     const root = registeredRoot(rt, params.projectRoot);
-    const ownerRoot = draftProjectRoot(rt, target);
-    if (!ownerRoot || !canonicalPathsEqualSync(ownerRoot, root)) throw new Error("该草稿属于另一项目");
+    const initialOwnerRoot = draftProjectRoot(rt, initialTarget);
+    if (!initialOwnerRoot || !canonicalPathsEqualSync(initialOwnerRoot, root)) {
+      throw new Error("该草稿属于另一项目");
+    }
     // Rejection remains possible after a file is removed.
     const file = await resolveProjectPath(
       root,
-      target.filePath,
-      params.status === "rejected" || target.kind === "office"
+      initialTarget.filePath,
+      params.status === "rejected" || initialTarget.kind === "office"
     );
-    if (!target.filePath || canonicalPathsEqualSync(file, root)) throw new Error("修订草稿未关联项目文件");
-    let updatedContent: string | undefined;
-    let revision: string | undefined;
-    let copyPath: string | undefined;
-    let previousBaseRevision: string | undefined;
-    if (target.kind === "office") {
-      if (params.status === "applied") {
-        previousBaseRevision = target.officeMeta?.baseRevision || target.baseRevision;
-        const applied = await applyStagedOfficeDraft({
-          draft: target,
-          targetPath: file,
-          draftsDir: rt.draftsDir,
-          dataDir: rt.dataDir,
-          saveAsCopy: params.saveAsCopy,
-        });
-        copyPath = applied.copyPath;
-        revision = applied.revision;
-        markAppWritten(rt, copyPath ?? file);
-        rt.loomCore?.workspaceSaved?.(copyPath ?? file);
-      } else {
-        await rejectStagedOfficeDraft({ draft: target, draftsDir: rt.draftsDir });
-      }
-    } else if (params.status === "applied") {
-      const snapshot = await readEditableText(file);
-      previousBaseRevision = snapshot.revision;
-      const editorMergedLiveRevision =
-        params.nextContent !== undefined && params.expectedRevision === snapshot.revision;
-      if (target.baseRevision && target.baseRevision !== snapshot.revision && !editorMergedLiveRevision) {
-        throw new Error("草稿生成后文件已变更，请核对最新内容并重新生成修订");
-      }
-      if (!target.baseRevision && (target.kind === "mindmap" || !target.originalText)) {
-        throw new Error("旧草稿缺少原文件版本，请重新生成后再采纳");
-      }
-      if (params.nextContent !== undefined) {
-        if (params.expectedRevision !== snapshot.revision)
-          throw new Error("编辑器中的版本已过期，请重新读取");
-        updatedContent = params.nextContent;
-      } else if (target.kind === "mindmap") {
-        throw new Error("请在思维导图中选择要采纳的修订");
-      } else {
-        updatedContent = applyTextReplacement(snapshot.content, target.originalText, target.replacement);
-      }
-      revision = await saveEditableText(root, file, updatedContent, snapshot.revision);
-      markAppWritten(rt, file);
+    if (!initialTarget.filePath || canonicalPathsEqualSync(file, root)) {
+      throw new Error("修订草稿未关联项目文件");
     }
-    const resolved = { ...target, status: params.status };
-    if (target.kind === "office" && params.status === "rejected") {
-      rt.knownDraftIds?.delete(target.draftId);
-    } else {
-      await writeCanvasDraft(rt.draftsDir, resolved);
-    }
-    sendEvent(rt, { type: "draft_updated", draft: resolved });
-    // Automatically rebase sibling pending drafts on the same file so sequential accept / "Accept All" succeeds.
-    if (params.status === "applied" && !copyPath && revision && previousBaseRevision) {
-      const siblings = drafts.filter(
-        (d) =>
-          d.draftId !== target.draftId &&
-          !rt.resolvingDrafts.has(d.draftId) &&
-          d.status === "pending" &&
-          d.filePath &&
-          canonicalPathsEqualSync(resolve(d.filePath), file) &&
-          (d.officeMeta?.baseRevision || d.baseRevision) === previousBaseRevision
-      );
-      if (siblings.length > 0) {
-        const policy =
-          target.kind === "office" ? await rt.configStore?.getPermissionPolicy?.().catch(() => null) : null;
-        for (const sib of siblings) {
-          if (sib.kind === "office" && target.kind === "office") {
-            const rebased = await rebaseStagedOfficeDraft({
-              draft: sib,
-              targetPath: file,
-              draftsDir: rt.draftsDir,
-              dataDir: rt.dataDir,
-              protectedFilePatterns: policy?.protectedFilePatterns,
-            });
-            if (rebased) sendEvent(rt, { type: "draft_updated", draft: rebased });
-          } else if (sib.kind !== "office" && updatedContent !== undefined) {
-            const canRebase =
-              sib.kind === "mindmap" ||
-              (Boolean(sib.originalText) && updatedContent.includes(sib.originalText));
-            if (canRebase) {
-              const rebased: CanvasDraftRecord = { ...sib, baseRevision: revision };
-              await writeCanvasDraft(rt.draftsDir, rebased);
-              sendEvent(rt, { type: "draft_updated", draft: rebased });
+    // Serialize read-check-apply-write-rebase per canonical target file path so concurrent sibling
+    // draft accepts cannot race or skip rebasing.
+    return await withPathWriteLock(file, async () => {
+      const drafts = await readDraftsFromDisk(rt);
+      const target = drafts.find((draft) => draft.draftId === params.draftId);
+      if (!target || target.status !== "pending") return { ok: false, error: "修订草稿不存在或已处理" };
+      const ownerRoot = draftProjectRoot(rt, target);
+      if (!ownerRoot || !canonicalPathsEqualSync(ownerRoot, root)) throw new Error("该草稿属于另一项目");
+
+      let updatedContent: string | undefined;
+      let revision: string | undefined;
+      let copyPath: string | undefined;
+      let previousBaseRevision: string | undefined;
+      if (target.kind === "office") {
+        if (params.status === "applied") {
+          previousBaseRevision = target.officeMeta?.baseRevision || target.baseRevision;
+          const applied = await applyStagedOfficeDraft({
+            draft: target,
+            targetPath: file,
+            draftsDir: rt.draftsDir,
+            dataDir: rt.dataDir,
+            saveAsCopy: params.saveAsCopy,
+            lockAlreadyHeld: true,
+          });
+          copyPath = applied.copyPath;
+          revision = applied.revision;
+          markAppWritten(rt, copyPath ?? file);
+          rt.loomCore?.workspaceSaved?.(copyPath ?? file);
+        } else {
+          await rejectStagedOfficeDraft({ draft: target, draftsDir: rt.draftsDir });
+        }
+      } else if (params.status === "applied") {
+        const snapshot = await readEditableText(file);
+        previousBaseRevision = target.baseRevision || snapshot.revision;
+        const editorMergedLiveRevision =
+          params.nextContent !== undefined && params.expectedRevision === snapshot.revision;
+        if (target.baseRevision && target.baseRevision !== snapshot.revision && !editorMergedLiveRevision) {
+          throw new Error("草稿生成后文件已变更，请核对最新内容并重新生成修订");
+        }
+        if (!target.baseRevision && (target.kind === "mindmap" || !target.originalText)) {
+          throw new Error("旧草稿缺少原文件版本，请重新生成后再采纳");
+        }
+        if (params.nextContent !== undefined) {
+          if (params.expectedRevision !== snapshot.revision)
+            throw new Error("编辑器中的版本已过期，请重新读取");
+          updatedContent = params.nextContent;
+        } else if (target.kind === "mindmap") {
+          throw new Error("请在思维导图中选择要采纳的修订");
+        } else {
+          updatedContent = applyTextReplacement(snapshot.content, target.originalText, target.replacement);
+        }
+        revision = await saveEditableText(root, file, updatedContent, snapshot.revision);
+        markAppWritten(rt, file);
+      }
+      const resolved = { ...target, status: params.status };
+      if (target.kind === "office" && params.status === "rejected") {
+        rt.knownDraftIds?.delete(target.draftId);
+      } else {
+        await writeCanvasDraft(rt.draftsDir, resolved);
+      }
+      sendEvent(rt, { type: "draft_updated", draft: resolved });
+      // Re-read pending sibling drafts after write while still holding the per-file lock so sequential
+      // accept / "Accept All" rebases every sibling cleanly.
+      if (params.status === "applied" && !copyPath && revision && previousBaseRevision) {
+        const latestDrafts = await readDraftsFromDisk(rt);
+        const siblings = latestDrafts.filter(
+          (d) =>
+            d.draftId !== target.draftId &&
+            d.status === "pending" &&
+            d.filePath &&
+            canonicalPathsEqualSync(resolve(d.filePath), file) &&
+            (d.officeMeta?.baseRevision || d.baseRevision) === previousBaseRevision
+        );
+        if (siblings.length > 0) {
+          const policy =
+            target.kind === "office" ? await rt.configStore?.getPermissionPolicy?.().catch(() => null) : null;
+          for (const sib of siblings) {
+            if (sib.kind === "office" && target.kind === "office") {
+              const rebased = await rebaseStagedOfficeDraft({
+                draft: sib,
+                targetPath: file,
+                draftsDir: rt.draftsDir,
+                dataDir: rt.dataDir,
+                protectedFilePatterns: policy?.protectedFilePatterns,
+                lockAlreadyHeld: true,
+              });
+              if (rebased) sendEvent(rt, { type: "draft_updated", draft: rebased });
+            } else if (sib.kind !== "office" && updatedContent !== undefined) {
+              const canRebase =
+                sib.kind === "mindmap" ||
+                (Boolean(sib.originalText) && updatedContent.includes(sib.originalText));
+              if (canRebase) {
+                const rebased: CanvasDraftRecord = { ...sib, baseRevision: revision };
+                await writeCanvasDraft(rt.draftsDir, rebased);
+                sendEvent(rt, { type: "draft_updated", draft: rebased });
+              }
             }
           }
         }
       }
-    }
-    return { ok: true, updatedContent, revision, ...(copyPath ? { copyPath } : {}) };
+      return { ok: true, updatedContent, revision, ...(copyPath ? { copyPath } : {}) };
+    });
   } catch (error) {
     if (error instanceof OfficeDraftConflict) return { ok: false, error: error.message, conflict: true };
     return { ok: false, error: error instanceof Error ? error.message : String(error) };

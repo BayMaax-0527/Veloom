@@ -1,6 +1,7 @@
-import React from "react";
 import { formatAttachmentKindLabel } from "@veloom/shared/AttachmentTypes.js";
 import type { MindMapDocument, MindMapRef } from "@veloom/shared/Mindmap.js";
+import { isAbsoluteWorkspacePath, isPathWithinRoot } from "@veloom/shared/WorkspacePath.js";
+import React from "react";
 import { isImeComposing } from "../../app/ImeGuard.js";
 import { useT } from "../../app/UseLocale.js";
 import {
@@ -13,8 +14,8 @@ import {
 } from "../../primitives/Dialog.js";
 import {
   AttachmentKindIcon,
-  WorkspaceAttachmentPicker,
   type PickedAttachmentItem,
+  WorkspaceAttachmentPicker,
 } from "../WorkspaceAttachmentPicker.js";
 import { getNodeFileRefs, type ModalDialog } from "./MindMapTypes.js";
 
@@ -68,7 +69,6 @@ export function MindMapModals(props: MindMapModalsProps) {
 
   if (dialog.kind === "filePath") {
     const targetNode = doc.nodes[dialog.nodeId];
-    const normRoot = projectRoot?.replace(/\/+$/, "") ?? "";
     const mountedItems: PickedAttachmentItem[] = targetNode
       ? getNodeFileRefs(targetNode).map((ref) => ({
           kind: ref.kind === "loom_note" ? "loom_note" : "file",
@@ -76,8 +76,8 @@ export function MindMapModals(props: MindMapModalsProps) {
           target: ref.target,
           isExternal:
             ref.kind === "file" &&
-            ref.target.startsWith("/") &&
-            (!normRoot || !ref.target.startsWith(`${normRoot}/`)),
+            isAbsoluteWorkspacePath(ref.target) &&
+            (!projectRoot || !isPathWithinRoot(ref.target, projectRoot, true)),
         }))
       : [];
     return (
@@ -147,7 +147,11 @@ export function MindMapModals(props: MindMapModalsProps) {
                     if (e.key === "Enter") onSubmitUrl();
                   }}
                 />
-                {dialogError && <div className="mm-modal-error">{dialogError}</div>}
+                {dialogError && (
+                  <div className="mm-modal-error" role="alert">
+                    {dialogError}
+                  </div>
+                )}
               </>
             )}
 

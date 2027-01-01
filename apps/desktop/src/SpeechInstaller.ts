@@ -717,7 +717,7 @@ export class SpeechInstaller {
           // Invalidate manifest BEFORE swapping live runtime directories so a crash mid-swap
           // can never leave an old manifest paired with half-upgraded native/JS packages.
           await rename(paths.manifestPath, join(paths.tmpDir, "manifest.prev.json")).catch(async () => {
-            await rm(paths.manifestPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
+            await moveToSystemTrash(paths.manifestPath).catch(() => {});
           });
           await atomicSwapDirectoryPair(
             runtimePkgs.map((pkg) => ({ stageDir: pkg.stageDir, destDir: pkg.destDir }))

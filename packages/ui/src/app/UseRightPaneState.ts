@@ -504,13 +504,34 @@ export function useRightPaneHandlers(opts: {
 
   const handleOpenLocalFile = useCallback(
     async (filePath: string, line?: number, location?: SearchLocation) => {
+      if (activeProject?.path) {
+        const workbench = tryGetVeloomClient()?.workbench;
+        if (typeof workbench?.findDetachedFile === "function") {
+          const { found } = await workbench
+            .findDetachedFile({
+              projectId: activeProject.id,
+              projectRoot: activeProject.path,
+              filePath,
+              focusIfFound: true,
+            })
+            .catch(() => ({ found: false }));
+          if (found) return;
+        }
+      }
       if (!(await setNavTab("chat"))) return;
       openChatRightPane();
       setRequestedFilePath(filePath);
       setRequestedFileLine(line ?? null);
       setRequestedFileLocation(location ?? null);
     },
-    [setNavTab, openChatRightPane, setRequestedFilePath, setRequestedFileLine, setRequestedFileLocation]
+    [
+      activeProject,
+      setNavTab,
+      openChatRightPane,
+      setRequestedFilePath,
+      setRequestedFileLine,
+      setRequestedFileLocation,
+    ]
   );
 
   const handleOpenWebUrl = useCallback(

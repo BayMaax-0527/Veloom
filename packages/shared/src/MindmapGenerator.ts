@@ -9,6 +9,7 @@ import {
   type MindMapLink,
   type MindMapNode,
 } from "./Mindmap.js";
+import { sanitizeMindMapWebUrl } from "./MindmapCore.js";
 
 export interface MindMapTreeBranchInput {
   id?: string;
@@ -38,12 +39,27 @@ function parseMarkdownOutlineToBranches(markdown: string): MindMapTreeBranchInpu
   const lines = markdown.split(/\r?\n/);
   const roots: MindMapTreeBranchInput[] = [];
   const stack: Array<{ depth: number; node: MindMapTreeBranchInput }> = [];
+  let inFence = false;
+  let fenceChar = "";
 
   for (const rawLine of lines) {
-    if (!rawLine.trim()) continue;
-    const headingMatch = /^(#{2,6})\s+(.+)$/.exec(rawLine.trim());
+    const trimmed = rawLine.trim();
+    const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
+    if (fenceMatch) {
+      const marker = fenceMatch[1]![0]!;
+      if (!inFence) {
+        inFence = true;
+        fenceChar = marker;
+      } else if (marker === fenceChar && trimmed === fenceMatch[1]) {
+        inFence = false;
+        fenceChar = "";
+      }
+      continue;
+    }
+    if (inFence || !trimmed) continue;
+    const headingMatch = /^(#{1,6})\s+(.+)$/.exec(trimmed);
     if (headingMatch) {
-      const depth = headingMatch[1]!.length - 2;
+      const depth = headingMatch[1]!.length - 1;
       const label = headingMatch[2]!.trim().slice(0, MINDMAP_MAX_TEXT_LENGTH);
       if (!label) continue;
       const node: MindMapTreeBranchInput = { label, children: [] };
@@ -99,11 +115,21 @@ export function buildMindMapDocument(input: MindMapGenerationInput): MindMapDocu
         .slice(0, 60),
       ids: Array.isArray(f.ids) ? f.ids : [],
     }));
+    let inferredRootId = "root";
+    if (!Array.isArray(input.nodes) && input.nodes && typeof input.nodes === "object") {
+      const nodeMap = input.nodes as Record<string, Record<string, unknown>>;
+      if (!Object.hasOwn(nodeMap, "root")) {
+        const rootEntry = Object.entries(nodeMap).find(
+          ([, v]) => v && typeof v === "object" && (v.parentId === null || v.parent === null)
+        );
+        if (rootEntry) inferredRootId = rootEntry[0];
+      }
+    }
     return parseMindMapJson(
       JSON.stringify({
         version: 1,
         title,
-        rootId: "root",
+        rootId: inferredRootId,
         layout: input.layout ?? "mind",
         edgeStyle: input.edgeStyle ?? "curve",
         rainbow: input.rainbow ?? true,
@@ -122,14 +148,13 @@ export function buildMindMapDocument(input: MindMapGenerationInput): MindMapDocu
         ? parseMarkdownOutlineToBranches(input.markdown)
         : [];
 
-  const nodes: Record<string, MindMapNode> = {
-    root: {
-      id: "root",
-      label: title,
-      parentId: null,
-      children: [],
-      ...(input.rootNote?.trim() ? { note: input.rootNote.trim().slice(0, MINDMAP_MAX_NOTE_LENGTH) } : {}),
-    },
+  const nodes: Record<string, MindMapNode> = Object.create(null);
+  nodes.root = {
+    id: "root",
+    label: title,
+    parentId: null,
+    children: [],
+    ...(input.rootNote?.trim() ? { note: input.rootNote.trim().slice(0, MINDMAP_MAX_NOTE_LENGTH) } : {}),
   };
 
   let seq = 0;
@@ -142,7 +167,8 @@ export function buildMindMapDocument(input: MindMapGenerationInput): MindMapDocu
       typeof branch.id === "string" && branch.id.trim() && branch.id !== "root"
         ? branch.id.trim()
         : "n-" + ++seq;
-    while (nodes[id]) id = "n-" + ++seq;
+    while (Object.hasOwn(nodes, id)) id = "n-" + ++seq;
+    const safeUrl = sanitizeMindMapWebUrl(branch.url);
     nodes[id] = {
       id,
       label,
@@ -150,7 +176,7 @@ export function buildMindMapDocument(input: MindMapGenerationInput): MindMapDocu
       children: [],
       ...(branch.note?.trim() ? { note: branch.note.trim().slice(0, MINDMAP_MAX_NOTE_LENGTH) } : {}),
       ...(branch.branchLabel?.trim() ? { branchLabel: branch.branchLabel.trim().slice(0, 60) } : {}),
-      ...(branch.url?.trim() ? { url: branch.url.trim() } : {}),
+      ...(safeUrl ? { url: safeUrl } : {}),
       ...(branch.filePath?.trim() ? { filePath: branch.filePath.trim() } : {}),
       ...(branch.collapsed ? { collapsed: true } : {}),
     };
@@ -163,7 +189,10 @@ export function buildMindMapDocument(input: MindMapGenerationInput): MindMapDocu
   for (const b of branches) attachBranch(b, "root");
 
   const links: MindMapLink[] = (input.links ?? [])
-    .filter((l) => l && l.from && l.to && l.from !== l.to && nodes[l.from] && nodes[l.to])
+    .filter(
+      (l) =>
+        l && l.from && l.to && l.from !== l.to && Object.hasOwn(nodes, l.from) && Object.hasOwn(nodes, l.to)
+    )
     .map((l, idx) => ({
       id: "link-" + (idx + 1),
       from: l.from,
@@ -177,7 +206,7 @@ export function buildMindMapDocument(input: MindMapGenerationInput): MindMapDocu
       name: String(f.name ?? "")
         .trim()
         .slice(0, 60),
-      ids: Array.from(new Set((f.ids ?? []).filter((id) => Boolean(nodes[id])))),
+      ids: Array.from(new Set((f.ids ?? []).filter((id) => Object.hasOwn(nodes, id)))),
     }))
     .filter((f) => f.ids.length >= 2);
 

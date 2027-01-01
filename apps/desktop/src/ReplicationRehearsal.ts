@@ -9,16 +9,20 @@ import {
   readdir,
   readFile,
   realpath,
+  stat,
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, extname, join, parse, relative, sep } from "node:path";
 import { buildPersonalSkillMarkdown } from "@veloom/config-store/StorePersonalSkills.js";
 import { sha256Hex, summarizeSkillShards, writeSkillShards } from "@veloom/config-store/StoreSkillShards.js";
 import { isOfficeDocExt, isSpreadsheetExt } from "@veloom/shared/AttachmentTypes.js";
-import { readBoundedZipText } from "@veloom/shared/SafeOfficeZip.js";
+import {
+  loadBoundedOfficeZip,
+  MAX_OFFICE_ARCHIVE_BYTES,
+  readBoundedZipText,
+} from "@veloom/shared/SafeOfficeZip.js";
 import { isBlockedSensitiveHostPath } from "@veloom/shared/SecurityRules.js";
 import { normalizePathForCompare, pathsEqual, safeRelativeInsideRoot } from "@veloom/shared/WinFsHelpers.js";
-import JSZip from "jszip";
 import { getBaseCapabilityToolDefinitions } from "./BaseCapabilityTools.js";
 import { JobRegistry } from "./JobRegistry.js";
 import { executeJobTool, JOB_OUTPUT_TOOL_NAME, JOB_TOOL_DEFINITIONS } from "./JobTools.js";
@@ -111,7 +115,9 @@ async function prepare(input: RehearsalInput, parentDir: string, dir: string) {
         const { writeRehearsalSelection } = await import("./RehearsalSelection.js");
         await writeRehearsalSelection(path, file, regions, spreadsheet, signal);
       } else await copyFile(path, file, constants.COPYFILE_EXCL);
-      await chmod(file, 0o444);
+      // On Windows, NTFS read-only flags block deletion/recycling dialogs on cleanup;
+      // SessionScratchWorkspace.retire() also recursively clears read-only attributes.
+      if (process.platform !== "win32") await chmod(file, 0o444);
       original.add(await digest(file, signal));
       names.push(join(folder, relativeName).split(sep).join("/"));
     }
@@ -143,7 +149,9 @@ async function opensAsDeliverable(path: string, input: RehearsalInput) {
   const format = extname(path).slice(1).toLowerCase();
   if (input.draft.targetFormat && format !== input.draft.targetFormat) return false;
   if (!["docx", "pptx", "xlsx", "xlsm"].includes(format)) return false;
-  const zip = await JSZip.loadAsync(await readFile(path, { signal: input.signal }));
+  const info = await stat(path);
+  if (info.size > MAX_OFFICE_ARCHIVE_BYTES) return false;
+  const zip = await loadBoundedOfficeZip(await readFile(path, { signal: input.signal }));
   const tracker = { totalUncompressedBytes: 0 };
   const read = async (part: string) => {
     const entry = findZipEntry(zip, part);

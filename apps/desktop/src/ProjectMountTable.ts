@@ -12,7 +12,11 @@ export interface MountValidationResult {
   error?: string;
 }
 
-export function validateMountDir(dirPath: string, protectedFilePatterns?: string[]): MountValidationResult {
+export function validateMountDir(
+  dirPath: string,
+  protectedFilePatterns?: string[],
+  dataDir?: string | null
+): MountValidationResult {
   const trimmed = (dirPath ?? "").trim();
   if (!trimmed || !isAbsolute(trimmed)) {
     return { ok: false, error: "Mount directory must be an absolute path." };
@@ -29,6 +33,7 @@ export function validateMountDir(dirPath: string, protectedFilePatterns?: string
   }
   const blocked = isBlockedSensitiveHostPath({
     realTargetPath: realPath,
+    dataDir,
     protectedFilePatterns,
   });
   if (blocked.blocked) {
@@ -43,7 +48,8 @@ export function validateMountDir(dirPath: string, protectedFilePatterns?: string
 
 export function normalizeMountTable(
   raw: Record<string, string[]> | null | undefined,
-  protectedFilePatterns?: string[]
+  protectedFilePatterns?: string[],
+  dataDir?: string | null
 ): Record<string, string[]> {
   if (!raw || typeof raw !== "object") return {};
   const out: Record<string, string[]> = {};
@@ -52,7 +58,7 @@ export function normalizeMountTable(
     const validDirs = new Set<string>();
     for (const d of dirs.slice(0, 32)) {
       if (typeof d !== "string") continue;
-      const res = validateMountDir(d, protectedFilePatterns);
+      const res = validateMountDir(d, protectedFilePatterns, dataDir);
       if (res.ok && res.realPath) validDirs.add(res.realPath);
     }
     if (validDirs.size > 0) out[projectId.trim()] = Array.from(validDirs);
@@ -63,7 +69,8 @@ export function normalizeMountTable(
 export function resolveReadOnlyMountedPath(
   mountDirs: readonly string[] | null | undefined,
   rawPath: string,
-  protectedFilePatterns?: string[]
+  protectedFilePatterns?: string[],
+  dataDir?: string | null
 ): string | null {
   if (!mountDirs?.length || !rawPath?.trim() || !isAbsolute(rawPath.trim())) return null;
   const candidate = resolve(rawPath.trim());
@@ -75,6 +82,7 @@ export function resolveReadOnlyMountedPath(
   }
   const blocked = isBlockedSensitiveHostPath({
     realTargetPath: realCandidate,
+    dataDir,
     protectedFilePatterns,
   });
   if (blocked.blocked) return null;

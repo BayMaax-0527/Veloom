@@ -4,13 +4,19 @@ import { createWriteStream } from "node:fs";
 import { access, mkdir, mkdtemp, rename } from "node:fs/promises";
 import { isIP } from "node:net";
 import { homedir, tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { promisify } from "node:util";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type { PluginManifest } from "@veloom/shared/Types.js";
+import {
+  joinUniquePathDirs,
+  mergeProcessEnv,
+  readEnvPath,
+  setSingleEnvPath,
+} from "@veloom/shared/WinFsHelpers.js";
 import { getDshSearchDirs } from "./ComputerUseRuntime.js";
 import {
   findSofficeBinary,
@@ -21,9 +27,9 @@ import {
 import { isPrivateOrReservedIp, publicWebHostname } from "./PublicWebDns.js";
 import { assertSafeArchiveDownloadUrl } from "./SafeArchiveExtract.js";
 import {
+  type LookupAddressesFn,
   resolveEffectiveProxyActive,
   resolveSafePublicHttpTarget,
-  type LookupAddressesFn,
 } from "./WorkspaceToolsExtra.js";
 
 const execFileAsync = promisify(execFile);
@@ -379,16 +385,9 @@ export async function installOfficialLibreOfficeCli(
     return { ok: true, alreadyInstalled: true, cliPath: existing };
   }
 
-  const pathEnv = Array.from(
-    new Set([
-      ...extraSearchDirs,
-      ...getLibreOfficeSearchDirs(),
-      ...(process.env.PATH ? process.env.PATH.split(delimiter) : []),
-    ])
-  )
-    .filter(Boolean)
-    .join(delimiter);
-  const env: NodeJS.ProcessEnv = { ...process.env, PATH: pathEnv };
+  const env: NodeJS.ProcessEnv = mergeProcessEnv(process.env, {});
+  const pathEnv = joinUniquePathDirs([...extraSearchDirs, ...getLibreOfficeSearchDirs(), readEnvPath(env)]);
+  setSingleEnvPath(env, pathEnv);
 
   if (process.platform === "darwin") {
     let dmgError = "";
@@ -441,7 +440,7 @@ export async function installOfficialLibreOfficeCli(
           "--accept-source-agreements",
           "--accept-package-agreements",
         ],
-        { env, timeout: 600_000, maxBuffer: 8 * 1024 * 1024 }
+        { env, timeout: 600_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true }
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

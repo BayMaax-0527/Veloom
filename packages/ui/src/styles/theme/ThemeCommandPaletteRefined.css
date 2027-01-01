@@ -11,6 +11,7 @@
 
 .cmdk-dialog {
   width: min(680px, calc(100vw - 40px));
+  max-height: calc(100dvh - 10vh - 24px);
   border-radius: var(--vl-radius-xl);
   border: 0;
   background: var(--vl-modal-canvas);
@@ -32,7 +33,7 @@
 }
 
 .cmdk-input::placeholder {
-  color: var(--vl-caption);
+  color: var(--vl-muted);
 }
 
 .cmdk-head-sep {
@@ -107,7 +108,7 @@
   background: var(--vl-danger-soft);
   border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
   font-size: var(--vl-text-xs);
-  color: var(--vl-danger);
+  color: var(--vl-danger-ink);
 }
 
 .cmdk-summary-line {
@@ -122,6 +123,8 @@
 }
 
 .cmdk-list {
+  flex: 1;
+  min-height: 0;
   max-height: 456px;
   padding: 6px 10px 12px;
   gap: 2px;
@@ -219,7 +222,7 @@
   text-align: right;
   font-family: var(--mono);
   font-size: var(--vl-text-xs);
-  color: var(--vl-caption);
+  color: var(--vl-muted);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }

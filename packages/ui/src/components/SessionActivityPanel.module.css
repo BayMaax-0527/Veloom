@@ -300,6 +300,18 @@
     animation: aptIslandPulse 1.5s ease-in-out infinite;
   }
 
+  @keyframes aptIslandPulse {
+    0%,
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    50% {
+      opacity: 0.45;
+      transform: scale(0.86);
+    }
+  }
+
   .statusDotCompleted {
     background: var(--vl-success);
   }
@@ -498,7 +510,6 @@
   @media (prefers-reduced-motion: reduce) {
     .panelDock,
     .islandBtn,
-    .islandPulseDot,
     .statusDotRunning,
     .jobCard,
     .sidechatRow,

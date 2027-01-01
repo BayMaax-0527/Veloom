@@ -12,7 +12,34 @@ import { editPdfFromUi, inspectPdfDocument } from "./PdfWorkbenchOps.js";
 import { resolveIpcSenderWindowId } from "./SecureIpc.js";
 
 const MAX_UNDO_DEPTH = 10;
+const MAX_PDF_UNDO_FILES = 50;
 const pdfUndoStacks = new Map<string, Array<{ preSha256: string; postSha256: string }>>();
+const pickedLocalPathsBySender = new Map<number, Set<string>>();
+const registeredSenderCleanup = new WeakSet<object>();
+
+export function recordWindowPickedLocalPaths(
+  sender: { id: number; once?: (event: "destroyed", listener: () => void) => unknown },
+  paths: Iterable<string>
+): void {
+  let set = pickedLocalPathsBySender.get(sender.id);
+  if (!set) {
+    set = new Set<string>();
+    pickedLocalPathsBySender.set(sender.id, set);
+  }
+  for (const p of paths) {
+    if (p) set.add(p);
+  }
+  if (!registeredSenderCleanup.has(sender) && typeof sender.once === "function") {
+    registeredSenderCleanup.add(sender);
+    sender.once("destroyed", () => {
+      pickedLocalPathsBySender.delete(sender.id);
+    });
+  }
+}
+
+export function getWindowPickedLocalPaths(senderId: number): Set<string> {
+  return new Set(pickedLocalPathsBySender.get(senderId) ?? []);
+}
 
 export function peekPdfCanUndo(filePath: string, currentRevision?: string): boolean {
   const stack = pdfUndoStacks.get(filePath);
@@ -68,7 +95,7 @@ export async function undoLastPdfEdit(params: {
       return {
         ok: true,
         savedPath: params.safeSourcePath,
-        relativePath: relative(params.safeProjectRoot, params.safeSourcePath),
+        relativePath: relative(params.safeProjectRoot, params.safeSourcePath).replaceAll("\\", "/"),
         pageCount: libDoc.getPageCount(),
         revision: nextRev,
         canUndo: peekPdfCanUndo(params.safeSourcePath, nextRev),
@@ -109,7 +136,7 @@ export function registerPdfWorkbenchIpc(
     const senderWindowId = resolveIpcSenderWindowId(rt, _e);
     const isDetached = Boolean(senderWindowId && isDetachedWorkbenchWindowId(senderWindowId));
     const authorizedPaths = isDetached
-      ? new Set<string>()
+      ? getWindowPickedLocalPaths(_e.sender.id)
       : new Set<string>([...rt.authorizedChatLocalPaths, ...rt.selectedExternalPaths]);
     let capturedPreSha: string | null = null;
     let wroteInPlace = false;
@@ -143,7 +170,13 @@ export function registerPdfWorkbenchIpc(
         const stack = pdfUndoStacks.get(safeSource) ?? [];
         stack.push({ preSha256: capturedPreSha, postSha256: res.revision });
         while (stack.length > MAX_UNDO_DEPTH) stack.shift();
+        pdfUndoStacks.delete(safeSource);
         pdfUndoStacks.set(safeSource, stack);
+        while (pdfUndoStacks.size > MAX_PDF_UNDO_FILES) {
+          const oldest = pdfUndoStacks.keys().next().value;
+          if (oldest === undefined) break;
+          pdfUndoStacks.delete(oldest);
+        }
       }
       return { ...res, canUndo: peekPdfCanUndo(safeSource, res.revision) };
     }

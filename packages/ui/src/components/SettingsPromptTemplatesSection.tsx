@@ -251,7 +251,11 @@ export function SettingsPromptTemplatesSection({
   }
 
   return (
-    <section className="vl-settings-section" aria-label={t("template.sectionTitle")}>
+    <section
+      className="vl-settings-section"
+      data-setting-id="chat-prompt-templates"
+      aria-label={t("template.sectionTitle")}
+    >
       <header>
         <h3>{t("template.sectionTitle")}</h3>
         <div className={styles.actions}>

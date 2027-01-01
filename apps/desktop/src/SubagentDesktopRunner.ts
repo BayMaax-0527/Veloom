@@ -1,7 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { resolve } from "node:path";
 import { runApiTurn } from "@veloom/acp-gateway";
-import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
 import {
   evaluatePrivacySignals,
   isLocalOnlyModelEndpoint,
@@ -10,19 +9,20 @@ import {
 import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 import type { TaskAccess } from "@veloom/shared/TaskAccess.js";
 import { isContainedPathForPlatform } from "@veloom/shared/WinFsHelpers.js";
+import { registerActiveTurnTaintGuard } from "./ActiveTaintRegistry.js";
 import { buildPlanModeSystemPrompt } from "./AgentWorkflowSchemas.js";
 import { buildCollabSystemPrompts, type WorkspaceCollabBindings } from "./CollabToolsRegistry.js";
 import { requestDirectPermission } from "./DirectPermission.js";
-import { DirectUsageCounter } from "./DirectUsageCounter.js";
+import { DirectUsageCounter, resolveTurnCostsByCurrency } from "./DirectUsageCounter.js";
+import { unmaskToolArgsDeep } from "./EgressLedgerService.js";
 import { electronFetch, type MainRuntime, markAppWritten, syncNewDraftsFromDisk } from "./MainRuntime.js";
 import { resolveSystemProxyActive } from "./MainRuntimeSystem.js";
 import { systemCliProxy } from "./MarketplaceActions.js";
 import { loadSkillContext } from "./SkillContext.js";
 import type { SubagentDirectRunParams } from "./SubagentService.js";
 import { taskAuthorization } from "./TaskAuthorization.js";
-import { unmaskToolArgsDeep } from "./EgressLedgerService.js";
-import { hasSessionPrivacyTainted } from "./TurnPrivacyRouter.js";
 import { createTurnCheckpointRecorder } from "./TurnCheckpointService.js";
+import { hasSessionPrivacyTainted } from "./TurnPrivacyRouter.js";
 import {
   applyTaintGateToPermission,
   getActiveTaintGuard,
@@ -142,6 +142,8 @@ export async function runDesktopDirectSubagent(
   );
   const skillContext = await loadSkillContext(rt.configStore, params.projectRoot, params.role, {
     allowCommands: !isRestricted,
+    allowExternalMcp: false,
+    hideSavePersonalSkill: true,
     providerId: params.providerId,
   });
 
@@ -170,6 +172,7 @@ export async function runDesktopDirectSubagent(
     ...((params as { taintedSources?: readonly string[] }).taintedSources ?? []),
   ];
   const taintGuard = new TurnTaintGuard(inheritedTaintedSources);
+  const releaseActiveTaintGuard = registerActiveTurnTaintGuard(rt, [params.agentId], taintGuard);
   const toolExecContext = new AsyncLocalStorage<{ toolName: string; isOutsideProject: boolean }>();
   const resolvedProjectRoot = resolve(params.projectRoot);
   const revision = rt.liveSessionRevision;
@@ -274,7 +277,7 @@ export async function runDesktopDirectSubagent(
     ...rawToolset,
     executeTool: async (toolName: string, toolArgs: Record<string, unknown>, toolSignal?: AbortSignal) => {
       const actualArgs = piiShield
-        ? (unmaskToolArgsDeep(piiShield, toolArgs) as Record<string, unknown>)
+        ? (unmaskToolArgsDeep(piiShield, toolArgs, 0, toolName) as Record<string, unknown>)
         : toolArgs;
       const rawPathArg =
         typeof actualArgs.path === "string"
@@ -307,9 +310,13 @@ export async function runDesktopDirectSubagent(
   const usageCounter = new DirectUsageCounter();
   const MAX_SUBAGENT_TOKENS = 400_000;
   try {
+    const customInstructions = rt.cachedPreferences.agent?.customInstructions?.trim();
     const systemPrompt = [
       params.systemPrompt,
-      ...(parentPlanMode ? [buildPlanModeSystemPrompt(true)] : []),
+      ...(customInstructions
+        ? [`<veloom_user_instructions>\n${customInstructions}\n</veloom_user_instructions>`]
+        : []),
+      ...(parentPlanMode ? [buildPlanModeSystemPrompt(true, { hasExitPlanTool: false })] : []),
       `Project workspace: ${params.projectName} (${params.projectRoot}).`,
       ...buildCollabSystemPrompts(collab),
       ...(skillContext.prompt ? [skillContext.prompt] : []),
@@ -378,15 +385,16 @@ export async function runDesktopDirectSubagent(
       try {
         const rootSession = rt.db.getSession?.(params.rootSessionId);
         if (rootSession) {
-          const hasUpstreamCost = Object.keys(totals.costsByCurrency).length > 0;
-          const estUsd =
-            !hasUpstreamCost && totals.inputTokens + totals.outputTokens > 0
-              ? estimateModelCostUsd(params.modelId, {
-                  inputTokens: totals.inputTokens,
-                  outputTokens: totals.outputTokens,
-                  cachedTokens: totals.cachedTokens,
-                })
-              : null;
+          const { costsByCurrency, costEstimated } = resolveTurnCostsByCurrency({
+            modelId: params.modelId,
+            protocol: params.profile.protocol,
+            baseUrl: params.profile.baseUrl,
+            inputTokens: totals.inputTokens,
+            outputTokens: totals.outputTokens,
+            thoughtTokens: totals.thoughtTokens,
+            cachedTokens: totals.cachedTokens,
+            costsByCurrency: totals.costsByCurrency,
+          });
           rt.db.recordUsageEvent({
             sessionId: params.rootSessionId,
             projectId: rootSession.projectId ?? null,
@@ -401,8 +409,8 @@ export async function runDesktopDirectSubagent(
             totalTokens: totals.totalTokens,
             contextUsed: totals.maxContextUsed,
             contextSize: totals.maxContextSize,
-            costsByCurrency: estUsd && estUsd > 0 ? { USD: estUsd } : totals.costsByCurrency,
-            costEstimated: Boolean(estUsd && estUsd > 0),
+            costsByCurrency,
+            costEstimated,
             searchCount: 0,
             durationMs: Date.now() - startedAt,
             actorKind: "subagent",
@@ -412,6 +420,7 @@ export async function runDesktopDirectSubagent(
         // ignore usage ledger write failure
       }
     }
+    releaseActiveTaintGuard();
     await toolset.dispose().catch(() => {});
   }
 }

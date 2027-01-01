@@ -1,6 +1,6 @@
-import { app, globalShortcut, nativeTheme, Notification, safeStorage, session } from "electron";
 import { DEFAULT_APP_PREFERENCES, type SecretCodec } from "@veloom/config-store";
 import type { AppPreferences } from "@veloom/shared/Types.js";
+import { app, globalShortcut, Notification, nativeTheme, safeStorage, session } from "electron";
 import { appendRuntimeDiagnostic, isWithinQuietHours } from "./BackupDiagnostics.js";
 import { platformAdapter } from "./PlatformAdapter.js";
 
@@ -246,16 +246,83 @@ export function dismissDesktopNotification(tag: string): boolean {
   return true;
 }
 
-export function updatePendingAttentionBadge(pendingCount: number): void {
+const OPEN_LOOMI_TODO_STATUSES = new Set([
+  "pending",
+  "draft_saved",
+  "plan_saved",
+  "executing",
+  "awaiting_review",
+  "issued",
+  "unknown",
+]);
+
+function isBadgeHeadlessOrSmoke(): boolean {
+  return (
+    process.env.VELOOM_HEADLESS === "1" ||
+    process.env.VELOOM_SMOKE_TEST === "1" ||
+    (typeof app?.isReady === "function" && !app.isReady())
+  );
+}
+
+function applyOsBadgeCount(total: number): void {
+  if (isBadgeHeadlessOrSmoke()) return;
+  const normalized = Number.isFinite(total) ? Math.max(0, Math.floor(total)) : 0;
   try {
-    if (process.env.VELOOM_SMOKE_TEST === "1" || !app.isReady()) return;
     if (process.platform === "darwin" && app.dock) {
-      const normalized = Number.isFinite(pendingCount) ? Math.max(0, Math.floor(pendingCount)) : 0;
       app.dock.setBadge(normalized > 0 ? (normalized > 99 ? "99+" : String(normalized)) : "");
+    } else if (typeof app.setBadgeCount === "function") {
+      app.setBadgeCount(normalized);
     }
   } catch {
     // ignore badge errors on unsupported platforms
   }
+}
+
+export function computeOpenLoomiTodoCount(rt: {
+  loomCore?: { cachedActions?: ReadonlyArray<{ status: string; snoozedUntil?: string | null }> };
+}): number {
+  const actions = rt.loomCore?.cachedActions;
+  if (!actions?.length) return 0;
+  const nowMs = Date.now();
+  let count = 0;
+  for (const item of actions) {
+    if (!OPEN_LOOMI_TODO_STATUSES.has(item.status)) continue;
+    if (item.snoozedUntil && Date.parse(item.snoozedUntil) > nowMs) continue;
+    count += 1;
+  }
+  return count;
+}
+
+export function syncAppAttentionBadge(rt: {
+  pendingPermissions?: ReadonlyMap<string, unknown>;
+  pendingElicitations?: ReadonlyMap<string, unknown>;
+  loomCore?: { cachedActions?: ReadonlyArray<{ status: string; snoozedUntil?: string | null }> };
+}): void {
+  const approvals = (rt.pendingPermissions?.size ?? 0) + (rt.pendingElicitations?.size ?? 0);
+  const todos = computeOpenLoomiTodoCount(rt);
+  applyOsBadgeCount(approvals + todos);
+}
+
+export function updatePendingAttentionBadge(pendingCount: number): void {
+  applyOsBadgeCount(pendingCount);
+}
+
+export function getKeyringDiagnostic(): { keyringAvailable: boolean; keyringBackend: string } {
+  const available = platformAdapter.supportsSecureKeyring(safeStorage);
+  let backend = "unknown";
+  try {
+    const fn = (safeStorage as { getSelectedStorageBackend?: () => string }).getSelectedStorageBackend;
+    if (typeof fn === "function") {
+      backend = fn.call(safeStorage) || "unknown";
+    } else if (process.platform === "darwin") {
+      backend = "keychain";
+    } else if (process.platform === "win32") {
+      backend = "dpapi";
+    }
+  } catch {
+    backend = "unknown";
+  }
+  return { keyringAvailable: available, keyringBackend: backend };
 }
 
 export function showDesktopNotification(

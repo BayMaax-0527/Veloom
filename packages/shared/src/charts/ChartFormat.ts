@@ -23,7 +23,8 @@ export function parseScaledBigInt(raw: ChartPrimitiveValue): bigint | null {
     const num = Number(str);
     if (!Number.isFinite(num)) return null;
     const adjusted = isPct ? num / 100 : num;
-    return BigInt(Math.round(adjusted * Number(SCALE_FACTOR)));
+    const scaled = adjusted * Number(SCALE_FACTOR);
+    return Number.isFinite(scaled) ? BigInt(Math.round(scaled)) : null;
   }
   const sign = match[1] === "-" ? -1n : 1n;
   const intPart = match[2]!;
@@ -33,8 +34,11 @@ export function parseScaledBigInt(raw: ChartPrimitiveValue): bigint | null {
   const shift = SCALE_DIGITS - fracPart.length + exp;
   if (shift >= 0) {
     if (shift > 30) {
-      const num = Number(raw);
-      return Number.isFinite(num) ? BigInt(Math.round(num * Number(SCALE_FACTOR))) : null;
+      const num = Number(str);
+      if (!Number.isFinite(num)) return null;
+      const adjusted = isPct ? num / 100 : num;
+      const scaled = adjusted * Number(SCALE_FACTOR);
+      return Number.isFinite(scaled) ? BigInt(Math.round(scaled)) : null;
     }
     return sign * BigInt(digits) * 10n ** BigInt(shift);
   }

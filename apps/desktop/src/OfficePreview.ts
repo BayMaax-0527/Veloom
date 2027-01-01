@@ -41,7 +41,7 @@ export { parseMammothHtmlToBlocks } from "./OfficePreviewWord.js";
 export { decodeXmlEntities };
 export const normalizePptxTargetPath = normalizeOfficePartPath;
 
-const inflightPdfConversions = new Map<string, Promise<string | null>>();
+const inflightPdfConversions = new Map<string, Promise<Buffer | null>>();
 
 function collectDistinctCjkCodepoints(text: string, limit = 300): Set<number> {
   const out = new Set<number>();
@@ -99,16 +99,21 @@ export function resolveOfficePdfJsAssetOptions(): {
 
 export async function assessOfficePdfCjkFidelity(
   sourceText: string,
-  pdfBase64: string,
+  pdfInput: string | Buffer | Uint8Array,
   maxPages = 5
 ): Promise<{ degraded: boolean; retentionRatio: number }> {
   const sourceSet = collectDistinctCjkCodepoints(sourceText);
   if (sourceSet.size < 6) return { degraded: false, retentionRatio: 1 };
   try {
-    const pdfBuf = Buffer.from(pdfBase64, "base64");
+    const pdfData =
+      typeof pdfInput === "string"
+        ? new Uint8Array(Buffer.from(pdfInput, "base64"))
+        : pdfInput instanceof Uint8Array
+          ? pdfInput
+          : new Uint8Array(pdfInput);
     const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
     const task = pdfjs.getDocument({
-      data: new Uint8Array(pdfBuf),
+      data: pdfData,
       ...resolveOfficePdfJsAssetOptions(),
       ...HARDENED_PDFJS_OPTIONS,
     });
@@ -136,11 +141,11 @@ export async function assessOfficePdfCjkFidelity(
   }
 }
 
-export async function tryConvertOfficeToPdfBase64(
+export async function tryConvertOfficeToPdfBuffer(
   filePath: string,
   cacheDir: string,
   options?: OfficePreviewConvertOptions
-): Promise<string | null> {
+): Promise<Buffer | null> {
   const soffice =
     options?.sofficeOverride !== undefined ? options.sofficeOverride : await findSofficeBinary();
   if (!soffice) return null;
@@ -155,15 +160,14 @@ export async function tryConvertOfficeToPdfBase64(
     if (existingFlight) return await existingFlight;
 
     const releaseKey = retainPreviewCacheKey(cacheFileName);
-    const task = (async (): Promise<string | null> => {
+    const task = (async (): Promise<Buffer | null> => {
       try {
         await mkdir(cacheDir, { recursive: true });
         const cachedPdf = join(cacheDir, cacheFileName);
         try {
           const cachedStat = await stat(cachedPdf);
           if (cachedStat.size > MAX_PDF_BYTES) return null;
-          const buf = await readFile(cachedPdf);
-          return buf.toString("base64");
+          return await readFile(cachedPdf);
         } catch {
           // cache miss
         }
@@ -204,7 +208,7 @@ export async function tryConvertOfficeToPdfBase64(
           const buf = await readFile(generated);
           await renameWithWinRetry(generated, cachedPdf).catch(() => {});
           void prunePreviewCache(cacheDir);
-          return buf.toString("base64");
+          return buf;
         } finally {
           await rm(workDir, { recursive: true, force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
         }
@@ -226,6 +230,15 @@ export async function tryConvertOfficeToPdfBase64(
   } catch {
     return null;
   }
+}
+
+export async function tryConvertOfficeToPdfBase64(
+  filePath: string,
+  cacheDir: string,
+  options?: OfficePreviewConvertOptions
+): Promise<string | null> {
+  const buf = await tryConvertOfficeToPdfBuffer(filePath, cacheDir, options);
+  return buf ? buf.toString("base64") : null;
 }
 
 export async function extractLegacyDocBlocksViaSoffice(
@@ -344,18 +357,18 @@ export async function readOfficePreviewData(
   if (ext === ".docx" || ext === ".doc") {
     // `.doc` triggers soffice inside `readWordBlocks`, so serialize it to avoid double concurrent spawns.
     const parsed = ext === ".doc" ? await readWordBlocks(filePath) : undefined;
-    const [finalParsed, pdfBase64] =
+    const [finalParsed, pdfBuf] =
       ext === ".doc"
-        ? [parsed!, await tryConvertOfficeToPdfBase64(filePath, cacheDir)]
-        : await Promise.all([readWordBlocks(filePath), tryConvertOfficeToPdfBase64(filePath, cacheDir)]);
+        ? [parsed!, await tryConvertOfficeToPdfBuffer(filePath, cacheDir)]
+        : await Promise.all([readWordBlocks(filePath), tryConvertOfficeToPdfBuffer(filePath, cacheDir)]);
     const warnings = [...finalParsed.warnings];
     let pdfCjkDegraded = false;
-    if (pdfBase64 && finalParsed.blocks.length > 0) {
+    if (pdfBuf && finalParsed.blocks.length > 0) {
       const sampleText = finalParsed.blocks
         .slice(0, 24)
         .map((b) => b.text)
         .join("\n");
-      const fidelity = await assessOfficePdfCjkFidelity(sampleText, pdfBase64);
+      const fidelity = await assessOfficePdfCjkFidelity(sampleText, pdfBuf);
       if (fidelity.degraded) {
         pdfCjkDegraded = true;
         warnings.push("检测到本机 LibreOffice 导出的 PDF 存在中文字形缺失，已自动切换为高可读结构化视图。");
@@ -364,8 +377,12 @@ export async function readOfficePreviewData(
     return {
       kind: "word",
       wordBlocks: finalParsed.blocks,
-      pdfBase64: pdfBase64 ?? undefined,
-      libreOfficeUsed: Boolean(pdfBase64),
+      ...(pdfBuf
+        ? binaryPdf
+          ? { pdfBytes: Uint8Array.from(pdfBuf).buffer }
+          : { pdfBase64: pdfBuf.toString("base64") }
+        : {}),
+      libreOfficeUsed: Boolean(pdfBuf),
       pdfCjkDegraded: pdfCjkDegraded || undefined,
       warnings,
       ...(revision ? { revision } : {}),
@@ -373,7 +390,7 @@ export async function readOfficePreviewData(
   }
 
   if (ext === ".pptx" || ext === ".ppt") {
-    const pdfBase64 = await tryConvertOfficeToPdfBase64(filePath, cacheDir);
+    const pdfBuf = await tryConvertOfficeToPdfBuffer(filePath, cacheDir);
     if (ext === ".ppt") {
       const isZipPptx = await sniffZipMagicHeader(filePath);
       if (isZipPptx) {
@@ -382,8 +399,12 @@ export async function readOfficePreviewData(
           kind: "ppt",
           pptSlides: parsed.slides,
           aspectRatio: parsed.aspectRatio,
-          pdfBase64: pdfBase64 ?? undefined,
-          libreOfficeUsed: Boolean(pdfBase64),
+          ...(pdfBuf
+            ? binaryPdf
+              ? { pdfBytes: Uint8Array.from(pdfBuf).buffer }
+              : { pdfBase64: pdfBuf.toString("base64") }
+            : {}),
+          libreOfficeUsed: Boolean(pdfBuf),
           readOnly: true,
           warnings: parsed.warnings,
           ...(revision ? { revision } : {}),
@@ -391,23 +412,27 @@ export async function readOfficePreviewData(
       }
       return {
         kind: "ppt",
-        pdfBase64: pdfBase64 ?? undefined,
-        libreOfficeUsed: Boolean(pdfBase64),
+        ...(pdfBuf
+          ? binaryPdf
+            ? { pdfBytes: Uint8Array.from(pdfBuf).buffer }
+            : { pdfBase64: pdfBuf.toString("base64") }
+          : {}),
+        libreOfficeUsed: Boolean(pdfBuf),
         readOnly: true,
         pptSlides: [],
-        warnings: pdfBase64 ? [] : ["旧版 .ppt 二进制格式需要转为 .pptx 或安装 LibreOffice 以启用预览。"],
+        warnings: pdfBuf ? [] : ["旧版 .ppt 二进制格式需要转为 .pptx 或安装 LibreOffice 以启用预览。"],
         ...(revision ? { revision } : {}),
       };
     }
     const parsed = await readPptxSlides(filePath);
     const warnings = [...parsed.warnings];
     let pdfCjkDegraded = false;
-    if (pdfBase64 && parsed.slides.length > 0) {
+    if (pdfBuf && parsed.slides.length > 0) {
       const sampleSlides = parsed.slides.slice(0, 5);
       const sampleText = sampleSlides
         .map((sl) => [sl.title, ...sl.blocks.map((b) => b.text)].join("\n"))
         .join("\n");
-      const fidelity = await assessOfficePdfCjkFidelity(sampleText, pdfBase64, sampleSlides.length);
+      const fidelity = await assessOfficePdfCjkFidelity(sampleText, pdfBuf, sampleSlides.length);
       if (fidelity.degraded) {
         pdfCjkDegraded = true;
         warnings.push("检测到本机 LibreOffice 导出的 PDF 存在中文字形缺失，已自动切换为高可读结构化视图。");
@@ -417,8 +442,12 @@ export async function readOfficePreviewData(
       kind: "ppt",
       pptSlides: parsed.slides,
       aspectRatio: parsed.aspectRatio,
-      pdfBase64: pdfBase64 ?? undefined,
-      libreOfficeUsed: Boolean(pdfBase64),
+      ...(pdfBuf
+        ? binaryPdf
+          ? { pdfBytes: Uint8Array.from(pdfBuf).buffer }
+          : { pdfBase64: pdfBuf.toString("base64") }
+        : {}),
+      libreOfficeUsed: Boolean(pdfBuf),
       pdfCjkDegraded: pdfCjkDegraded || undefined,
       warnings,
       ...(revision ? { revision } : {}),
@@ -426,6 +455,36 @@ export async function readOfficePreviewData(
   }
 
   throw new Error(`不支持的文档预览格式：${ext || "未知"}`);
+}
+
+export async function readPdfPagesFromBytes(
+  bytes: Uint8Array,
+  maxPages = Infinity
+): Promise<Array<{ number: number; text: string; totalPages: number }>> {
+  const out: Array<{ number: number; text: string; totalPages: number }> = [];
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const task = pdfjs.getDocument({
+    data: bytes,
+    ...resolveOfficePdfJsAssetOptions(),
+    ...HARDENED_PDFJS_OPTIONS,
+  });
+  try {
+    const doc = await task.promise;
+    for (let number = 1; number <= Math.min(doc.numPages, maxPages); number++) {
+      const page = await doc.getPage(number);
+      const content = await page.getTextContent();
+      const text = content.items
+        .map((item) => ("str" in item ? item.str : ""))
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim();
+      page.cleanup();
+      out.push({ number, text, totalPages: doc.numPages });
+    }
+  } finally {
+    await task.destroy();
+  }
+  return out;
 }
 
 export async function* readPdfPages(filePath: string, maxPages = Infinity) {

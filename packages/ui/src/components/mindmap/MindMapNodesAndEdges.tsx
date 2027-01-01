@@ -1,20 +1,20 @@
-import type React from "react";
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import {
-  BaseEdge,
-  Handle,
-  Position,
-  type Edge,
-  type EdgeProps,
-  type Node,
-  type NodeProps,
-} from "@xyflow/react";
-import { FileText, Link2, MessageSquareText, Minus, X } from "lucide-react";
 import {
   MINDMAP_MAX_NOTE_LENGTH,
   MINDMAP_MAX_TEXT_LENGTH,
   type MindMapNode,
 } from "@veloom/shared/Mindmap.js";
+import {
+  BaseEdge,
+  type Edge,
+  type EdgeProps,
+  Handle,
+  type Node,
+  type NodeProps,
+  Position,
+} from "@xyflow/react";
+import { FileText, Link2, MessageSquareText, Minus, X } from "lucide-react";
+import type React from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../../app/UseLocale.js";
 import { tryGetVeloomClient } from "../../services/VeloomClient.js";
 import {
@@ -23,7 +23,7 @@ import {
   isSafeDocumentImage,
   isSafeRemoteHttpsImage,
 } from "../markdown/RichFormattingPure.js";
-import { branchStyle, pathMidpoint, labelBacking } from "./Layout.js";
+import { branchStyle, labelBacking, pathMidpoint } from "./Layout.js";
 import { CanvasApiContext, getNodeFileRefs, type TopicNodeData, type WireEdgeData } from "./MindMapTypes.js";
 
 function MarkedLabel({ node, root }: { node: MindMapNode; root: boolean }) {
@@ -276,6 +276,7 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
                 type="button"
                 className={`mm-topic-badge nodrag nopan${fileRefs.length > 1 ? " has-count" : ""}`}
                 title={tip}
+                aria-label={tip}
                 onClick={(e) => {
                   e.stopPropagation();
                   api.openFileRef(n);
@@ -292,6 +293,7 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
             type="button"
             className="mm-topic-badge nodrag nopan"
             title={t("ms.mm.openUrlTooltip", { url: n.url })}
+            aria-label={t("ms.mm.openUrlTooltip", { url: n.url })}
             onClick={(e) => {
               e.stopPropagation();
               api.openUrl(n.url!);
@@ -308,6 +310,9 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
           type="button"
           className={`mm-fold-btn dir-${foldDir} ${n.collapsed ? "folded" : ""} nodrag nopan`}
           title={n.collapsed ? t("ms.mm.expandChildren", { count: box.count }) : t("ms.mm.collapseChildren")}
+          aria-label={
+            n.collapsed ? t("ms.mm.expandChildren", { count: box.count }) : t("ms.mm.collapseChildren")
+          }
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation();
@@ -324,6 +329,7 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
           type="button"
           className={`mm-note-trigger ${n.note ? "has-note" : ""} nodrag nopan`}
           title={api.editing ? (n.note ? t("ms.mm.editNote") : t("ms.mm.addNote")) : t("ms.mm.viewNote")}
+          aria-label={api.editing ? (n.note ? t("ms.mm.editNote") : t("ms.mm.addNote")) : t("ms.mm.viewNote")}
           onPointerDown={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
           onClick={(e) => {

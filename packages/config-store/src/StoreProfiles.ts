@@ -1,6 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import type {
+  ApiProviderProfile,
+  AppPreferences,
+  AppPreferencesPatch,
+  CliOverrideConfig,
+  MarketplaceSourceConfig,
+  PermissionPolicy,
+} from "@veloom/shared";
 import { normalizeLoomiAppearance } from "@veloom/shared";
 import {
   assertAllowedApiProfile,
@@ -11,18 +19,10 @@ import {
   isBlockedMarketplaceSource,
   isBlockedModelId,
 } from "@veloom/shared/BlockedProviders.js";
-import { renameWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
 import { apiCredentialIssue } from "@veloom/shared/CoreTypes.js";
 import { isBlockedRuntimeEnvVarName } from "@veloom/shared/SecurityRules.js";
 import { writeStateJson } from "@veloom/shared/StateFiles.js";
-import type {
-  ApiProviderProfile,
-  AppPreferences,
-  AppPreferencesPatch,
-  CliOverrideConfig,
-  MarketplaceSourceConfig,
-  PermissionPolicy,
-} from "@veloom/shared";
+import { quarantineCorruptJsonFileOp, readJsonOrQuarantine } from "./StoreQuarantine.js";
 import {
   DEFAULT_MARKETPLACE_SOURCES,
   decryptRecord,
@@ -30,6 +30,7 @@ import {
   ENCRYPTED_PREFIX,
   encryptRecord,
   encryptSecret,
+  isSecretUnreadable,
   MASKED_SECRET,
   marketplaceSourceIdentity,
   maskRecord,
@@ -87,12 +88,41 @@ export function maskApiProfileForIpc(profile: ApiProviderProfile): ApiProviderPr
   };
 }
 
+interface RawCustomVarsMeta {
+  raw: Record<string, string>;
+  unreadableKeys: string[];
+}
+
+const RAW_CUSTOM_VARS_META = Symbol("veloom.rawCustomVarsMeta");
+
+function attachRawCustomVarsMeta(prefs: AppPreferences, meta: RawCustomVarsMeta): AppPreferences {
+  Object.defineProperty(prefs, RAW_CUSTOM_VARS_META, {
+    value: meta,
+    enumerable: false,
+    configurable: true,
+  });
+  return prefs;
+}
+
 export function maskAppPreferencesForIpc(prefs: AppPreferences): AppPreferences {
+  const meta = (prefs as { [RAW_CUSTOM_VARS_META]?: RawCustomVarsMeta })[RAW_CUSTOM_VARS_META];
+  const rawVars = meta?.raw;
+  const decodedVars = prefs.runtimeEnv?.customVars ?? {};
+  const maskedVars: Record<string, string> = {};
+  if (rawVars) {
+    for (const key of new Set([...Object.keys(rawVars), ...Object.keys(decodedVars)])) {
+      maskedVars[key] = rawVars[key] || decodedVars[key] ? MASKED_SECRET : "";
+    }
+  } else {
+    Object.assign(maskedVars, maskRecord(decodedVars) ?? {});
+  }
+  const hasUnavailable = Boolean(meta && meta.unreadableKeys.length > 0);
   return {
     ...prefs,
     runtimeEnv: {
-      customVars: maskRecord(prefs.runtimeEnv?.customVars) ?? {},
+      customVars: maskedVars,
       extraPathDirs: [...(prefs.runtimeEnv?.extraPathDirs ?? [])],
+      ...(hasUnavailable ? { credentialsUnavailable: true } : {}),
     },
   };
 }
@@ -100,13 +130,20 @@ export function maskAppPreferencesForIpc(prefs: AppPreferences): AppPreferences 
 function decodePreferencesCustomVars(prefs: AppPreferences, secretCodec?: SecretCodec): AppPreferences {
   const rawVars = prefs.runtimeEnv?.customVars ?? {};
   const decoded = decryptRecord(secretCodec, rawVars) ?? {};
-  return {
+  const unreadableKeys = Object.entries(rawVars)
+    .filter(([, value]) => isSecretUnreadable(secretCodec, value))
+    .map(([key]) => key);
+  const next: AppPreferences = {
     ...prefs,
     runtimeEnv: {
       customVars: decoded,
       extraPathDirs: [...(prefs.runtimeEnv?.extraPathDirs ?? [])],
     },
   };
+  return attachRawCustomVarsMeta(next, {
+    raw: { ...rawVars },
+    unreadableKeys,
+  });
 }
 
 async function readRawAppPreferencesOp(
@@ -130,22 +167,7 @@ async function readRawAppPreferencesOp(
 export async function quarantineCorruptPreferencesOp(
   preferencesPath: string
 ): Promise<{ quarantined: boolean; backupPath: string | null }> {
-  let raw: string;
-  try {
-    raw = await readFile(preferencesPath, "utf8");
-  } catch (error) {
-    if (isEnoentError(error)) return { quarantined: false, backupPath: null };
-    throw error;
-  }
-  try {
-    JSON.parse(raw);
-    return { quarantined: false, backupPath: null };
-  } catch {
-    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const backupPath = `${preferencesPath}.corrupt-${stamp}`;
-    await renameWithWinRetry(preferencesPath, backupPath);
-    return { quarantined: true, backupPath };
-  }
+  return quarantineCorruptJsonFileOp(preferencesPath);
 }
 
 export async function getAppPreferencesOp(
@@ -448,9 +470,14 @@ export function decodeApiProfile(profile: ApiProviderProfile, codec?: SecretCode
 export async function readApiProfilesOp(
   apiProvidersPath: string,
   secretCodec: SecretCodec | undefined,
-  preserveSecrets = false
+  preserveSecrets = false,
+  throwOnCorrupt = false
 ): Promise<ApiProviderProfile[]> {
-  const parsed = await readJson<{ profiles?: ApiProviderProfile[] }>(apiProvidersPath);
+  const parsed = await readJsonOrQuarantine<{ profiles?: ApiProviderProfile[] }>(apiProvidersPath, {
+    quarantine: throwOnCorrupt,
+    throwOnCorrupt,
+    label: "API 服务配置",
+  });
   if (!Array.isArray(parsed?.profiles)) return [];
   const list = parsed.profiles
     .filter((p) => {
@@ -534,7 +561,7 @@ export function upsertApiProfileOp(
       models: input.models,
       headers: input.headers,
     });
-    const list = await readApiProfilesOp(apiProvidersPath, secretCodec, true);
+    const list = await readApiProfilesOp(apiProvidersPath, secretCodec, true, true);
     const rawId = typeof input.id === "string" ? input.id.trim() : "";
     const shouldAllocateUnique = Boolean(input.createNew) || !rawId;
     const baseId = rawId || input.name || `api-${randomUUID().slice(0, 6)}`;
@@ -622,7 +649,7 @@ export function deleteApiProfileOp(
   id: string
 ): Promise<ApiProviderProfile[]> {
   return serialize(async () => {
-    const list = await readApiProfilesOp(apiProvidersPath, secretCodec, true);
+    const list = await readApiProfilesOp(apiProvidersPath, secretCodec, true, true);
     await saveApiProfiles(
       apiProvidersPath,
       secretCodec,
@@ -640,7 +667,7 @@ export function toggleApiProfileOp(
   enabled: boolean
 ): Promise<ApiProviderProfile[]> {
   return serialize(async () => {
-    const list = await readApiProfilesOp(apiProvidersPath, secretCodec, true);
+    const list = await readApiProfilesOp(apiProvidersPath, secretCodec, true, true);
     const target = list.find((p) => p.id === id);
     if (target) {
       if (enabled) assertAllowedApiProfile(target);

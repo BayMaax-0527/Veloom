@@ -288,7 +288,7 @@ for (const providerId of ["api:fixture", "codex"] as const) {
       control.turn = async (prompt, execute) => {
         assert.ok(prompt.includes(trigger.toISOString()) && prompt.includes("本期按含税记账"));
         assert.ok(!prompt.includes("13812345678"), "scheduled answers must use the active privacy route");
-        assert.match(prompt, /\{\{PHONE_\d+\}\}/);
+        assert.match(prompt, /\[\[VPII_[0-9a-f]{8}_PHONE_\d+\]\]/);
         assert.ok(prompt.includes("增补明细.csv") && prompt.includes("起始明细.csv"));
         assert.ok(!prompt.split('"paths":')[1]?.split("]")[0]?.includes("核对明细.csv"));
         assert.ok(prompt.includes('"alreadyDelivered":["核对明细.csv"]'));

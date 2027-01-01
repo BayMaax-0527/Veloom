@@ -47,7 +47,6 @@ export type HostQuery =
 export type HostResult = ReadPage | LookbackReply | ModelResponse | null | void;
 export type HostJob = { type: "request"; id: number; token: string; query: HostQuery };
 import { electronFetch, type MainRuntime } from "./MainRuntime.js";
-import { isBackgroundPausedByBudget } from "./SecurityRules.js";
 import { computeBudgetStatus } from "./SettingsSystemIpc.js";
 
 export class CoreBudgetError extends Error {
@@ -70,8 +69,9 @@ export function budget(rt: MainRuntime, automatic = true) {
   } catch {
     throw new CoreBudgetError("无法核对账本中的预算限额，请查看用量与预算");
   }
-  if (isBackgroundPausedByBudget(status)) throw new CoreBudgetError("已达预算上限，请核对用量与预算");
-  if (automatic && status.loomBudgetGap) {
+  if (status.pauseBackgroundOnLimit && (status.dailyExceeded || status.monthlyExceeded))
+    throw new CoreBudgetError("已达预算上限，请核对用量与预算");
+  if (automatic && !status.allowUnpricedBackground && status.loomBudgetGap) {
     const period = status.loomBudgetGap === "daily" ? "今日" : "近 30 天";
     throw new CoreBudgetError(
       period + "有 Loomi 费用无法计入美元预算，无法核实剩余限额。已暂停自动更新，仍可手动更新。"

@@ -1,6 +1,14 @@
 import { extname } from "node:path";
 import type { DownloadItem } from "electron";
-import { classifyBrowserHostScope, resolveSafeManagedInboxDownload } from "./BrowserBridgePolicy.js";
+import {
+  classifyBrowserHostScope,
+  type InspectBrowserNavigationOptions,
+  inspectBrowserNavigationTarget,
+  isBlockedBrowserResponseIp,
+  resolveBrowserProxyHostsForUrl,
+  resolveSafeManagedInboxDownload,
+} from "./BrowserBridgePolicy.js";
+import { isBenchmarkAddress, webTunnelSource } from "./PublicWebTunnel.js";
 
 export const MAX_MANAGED_DOWNLOAD_BYTES = 200 * 1024 * 1024;
 
@@ -88,6 +96,142 @@ export function isBlockedBrowserSubresourceUrl(
     return true;
   }
   return false;
+}
+
+const SUBRESOURCE_DNS_CACHE_TTL_MS = 15_000;
+const SUBRESOURCE_DNS_CACHE_MAX = 512;
+const subresourcePublicHostCache = new Map<string, number>();
+
+export function clearBrowserSubresourceDnsCache(): void {
+  subresourcePublicHostCache.clear();
+}
+
+function getCachedPublicHostVerdict(host: string, now = Date.now()): boolean {
+  const expiresAt = subresourcePublicHostCache.get(host);
+  if (expiresAt === undefined) return false;
+  if (expiresAt <= now) {
+    subresourcePublicHostCache.delete(host);
+    return false;
+  }
+  return true;
+}
+
+function cachePublicHostVerdict(host: string, now = Date.now()): void {
+  if (subresourcePublicHostCache.size >= SUBRESOURCE_DNS_CACHE_MAX) {
+    const oldest = subresourcePublicHostCache.keys().next().value;
+    if (oldest !== undefined) subresourcePublicHostCache.delete(oldest);
+  }
+  subresourcePublicHostCache.set(host, now + SUBRESOURCE_DNS_CACHE_TTL_MS);
+}
+
+/**
+ * Asynchronous DNS-backed SSRF guard for `persist:veloom-browser` subresources, subframes,
+ * and redirects. Uses a bounded TTL cache for verified public hosts; frame navigations pass
+ * `bypassCache: true` so redirects and DNS rebinding are re-verified on every hop.
+ */
+export async function isBlockedBrowserSubresourceUrlAsync(
+  rawUrl: string,
+  approvedPrivateHosts?: ReadonlySet<string>,
+  options?: {
+    bypassCache?: boolean;
+    lookupImpl?: (host: string) => Promise<Array<{ address: string }>>;
+    inspectOptions?: InspectBrowserNavigationOptions;
+  }
+): Promise<{ blocked: boolean; reason?: string }> {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return { blocked: true, reason: "安全拦截：空白请求地址。" };
+  if (
+    trimmed === "about:blank" ||
+    trimmed.startsWith("about:srcdoc") ||
+    trimmed.startsWith("data:") ||
+    trimmed.startsWith("blob:")
+  ) {
+    return { blocked: false };
+  }
+  if (isBlockedBrowserSubresourceUrl(trimmed, approvedPrivateHosts)) {
+    return { blocked: true, reason: "安全拦截：禁止访问链路本地、云元数据或未授权的本机/内网地址。" };
+  }
+  const scope = classifyBrowserHostScope(trimmed);
+  if (scope.scope !== "public") {
+    return { blocked: false };
+  }
+  const isIpHost = /^[0-9.]+$/.test(scope.host) || scope.host.includes(":");
+  if (isIpHost) return { blocked: false };
+
+  let urlHost = "";
+  try {
+    urlHost = new URL(trimmed).host.toLowerCase();
+  } catch {
+    return { blocked: true, reason: "安全拦截：无效的请求地址。" };
+  }
+  if (approvedPrivateHosts?.has(scope.host) || (urlHost && approvedPrivateHosts?.has(urlHost))) {
+    return { blocked: false };
+  }
+  if (!options?.bypassCache && !options?.lookupImpl && getCachedPublicHostVerdict(scope.host)) {
+    return { blocked: false };
+  }
+
+  try {
+    const inspected = await inspectBrowserNavigationTarget(
+      trimmed,
+      options?.lookupImpl,
+      options?.inspectOptions
+    );
+    if (inspected.scope === "blocked_metadata") {
+      return {
+        blocked: true,
+        reason: `安全拦截：域名「${inspected.host}」解析至链路本地、未指定或云元数据地址。`,
+      };
+    }
+    if (inspected.scope === "loopback" || inspected.scope === "private_network") {
+      if (approvedPrivateHosts?.has(inspected.host) || (urlHost && approvedPrivateHosts?.has(urlHost))) {
+        return { blocked: false };
+      }
+      return {
+        blocked: true,
+        reason: `安全拦截：域名「${inspected.host}」解析至未授权的本机/内网地址${inspected.resolvedIp ? `（${inspected.resolvedIp}）` : ""}。`,
+      };
+    }
+    if (!options?.lookupImpl) cachePublicHostVerdict(scope.host);
+    return { blocked: false };
+  } catch (err) {
+    return {
+      blocked: true,
+      reason: err instanceof Error ? err.message : `安全拦截：DNS 校验失败（${scope.host}）。`,
+    };
+  }
+}
+
+export async function evaluateBrowserResponseIp(
+  details: { url: string; ip?: string },
+  approvedPrivateHosts?: ReadonlySet<string>,
+  options?: {
+    proxyActive?: boolean;
+    proxyHosts?: ReadonlySet<string>;
+    tunnelSource?: typeof webTunnelSource;
+  }
+): Promise<{ blocked: boolean; reason?: string }> {
+  const ip = details.ip?.trim();
+  if (!ip) return { blocked: false };
+  const cleanIp = ip.toLowerCase().replace(/^\[|\]$/g, "");
+  const proxyInfo =
+    options?.proxyActive !== undefined
+      ? { proxyActive: options.proxyActive, proxyHosts: options.proxyHosts ?? new Set<string>() }
+      : await resolveBrowserProxyHostsForUrl(details.url);
+  let tunnelVerified = false;
+  if (isBenchmarkAddress(cleanIp) && !proxyInfo.proxyActive) {
+    const tunnelFn = options?.tunnelSource ?? webTunnelSource;
+    tunnelVerified = Boolean(await tunnelFn(cleanIp, AbortSignal.timeout(1500)).catch(() => undefined));
+  }
+  const verdict = isBlockedBrowserResponseIp({
+    url: details.url,
+    ip: cleanIp,
+    approvedPrivateHosts,
+    proxyActive: proxyInfo.proxyActive,
+    proxyHosts: proxyInfo.proxyHosts,
+    tunnelVerified,
+  });
+  return verdict.blocked ? { blocked: true, reason: verdict.reason } : { blocked: false };
 }
 
 export function routeManagedBrowserDownload(params: {

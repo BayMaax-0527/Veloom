@@ -258,7 +258,7 @@ export function SettingsNetworkEnvSection({
   }
 
   const sections = (
-    <section className="vl-settings-section">
+    <section className="vl-settings-section" data-setting-id="data-network">
       <header>
         <h3>{t("sc.net.envHeading")}</h3>
       </header>

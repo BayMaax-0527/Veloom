@@ -1,9 +1,10 @@
-import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
-import { t, type VeloomLocale } from "@veloom/shared/I18n.js";
 import type { MarketplaceCatalogResponse, ProjectRecord } from "@veloom/shared";
+import { t, type VeloomLocale } from "@veloom/shared/I18n.js";
+import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
+import { toPosixSlashes } from "@veloom/shared/WorkspacePath.js";
 import type { InstalledPluginEntry, PluginsNavView } from "../components/PluginsSidebar.js";
 import type { SpaceCategory } from "../components/SpaceView.js";
-import { getNavLabel, type AppNavTab, type SpaceLocation } from "./AppTypes.js";
+import { type AppNavTab, getNavLabel, type SpaceLocation } from "./AppTypes.js";
 
 export interface TitlebarBreadcrumbItem {
   id: string;
@@ -54,7 +55,8 @@ export function buildTitlebarBreadcrumbs(input: BuildTitlebarBreadcrumbsInput): 
   if (navTab === "space") {
     const spaceLabel = getNavLabel("space", locale);
     const spaceAria = t("titlebar.bcSpace", undefined, locale);
-    const pathParts = spaceLocation.path.split("/").filter(Boolean);
+    const normalizedSpacePath = toPosixSlashes(spaceLocation.path);
+    const pathParts = normalizedSpacePath.split("/").filter(Boolean);
     if (pathParts.length === 0) {
       return {
         ariaLabel: spaceAria,

@@ -18,6 +18,7 @@ import type {
 import { dialog, nativeImage, shell } from "electron";
 import { z } from "zod";
 import { syncProviderAfterLifecycleChange } from "./AcpProviderLaunchSync.js";
+import { classifyBrowserHostScope } from "./BrowserBridgePolicy.js";
 import {
   getCliPluginSearchDirs,
   installOfficialLibreOfficeCli,
@@ -538,14 +539,26 @@ export function registerPluginsIpc(rt: MainRuntime): void {
   handle("veloom:ext:addMarketplaceSource", async (_e, input: { name?: string; url: string }) => {
     try {
       const rawUrl = (input.url ?? "").trim();
-      if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) {
-        return { ok: false, error: "仅支持添加 HTTPS/HTTP 远端插件市场地址，禁止直接导入本地路径" };
+      let parsed: URL;
+      try {
+        parsed = new URL(rawUrl);
+      } catch {
+        return { ok: false, error: "仅支持添加有效的 HTTPS 公网插件市场地址，禁止直接导入本地路径" };
       }
-      if (isBlockedApiBaseUrl(rawUrl)) {
+      if (parsed.protocol !== "https:") {
+        return { ok: false, error: "仅支持添加 HTTPS 远端插件市场地址，禁止明文 HTTP 或本地路径" };
+      }
+      if (parsed.username || parsed.password) {
+        return { ok: false, error: "插件市场地址不得包含内嵌凭据" };
+      }
+      if (classifyBrowserHostScope(parsed.href).scope !== "public") {
+        return { ok: false, error: "插件市场地址必须为公网域名，禁止添加内网、回环或元数据地址" };
+      }
+      if (isBlockedApiBaseUrl(parsed.href)) {
         return { ok: false, error: "该插件市场地址在禁止列表中，无法添加" };
       }
-      const name = normalizeMarketplaceSourceName(rawUrl, input.name);
-      const sources = await rt.configStore.addMarketplaceSource({ name, url: rawUrl });
+      const name = normalizeMarketplaceSourceName(parsed.href, input.name);
+      const sources = await rt.configStore.addMarketplaceSource({ name, url: parsed.href });
       return { ok: true, sources };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };

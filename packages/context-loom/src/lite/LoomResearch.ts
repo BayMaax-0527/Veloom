@@ -336,7 +336,6 @@ async function investigate<T extends Result>(
         finish();
         return;
       }
-      inUse.add(web);
       io.signal?.throwIfAborted();
       // Layer-1 deterministic outbound privacy firewall BEFORE Layer-2 semantic review.
       const firewall = inspectOutboundResearchTarget(store, request.target, { ownerName: io.owner });
@@ -355,6 +354,8 @@ async function investigate<T extends Result>(
       plan.count++;
       plan.submitted = true;
       if (!save(plan)) return;
+      // Only lock the PublicResearch handle immediately before actual outbound network I/O.
+      inUse.add(web);
       let search: Search | undefined;
       try {
         search = await web.search(request.target, o.source_id, expires, same, io.signal);
@@ -546,6 +547,8 @@ export async function judgeResearch(
       return (
         Boolean(existingWork) &&
         w.itemKind === existingWork!.kind &&
+        w.title === existingWork!.title &&
+        (!w.topicKey || w.topicKey === existingWork!.topic) &&
         !["done", "cancelled"].includes(w.progressState) &&
         w.dueAt === undefined &&
         w.dueText === undefined &&
@@ -563,6 +566,13 @@ export async function judgeResearch(
     }),
     "公开求证不能新增工作、关闭待办、修改截止时间或扩展范围"
   );
+  for (const w of out.workOps) {
+    const existingWork = works.find((old) => old.id === w.existingWorkId);
+    if (existingWork) {
+      w.title = existingWork.title;
+      w.topicKey = existingWork.topic;
+    }
+  }
   check(
     out.memoryOps.every(
       (f) =>

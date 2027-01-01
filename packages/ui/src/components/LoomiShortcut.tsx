@@ -182,7 +182,7 @@ export function LoomiShortcut({
     Boolean(preferences.globalShortcut) && !shortcutPresets.has(preferences.globalShortcut ?? null);
 
   return (
-    <div className="vl-settings-row">
+    <div className="vl-settings-row" data-setting-id="loomi-shortcut">
       <div>
         <div className="vl-setting-label">{t("loomi.shortcut.title")}</div>
         <p>{t("loomi.shortcut.desc")}</p>

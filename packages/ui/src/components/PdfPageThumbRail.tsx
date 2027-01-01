@@ -17,6 +17,7 @@ import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import railStyles from "./DocumentThumbRail.module.css";
+import { isPageInSlidingWindow, PDF_THUMB_WINDOW_RADIUS } from "./PdfAnchorHelpers.js";
 import extras from "./PdfWorkbenchExtras.module.css";
 import { updateThumbnailPageSelection } from "./ScopedPreviewSelection.js";
 
@@ -29,20 +30,27 @@ function PdfThumbCanvas({
   pdfDoc,
   activeDocRef,
   origPage,
+  inThumbWindow,
   rotation,
 }: {
   pdfDoc: pdfjsLib.PDFDocumentProxy;
   activeDocRef?: React.RefObject<pdfjsLib.PDFDocumentProxy | null>;
   origPage: number;
+  inThumbWindow: boolean;
   rotation: number;
 }) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [visible, setVisible] = useState(origPage <= 6);
+  const pageRef = useRef<pdfjsLib.PDFPageProxy | null>(null);
+  const taskRef = useRef<pdfjsLib.RenderTask | null>(null);
+  const [visible, setVisible] = useState(inThumbWindow && origPage <= 6);
   const [rendered, setRendered] = useState(false);
 
   useEffect(() => {
-    if (visible) return;
+    if (!inThumbWindow) {
+      setVisible(false);
+      return;
+    }
     const el = wrapRef.current;
     if (!el || typeof IntersectionObserver === "undefined") {
       setVisible(true);
@@ -50,28 +58,62 @@ function PdfThumbCanvas({
     }
     const io = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setVisible(true);
-          io.disconnect();
-        }
+        setVisible(entries.some((entry) => entry.isIntersecting));
       },
       { rootMargin: "240px 0px" }
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [visible]);
+  }, [inThumbWindow]);
+
+  const shouldRenderThumb = inThumbWindow && visible;
 
   useEffect(() => {
-    if (!visible) return;
+    const releaseThumb = () => {
+      if (taskRef.current) {
+        try {
+          taskRef.current.cancel();
+        } catch {
+          // ignore
+        }
+        taskRef.current = null;
+      }
+      const canvas = canvasRef.current;
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+      if (pageRef.current) {
+        try {
+          pageRef.current.cleanup();
+        } catch {
+          // ignore
+        }
+        pageRef.current = null;
+      }
+      setRendered(false);
+    };
+
+    if (!shouldRenderThumb) {
+      releaseThumb();
+      return;
+    }
     if (activeDocRef && activeDocRef.current !== pdfDoc) return;
     let cancelled = false;
-    let task: pdfjsLib.RenderTask | null = null;
     setRendered(false);
 
     void (async () => {
       try {
         const page = await pdfDoc.getPage(origPage);
-        if (cancelled || (activeDocRef && activeDocRef.current !== pdfDoc)) return;
+        if (cancelled || (activeDocRef && activeDocRef.current !== pdfDoc)) {
+          try {
+            page.cleanup();
+          } catch {
+            // ignore
+          }
+          return;
+        }
+        pageRef.current = page;
         const base = page.getViewport({ scale: 1 });
         const targetCssW = 148;
         const cssScale = Math.max(0.12, Math.min(0.45, targetCssW / Math.max(1, base.width)));
@@ -83,9 +125,13 @@ function PdfThumbCanvas({
         if (!ctx) return;
         canvas.width = Math.max(1, Math.floor(vp.width));
         canvas.height = Math.max(1, Math.floor(vp.height));
-        task = page.render({ canvasContext: ctx, viewport: vp, canvas });
+        const task = page.render({ canvasContext: ctx, viewport: vp, canvas });
+        taskRef.current = task;
         await task.promise;
-        if (!cancelled) setRendered(true);
+        if (!cancelled && taskRef.current === task) {
+          taskRef.current = null;
+          setRendered(true);
+        }
       } catch {
         // Non-fatal: placeholder fallback remains visible
       }
@@ -93,15 +139,9 @@ function PdfThumbCanvas({
 
     return () => {
       cancelled = true;
-      if (task) {
-        try {
-          task.cancel();
-        } catch {
-          // ignore
-        }
-      }
+      releaseThumb();
     };
-  }, [visible, pdfDoc, activeDocRef, origPage]);
+  }, [shouldRenderThumb, pdfDoc, activeDocRef, origPage]);
 
   const isLandscapeRot = rotation % 180 === 90;
   const rotStyle: React.CSSProperties | undefined =
@@ -581,6 +621,11 @@ export function PdfPageThumbRail({
                       pdfDoc={pdfDoc}
                       activeDocRef={activeDocRef}
                       origPage={item.origPage}
+                      inThumbWindow={isPageInSlidingWindow(
+                        item.origPage,
+                        currentPage,
+                        PDF_THUMB_WINDOW_RADIUS
+                      )}
                       rotation={item.rotation}
                     />
                   ) : (

@@ -38,6 +38,7 @@ const BUILTIN_WORKSPACE_MCP_TOOL_ENTRIES: ReadonlyArray<readonly [string, string
   ["veloom_calendar_list_sources", "查看内置日历源"],
   ["veloom_calendar_list_events", "查询日程安排"],
   ["veloom_ask_user", "向用户提问"],
+  ["veloom_exit_plan_mode", "提交计划审批"],
   ["veloom_document_render", "查看文档快照"],
   ["veloom_read_pdf", "读取 PDF 文档"],
   ["veloom_edit_pdf", "编辑 PDF 文档"],

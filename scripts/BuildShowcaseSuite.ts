@@ -368,19 +368,24 @@ async function buildComplianceAppendixPdf(): Promise<Uint8Array> {
     "1. 网络安全等级保护三级：身份鉴别、访问控制、安全审计与入侵防范已通过初测。",
     "2. ISO/IEC 27001 信息安全管理体系：覆盖研发、运维与客户成功三大中心。",
     "3. 数据本地主权承诺：客户项目文件与加密快照全部存放于客户指定存储介质。",
+    "4. 审计与归档说明：所有合规变更记录与签核版本均通过本地哈希校验留存，支持离线核查。",
   ];
   const { font } = await embedFontForText(doc, lines.join("\n"));
-  for (let i = 0; i < 2; i += 1) {
+  const pages: Array<[string, string]> = [
+    [lines[1]!, lines[2]!],
+    [lines[3]!, lines[4]!],
+  ];
+  for (const [firstLine, secondLine] of pages) {
     const p = doc.addPage([595.28, 841.89]);
     p.drawText(lines[0]!, { x: 48, y: 780, size: 17, font, color: rgb(0.1, 0.16, 0.26) });
-    p.drawText(i === 0 ? lines[1]! : lines[2]!, {
+    p.drawText(firstLine, {
       x: 48,
       y: 730,
       size: 12,
       font,
       color: rgb(0.18, 0.22, 0.3),
     });
-    p.drawText(lines[3]!, { x: 48, y: 696, size: 12, font, color: rgb(0.18, 0.22, 0.3) });
+    p.drawText(secondLine, { x: 48, y: 696, size: 12, font, color: rgb(0.18, 0.22, 0.3) });
   }
   return doc.save();
 }

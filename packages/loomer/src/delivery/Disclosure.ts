@@ -426,7 +426,7 @@ function matchesZhQuotedProhibition(clause: string, outbound: string): boolean {
   const afterProhibit = stripRequiredPrefix(rest, ZH_GLOBAL_PROHIBITS);
   if (afterProhibit === null) return false;
   if (!ZH_QUOTED_ACTIONS.includes(afterProhibit as (typeof ZH_QUOTED_ACTIONS)[number])) return false;
-  return outbound.includes(quoted);
+  return outbound.toLowerCase().includes(quoted.toLowerCase());
 }
 
 function matchesTargetAddressOrDomain(candidate: string, address: string): boolean {
@@ -494,7 +494,7 @@ function matchesEnDirective(clause: string, address: string, outbound: string, c
   }
 
   const quotedMatch = EN_QUOTED_PROHIBIT_RE.exec(clean);
-  if (quotedMatch && outbound.includes(quotedMatch[1]!)) return true;
+  if (quotedMatch && outbound.toLowerCase().includes(quotedMatch[1]!.toLowerCase())) return true;
 
   return false;
 }
@@ -507,6 +507,39 @@ function matchesEnDirective(clause: string, address: string, outbound: string, c
  * Conditional clauses stay advisory, and quoted literals match strictly against the final
  * outbound subject/body, never source text.
  */
+const CONDITIONAL_PREFIX_RE =
+  /^(?:如果|若|如(?!实|同|此|今|期|上|下|何)|要是|假如|除非|当|只要|只有|一旦|未经|没有|未获|未得到|if\b|unless\b|when\b|whenever\b|while\b|provided\b|assuming\b|without\b)/i;
+
+function splitRuleClauses(normalizedRules: string): string[] {
+  const sentences = normalizedRules.split(/(?:\.(?=\s|$)|[\u3002;!\n])/);
+  const out: string[] = [];
+  for (const sentence of sentences) {
+    const trimmed = sentence.trim();
+    if (!trimmed) continue;
+    const parts = trimmed
+      .split(",")
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (parts.length <= 1) {
+      out.push(trimmed);
+      continue;
+    }
+    let hasConditional = false;
+    for (const part of parts) {
+      if (CONDITIONAL_PREFIX_RE.test(part)) {
+        hasConditional = true;
+        break;
+      }
+    }
+    if (hasConditional) {
+      out.push(trimmed);
+    } else {
+      out.push(...parts);
+    }
+  }
+  return out;
+}
+
 export function principalProhibitsChannel(
   rules: string,
   recipient: string,
@@ -518,29 +551,26 @@ export function principalProhibitsChannel(
   const address = recipient.trim().toLowerCase();
   const aliases = (options?.productAliases ?? []).map((a) => a.trim().toLowerCase()).filter(Boolean);
 
-  return rules
-    .normalize("NFKC")
-    .split(/[\u3002;\n]/)
-    .some((value) => {
-      const clause = value.trim().replace(/[ \t]+/g, " ");
-      if (!clause) return false;
-      const rule = clause.replace(/ /g, "");
-      let directive = rule;
-      for (const alias of aliases) {
-        let lower = directive.toLowerCase();
-        let idx = lower.indexOf(alias);
-        while (idx >= 0) {
-          directive = directive.slice(0, idx) + "脉络" + directive.slice(idx + alias.length);
-          lower = directive.toLowerCase();
-          idx = lower.indexOf(alias, idx + 2);
-        }
+  return splitRuleClauses(rules.normalize("NFKC")).some((value) => {
+    const clause = value.trim().replace(/[ \t]+/g, " ");
+    if (!clause) return false;
+    const rule = clause.replace(/ /g, "");
+    let directive = rule;
+    for (const alias of aliases) {
+      let lower = directive.toLowerCase();
+      let idx = lower.indexOf(alias);
+      while (idx >= 0) {
+        directive = directive.slice(0, idx) + "脉络" + directive.slice(idx + alias.length);
+        lower = directive.toLowerCase();
+        idx = lower.indexOf(alias, idx + 2);
       }
-      if (matchesZhGlobalProhibition(directive)) return true;
-      if (matchesProhibitedMailTarget(rule, address)) return true;
-      if (matchesZhQuotedProhibition(clause, outbound)) return true;
-      if (matchesEnDirective(clause, address, outbound, options?.channel)) return true;
-      return false;
-    });
+    }
+    if (matchesZhGlobalProhibition(directive)) return true;
+    if (matchesProhibitedMailTarget(rule, address)) return true;
+    if (matchesZhQuotedProhibition(clause, outbound)) return true;
+    if (matchesEnDirective(clause, address, outbound, options?.channel)) return true;
+    return false;
+  });
 }
 
 /**

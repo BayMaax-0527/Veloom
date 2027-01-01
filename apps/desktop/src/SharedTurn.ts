@@ -18,6 +18,7 @@ import type { MessageRecord, ProjectRecord, PromptAttachment, SessionRecord } fr
 import { isContainedPathForPlatform } from "@veloom/shared/WinFsHelpers.js";
 import { writeAcpTurnAccess } from "./AcpTurnAccess.js";
 import type { ConcurrentPromptTracker } from "./AcpTurnSteer.js";
+import { registerActiveTurnTaintGuard } from "./ActiveTaintRegistry.js";
 import type { BuiltinToolSuiteId } from "./BuiltinToolCatalog.js";
 import type { ChatMatterReferences } from "./ChatMatterReferences.js";
 import { createTurnScreenshotBudget } from "./CliToolMediaStore.js";
@@ -190,56 +191,62 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
           params.materialHistory
         )
       : undefined;
-  const pythonRunId = replica?.runId ?? turnId ?? randomUUID();
-  const localReplication = Boolean(localOnlyTurn && replica);
-  const localPython =
-    localReplication && hasNativeFileSandbox() && (await rt.portableRuntimeService?.isReady());
-  const hasSessionDb = typeof rt.db?.getSession === "function" && typeof rt.db?.listSessions === "function";
-  const canMountCrossSession = Boolean(
-    hasSessionDb &&
-      !isLoomiTurn &&
-      !managed &&
-      !access?.readOnly &&
-      !access?.noExtensions &&
-      !access?.noNetwork &&
-      !localOnlyTurn &&
-      Boolean(project.id?.trim())
-  );
-  const canMountSubagents = Boolean(!isLoomiTurn && !managed && !restrictedTurn && rt.subagents);
-  const canMountTeamBoard = Boolean(
-    !isLoomiTurn && !managed && !access?.readOnly && !access?.noCommands && rt.teamBoard
-  );
-  const interactive = Boolean((!isLoomiTurn && !managed) || replica);
-  const canMountGoal = Boolean(interactive && (!restrictedTurn || replica) && rt.goalDriver);
-  const canMountJobs = Boolean(
-    interactive &&
-      !access?.readOnly &&
-      !access?.noCommands &&
-      !access?.noNetwork &&
-      (!localOnlyTurn || localReplication) &&
-      rt.jobRegistry
-  );
-
-  // Propagate parent turn's TaskAccess / localOnly restrictions and taint state into SubagentService
-  // for the duration of this turn so no subagent launched under this session can escalate privileges.
-  const taintGuard = new TurnTaintGuard();
-  const releaseSubagentConstraints = rt.subagents?.bindTurnConstraints?.(
-    sessionId,
-    access || localOnlyTurn ? { access, localOnly: localOnlyTurn } : null
-  );
-  const releaseSubagentTaint = rt.subagents?.bindTurnTaintGuard?.(sessionId, taintGuard);
-  const onTurnAbortReleaseConstraints = () => {
-    releaseBindings();
-  };
-  const releaseBindings = () => {
-    signal.removeEventListener("abort", onTurnAbortReleaseConstraints);
-    releaseSubagentConstraints?.();
-    releaseSubagentTaint?.();
-  };
-  signal.addEventListener("abort", onTurnAbortReleaseConstraints, { once: true });
-
+  let releaseBindings: (() => void) | null = null;
   let rawToolsetToDispose: Awaited<ReturnType<typeof buildApiWorkspaceToolset>> | null = null;
   try {
+    const pythonRunId = replica?.runId ?? turnId ?? randomUUID();
+    const localReplication = Boolean(localOnlyTurn && replica);
+    const localPython =
+      localReplication && hasNativeFileSandbox() && (await rt.portableRuntimeService?.isReady());
+    const hasSessionDb = typeof rt.db?.getSession === "function" && typeof rt.db?.listSessions === "function";
+    const canMountCrossSession = Boolean(
+      hasSessionDb &&
+        !isLoomiTurn &&
+        !managed &&
+        !access?.readOnly &&
+        !access?.noExtensions &&
+        !access?.noNetwork &&
+        !localOnlyTurn &&
+        Boolean(project.id?.trim())
+    );
+    const canMountSubagents = Boolean(!isLoomiTurn && !managed && !restrictedTurn && rt.subagents);
+    const canMountTeamBoard = Boolean(
+      !isLoomiTurn && !managed && !access?.readOnly && !access?.noCommands && rt.teamBoard
+    );
+    const interactive = Boolean((!isLoomiTurn && !managed) || replica);
+    const canMountGoal = Boolean(interactive && (!restrictedTurn || replica) && rt.goalDriver);
+    const canMountJobs = Boolean(
+      interactive &&
+        !access?.readOnly &&
+        !access?.noCommands &&
+        !access?.noNetwork &&
+        (!localOnlyTurn || localReplication) &&
+        rt.jobRegistry
+    );
+
+    // Propagate parent turn's TaskAccess / localOnly restrictions and taint state into SubagentService
+    // for the duration of this turn so no subagent launched under this session can escalate privileges.
+    const taintGuard = new TurnTaintGuard();
+    const activeTaintKeys = [
+      sessionId,
+      ...(approvalCacheKey && approvalCacheKey !== sessionId ? [approvalCacheKey] : []),
+    ];
+    const releaseActiveTaintGuard = registerActiveTurnTaintGuard(rt, activeTaintKeys, taintGuard);
+    const releaseSubagentConstraints = rt.subagents?.bindTurnConstraints?.(
+      sessionId,
+      access || localOnlyTurn ? { access, localOnly: localOnlyTurn } : null
+    );
+    const releaseSubagentTaint = rt.subagents?.bindTurnTaintGuard?.(sessionId, taintGuard);
+    const onTurnAbortReleaseConstraints = () => {
+      releaseBindings?.();
+    };
+    releaseBindings = () => {
+      signal.removeEventListener("abort", onTurnAbortReleaseConstraints);
+      releaseActiveTaintGuard();
+      releaseSubagentConstraints?.();
+      releaseSubagentTaint?.();
+    };
+    signal.addEventListener("abort", onTurnAbortReleaseConstraints, { once: true });
     const collab: WorkspaceCollabBindings = {
       ...(canMountCrossSession
         ? {
@@ -327,6 +334,7 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
       dataDir: rt.dataDir,
       canvasFile: canvasFilePath,
       draftsDir: project.id.startsWith("loomi:") ? "" : rt.draftsDir,
+      defaultOfficeDraftMode: project.id.startsWith("loomi:") ? "apply" : undefined,
       permissionPolicy,
       runtimeEnv: rt.cachedPreferences.runtimeEnv,
       resolveProxyActive: resolveSystemProxyActive,
@@ -595,7 +603,7 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
         return typeof rawToolset.getTools === "function" ? rawToolset.getTools() : rawToolset.tools;
       },
       dispose: async () => {
-        releaseBindings();
+        releaseBindings?.();
         await rawToolset.dispose();
         if (replica) await replica.finish();
         else await rt.portableRuntimeService?.scratch?.finish(sessionId, pythonRunId).catch(() => {});
@@ -639,8 +647,9 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
       checkpointRecorder,
     };
   } catch (err) {
-    releaseBindings();
+    releaseBindings?.();
     if (rawToolsetToDispose) await rawToolsetToDispose.dispose().catch(() => {});
+    if (replica) await replica.finish().catch(() => {});
     throw err;
   }
 }
@@ -692,6 +701,12 @@ export async function executeNative({
 }) {
   entry.inTurn = false;
   entry.turnTaintGuard = new TurnTaintGuard(initialTaintSources);
+  const nativeTaintKeys = [
+    sessionId,
+    ...(liveSessionKey && liveSessionKey !== sessionId ? [liveSessionKey] : []),
+    ...(entry.activeEventSessionId ? [entry.activeEventSessionId] : []),
+  ];
+  const releaseActiveTaintGuard = registerActiveTurnTaintGuard(rt, nativeTaintKeys, entry.turnTaintGuard);
   const connectorTurn = new AbortController();
   entry.currentBlocks = [];
   entry.turnWrittenFiles.clear();
@@ -748,78 +763,94 @@ export async function executeNative({
           materialHistory
         )
       : undefined;
-  const {
-    injectedLead,
-    customPrefix,
-    workspacePrefix,
-    workspaceInstHash,
-    workbenchPrefix,
-    workbenchGuideHash,
-  } = await assembleAcpPromptLead({
-    rt,
-    sessionId,
-    entry,
-    project,
-    sessionAuthorizedPaths,
-    nativeCommand,
-    isLoomiSession,
-    replication: Boolean(replica),
-    skillContext,
-  });
-  const contentBlocks = await buildPromptBlocks(rt, {
-    text: trimmed,
-    assertInsideProject: strictProjectFiles ? (path, root) => resolveProjectPath(root, path) : undefined,
-    attachments: safeAttachments,
-    matters,
-    projectRoot: project.path,
-    projectId: project.id,
-    model: entry.configState?.currentModelId ?? undefined,
-    loomInjection: [instructions, injectedLead, replica?.prompt].filter(Boolean).join("\n\n"),
-    signal,
-    authorizedLocalPaths: sessionAuthorizedPaths,
-    requireFullHistory,
-    history: !nativeCommand && !entry.handoffInjected ? prior : undefined,
-  });
-
-  let outboundBlocks = blockRawCloudImages
-    ? contentBlocks.map((block) =>
-        block.type === "image"
-          ? ({
-              type: "text",
-              text: "[隐私保护：已拦截未脱敏原图发往外部 ACP 模型，请使用本机隐私模型或先手动打码]",
-            } as const)
-          : block
-      )
-    : contentBlocks;
-  let effectivePiiShield = Boolean(enablePiiShield);
-  if (!effectivePiiShield && isPrivacyModeEnabled(rt.cachedPreferences)) {
-    const compiledTexts = outboundBlocks
-      .filter(
-        (b): b is Extract<typeof b, { type: "text" }> => b.type === "text" && typeof b.text === "string"
-      )
-      .map((b) => b.text);
-    if (evaluatePrivacySignals({ texts: compiledTexts }).isPrivate) {
-      markSessionPrivacyTainted(rt, sessionId);
-      effectivePiiShield = true;
-    }
-  }
+  let injectedLead = "";
+  let customPrefix = "";
+  let customInstHash = "";
+  let workspacePrefix = "";
+  let workspaceInstHash = "";
+  let workbenchPrefix = "";
+  let workbenchGuideHash = "";
+  let outboundBlocks: Awaited<ReturnType<typeof buildPromptBlocks>> = [];
   let acpPiiUnmasker: AcpPiiUnmasker | undefined;
-  if (effectivePiiShield) {
-    const shield = createReversiblePiiShield();
-    outboundBlocks = outboundBlocks.map((block) => {
-      if (block.type === "text" && typeof block.text === "string" && block.text.length > 0) {
-        const res = shield.mask(block.text);
-        return res.replacedCount > 0 ? { ...block, text: res.text } : block;
-      }
-      return block;
+  try {
+    ({
+      injectedLead,
+      customPrefix,
+      customInstHash,
+      workspacePrefix,
+      workspaceInstHash,
+      workbenchPrefix,
+      workbenchGuideHash,
+    } = await assembleAcpPromptLead({
+      rt,
+      sessionId,
+      entry,
+      project,
+      sessionAuthorizedPaths,
+      nativeCommand,
+      isLoomiSession,
+      replication: Boolean(replica),
+      skillContext,
+    }));
+    const contentBlocks = await buildPromptBlocks(rt, {
+      text: trimmed,
+      assertInsideProject: strictProjectFiles ? (path, root) => resolveProjectPath(root, path) : undefined,
+      attachments: safeAttachments,
+      matters,
+      projectRoot: project.path,
+      projectId: project.id,
+      model: entry.configState?.currentModelId ?? undefined,
+      loomInjection: [instructions, injectedLead, replica?.prompt].filter(Boolean).join("\n\n"),
+      signal,
+      authorizedLocalPaths: sessionAuthorizedPaths,
+      requireFullHistory,
+      history: !nativeCommand && !entry.handoffInjected ? prior : undefined,
     });
-    acpPiiUnmasker = {
-      shield,
-      text: shield.createStreamUnmasker(),
-      thought: shield.createStreamUnmasker(),
-    };
+
+    outboundBlocks = blockRawCloudImages
+      ? contentBlocks.map((block) =>
+          block.type === "image"
+            ? ({
+                type: "text",
+                text: "[隐私保护：已拦截未脱敏原图发往外部 ACP 模型，请使用本机隐私模型或先手动打码]",
+              } as const)
+            : block
+        )
+      : contentBlocks;
+    let effectivePiiShield = Boolean(enablePiiShield);
+    if (!effectivePiiShield && isPrivacyModeEnabled(rt.cachedPreferences)) {
+      const compiledTexts = outboundBlocks
+        .filter(
+          (b): b is Extract<typeof b, { type: "text" }> => b.type === "text" && typeof b.text === "string"
+        )
+        .map((b) => b.text);
+      if (evaluatePrivacySignals({ texts: compiledTexts }).isPrivate) {
+        markSessionPrivacyTainted(rt, sessionId);
+        effectivePiiShield = true;
+      }
+    }
+    if (effectivePiiShield) {
+      const shield = createReversiblePiiShield();
+      outboundBlocks = outboundBlocks.map((block) => {
+        if (block.type === "text" && typeof block.text === "string" && block.text.length > 0) {
+          const res = shield.mask(block.text);
+          return res.replacedCount > 0 ? { ...block, text: res.text } : block;
+        }
+        return block;
+      });
+      acpPiiUnmasker = {
+        shield,
+        text: shield.createStreamUnmasker(),
+        thought: shield.createStreamUnmasker(),
+      };
+    }
+    setAcpPiiUnmasker(entry, acpPiiUnmasker);
+  } catch (err) {
+    releaseActiveTaintGuard();
+    setAcpPiiUnmasker(entry, undefined);
+    await replica?.finish().catch(() => {});
+    throw err;
   }
-  setAcpPiiUnmasker(entry, acpPiiUnmasker);
 
   const file = entry.authorizationFile;
   entry.activeDocumentScopes = documentScopes;
@@ -861,7 +892,10 @@ export async function executeNative({
     }
     if (!nativeCommand && !signal.aborted && result.stopReason !== "cancelled") {
       entry.handoffInjected = true;
-      if (customPrefix) entry.customInstructionsInjected = true;
+      if (customPrefix) {
+        entry.customInstructionsInjected = true;
+        if (customInstHash) entry.customInstructionsHash = customInstHash;
+      }
       if (workspacePrefix && workspaceInstHash) entry.workspaceInstructionsHash = workspaceInstHash;
       if (workbenchPrefix && workbenchGuideHash) entry.workbenchGuideHash = workbenchGuideHash;
     }
@@ -871,6 +905,7 @@ export async function executeNative({
     return result;
   } finally {
     connectorTurn.abort();
+    releaseActiveTaintGuard();
     entry.connectorTurn = undefined;
     await entry.mediaWorkQueue.catch(() => {});
     entry.inTurn = false;

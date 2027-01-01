@@ -13,6 +13,11 @@ import { pushFloatingToast } from "../components/FloatingToast.js";
 import { type SidebarSessionStatus, UnifiedSidebar } from "../components/UnifiedSidebar.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import type { AppNavTab } from "./AppTypes.js";
+import {
+  removeSessionRecordCache,
+  sessionsListSeqRef,
+  upsertSessionRecordsCache,
+} from "./ChatSharedState.js";
 import { useAgentSessionStatuses } from "./UseAgentWorkflow.js";
 import { useT } from "./UseLocale.js";
 
@@ -131,6 +136,8 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
 
   const sessionsRef = useRef(sessions);
   sessionsRef.current = sessions;
+  const searchQueryRef = useRef(searchQuery);
+  searchQueryRef.current = searchQuery;
   const activeProjectIdRef = useRef(activeProjectId);
   activeProjectIdRef.current = activeProjectId;
 
@@ -214,6 +221,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
       onDeleteSession={async (id) => {
         try {
           await getVeloomClient().sessions.delete(id);
+          removeSessionRecordCache(id);
           onClearSessionRightPane?.(id);
           const remaining = sessionsRef.current.filter((s) => s.id !== id);
           sessionsRef.current = remaining;
@@ -230,9 +238,19 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
       }}
       onReorderSession={async (sourceId, targetId) => {
         if (!activeProjectId) return;
+        const reqProjectId = activeProjectId;
+        if (searchQueryRef.current.trim()) return;
+        const seq = ++sessionsListSeqRef.current;
         try {
-          const list = await getVeloomClient().sessions.reorder(activeProjectId, sourceId, targetId);
-          setSessions(list);
+          const list = await getVeloomClient().sessions.reorder(reqProjectId, sourceId, targetId);
+          if (
+            activeProjectIdRef.current === reqProjectId &&
+            seq === sessionsListSeqRef.current &&
+            !searchQueryRef.current.trim()
+          ) {
+            upsertSessionRecordsCache(list);
+            setSessions(list);
+          }
         } catch (error) {
           reportSidebarError(t("ah.sidebar.actReorderChat"), error);
         }

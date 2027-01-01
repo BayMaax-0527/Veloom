@@ -1,324 +1,47 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, extname, join, relative, resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import {
+  ALLOWED_WEIGHTS,
+  type ContrastCheckResult,
+  compositeOver,
+  contrastRatio,
+  extractRuleBodies,
+  JSX_COLOR_STYLE_PROPS,
+  JSX_HARDCODED_COLOR_RE,
+  JSX_SVG_COLOR_ATTRS,
+  LEGACY_JSX_SVG_COLOR_LITERAL_BUDGET,
+  LEGACY_NON_VL_TOKENS,
+  LEGACY_UNLAYERED_MODULE_CSS_FILES,
+  loadThemeTokens,
+  MAX_GHOST_VL_CLASSES,
+  MAX_JSX_INLINE_FONT_SIZES,
+  MAX_LEGACY_NON_VL_TOKENS,
+  ODD_SPACING_VALUES,
+  PENDING_AA_CONTRAST_RATCHET_PAIRS,
+  resolveColorValue,
+  SPACING_PROPS,
+  stripComments,
+  type VisualRulesReport,
+  type VisualRuleViolation,
+  walkFiles,
+} from "./CheckVisualRulesHelpers.js";
 
-export interface VisualRuleViolation {
-  file: string;
-  rule:
-    | "undefined-token"
-    | "no-component-dark-selector"
-    | "no-hex-literal"
-    | "no-color-literal"
-    | "no-primitive-color-leak"
-    | "font-size-scale"
-    | "font-weight-scale"
-    | "border-radius-scale"
-    | "z-index-scale"
-    | "spacing-grid"
-    | "legacy-token-alias"
-    | "wcag-contrast"
-    | "jsx-inline-color-literal"
-    | "jsx-svg-color-literal"
-    | "jsx-inline-font-size-ceiling"
-    | "cascade-layer-order"
-    | "token-category-mismatch"
-    | "legacy-non-vl-token-ceiling"
-    | "ghost-vl-class-ceiling";
-  detail: string;
-}
-
-export interface ContrastCheckResult {
-  theme: "light" | "dark";
-  pair: string;
-  fg: string;
-  bg: string;
-  ratio: number;
-  minRatio: number;
-  pass: boolean;
-}
-
-export interface VisualRulesReport {
-  scannedCssFiles: number;
-  jsxInlineFontSizes: number;
-  jsxInlineColorLiterals: number;
-  jsxSvgColorLiterals: number;
-  legacyNonVlTokens: number;
-  ghostVlClasses: number;
-  violations: VisualRuleViolation[];
-  contrastChecks: ContrastCheckResult[];
-}
-
-export const MAX_JSX_INLINE_COLOR_LITERALS = 0;
-export const MAX_JSX_INLINE_FONT_SIZES = 0;
-export const MAX_LEGACY_NON_VL_TOKENS = 0;
-export const MAX_GHOST_VL_CLASSES = 0;
-
-/** Downward-only legacy baseline for CSS Modules pending `@layer components` migration (`R1-P3-12`). */
-export const LEGACY_UNLAYERED_MODULE_CSS_FILES: ReadonlySet<string> = new Set([
-  "packages/ui/src/components/SpaceOrganizerPanel.module.css",
-  "packages/ui/src/components/SpaceSelection.module.css",
-]);
-
-/** Downward-only legacy per-file baseline for JSX SVG color literal attributes (`R1-P2-31`). */
-export const LEGACY_JSX_SVG_COLOR_LITERAL_BUDGET: Readonly<Record<string, number>> = {
-  "packages/ui/src/components/ChatAttachments.tsx": 6,
-  "packages/ui/src/components/PluginsSkillsDirectory.tsx": 31,
-};
-
-const JSX_SVG_COLOR_ATTRS = new Set(["fill", "stroke", "color", "stopColor", "floodColor", "lightingColor"]);
-const JSX_HARDCODED_COLOR_RE = /^(?:#[0-9a-fA-F]{3,8}|(?:rgba?|hsla?|oklch|oklab|lch|lab|hwb|color)\()/i;
-
-const LEGACY_NON_VL_TOKENS = new Set([
-  "--primary-bg",
-  "--primary-bg-hover",
-  "--primary-fg",
-  "--shadow-sm",
-  "--shadow-md",
-  "--bg-canvas",
-  "--bg-surface",
-  "--bg-subtle",
-  "--bg-hover",
-  "--bg-selected",
-  "--ink",
-  "--ink-2",
-  "--ink-3",
-  "--icon",
-  "--icon-active",
-  "--border",
-  "--border-strong",
-  "--status-ready",
-  "--running-blue",
-  "--danger",
-  "--danger-soft",
-]);
-
-const JSX_COLOR_STYLE_PROPS = new Set([
-  "color",
-  "backgroundColor",
-  "borderColor",
-  "background",
-  "fill",
-  "stroke",
-]);
-
-const SPACING_PROPS = new Set([
-  "padding",
-  "padding-top",
-  "padding-right",
-  "padding-bottom",
-  "padding-left",
-  "padding-inline",
-  "padding-inline-start",
-  "padding-inline-end",
-  "padding-block",
-  "margin",
-  "margin-top",
-  "margin-right",
-  "margin-bottom",
-  "margin-left",
-  "margin-inline",
-  "margin-inline-start",
-  "margin-inline-end",
-  "margin-block",
-  "gap",
-  "row-gap",
-  "column-gap",
-]);
-
-const ODD_SPACING_VALUES = new Set(["2.5", "3", "5", "5.5", "7", "9", "11", "13", "15", "17", "19"]);
-const ALLOWED_WEIGHTS = new Set(["400", "500", "600", "inherit"]);
-
-function stripComments(css: string): string {
-  return css.replace(/\/\*[\s\S]*?\*\//g, "");
-}
-
-function walkFiles(dir: string, exts: Set<string>, out: string[] = []): string[] {
-  if (!existsSync(dir)) return out;
-  for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
-    a.name.localeCompare(b.name)
-  )) {
-    if (entry.name === "node_modules" || entry.name === "dist" || entry.name === ".git") continue;
-    const full = join(dir, entry.name);
-    if (entry.isDirectory()) walkFiles(full, exts, out);
-    else if (exts.has(extname(entry.name))) out.push(full);
-  }
-  return out;
-}
-
-function extractRuleBodies(css: string): string[] {
-  const bodies: string[] = [];
-  const re = /\{([^{}]*)\}/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(css)) !== null) {
-    bodies.push(m[1]!);
-  }
-  return bodies;
-}
-
-// ── Color Parsing & WCAG AA Luminance Math ──
-interface Rgba {
-  r: number;
-  g: number;
-  b: number;
-  a: number;
-}
-
-function parseColorLiteral(raw: string): Rgba | null {
-  const s = raw.trim().toLowerCase();
-  if (s === "transparent") return { r: 0, g: 0, b: 0, a: 0 };
-  const hex = s.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/);
-  if (hex) {
-    const h = hex[1]!;
-    if (h.length === 3) {
-      return {
-        r: parseInt(h[0]! + h[0]!, 16),
-        g: parseInt(h[1]! + h[1]!, 16),
-        b: parseInt(h[2]! + h[2]!, 16),
-        a: 1,
-      };
-    }
-    return {
-      r: parseInt(h.slice(0, 2), 16),
-      g: parseInt(h.slice(2, 4), 16),
-      b: parseInt(h.slice(4, 6), 16),
-      a: 1,
-    };
-  }
-  const rgba = s.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/);
-  if (rgba) {
-    return {
-      r: Number(rgba[1]),
-      g: Number(rgba[2]),
-      b: Number(rgba[3]),
-      a: rgba[4] !== undefined ? Number(rgba[4]) : 1,
-    };
-  }
-  return null;
-}
-
-function compositeOver(fg: Rgba, bg: Rgba): Rgba {
-  const a = fg.a;
-  return {
-    r: fg.r * a + bg.r * (1 - a),
-    g: fg.g * a + bg.g * (1 - a),
-    b: fg.b * a + bg.b * (1 - a),
-    a: 1,
-  };
-}
-
-function splitTopLevelCommas(str: string): string[] {
-  const parts: string[] = [];
-  let depth = 0;
-  let cur = "";
-  for (const ch of str) {
-    if (ch === "(") depth++;
-    else if (ch === ")") depth--;
-    if (ch === "," && depth === 0) {
-      parts.push(cur.trim());
-      cur = "";
-    } else {
-      cur += ch;
-    }
-  }
-  if (cur.trim()) parts.push(cur.trim());
-  return parts;
-}
-
-function resolveColorValue(expr: string, tokens: Map<string, string>, baseBg: Rgba, depth = 0): Rgba | null {
-  if (depth > 16) return null;
-  const s = expr.trim();
-  const direct = parseColorLiteral(s);
-  if (direct) return direct;
-
-  const varMatch = s.match(/^var\(\s*(--[a-zA-Z0-9_-]+)\s*(?:,\s*(.+))?\)$/);
-  if (varMatch) {
-    const val = tokens.get(varMatch[1]!) ?? varMatch[2];
-    return val ? resolveColorValue(val, tokens, baseBg, depth + 1) : null;
-  }
-
-  const mixMatch = s.match(/^color-mix\(\s*in\s+srgb\s*,(.+)\)$/i);
-  if (mixMatch) {
-    const parts = splitTopLevelCommas(mixMatch[1]!);
-    if (parts.length !== 2) return null;
-    const parsePart = (part: string): { colorExpr: string; pct: number | null } => {
-      const m = part.match(/^(.+?)\s+([\d.]+)%$/);
-      return m ? { colorExpr: m[1]!.trim(), pct: Number(m[2]) / 100 } : { colorExpr: part.trim(), pct: null };
-    };
-    const p1 = parsePart(parts[0]!);
-    const p2 = parsePart(parts[1]!);
-    const c1 = resolveColorValue(p1.colorExpr, tokens, baseBg, depth + 1);
-    const c2 = resolveColorValue(p2.colorExpr, tokens, baseBg, depth + 1);
-    if (!c1 || !c2) return null;
-    const w1 = p1.pct ?? (p2.pct !== null ? 1 - p2.pct : 0.5);
-    const w2 = p2.pct ?? 1 - w1;
-    const outA = c1.a * w1 + c2.a * w2;
-    if (outA <= 0) return { r: 0, g: 0, b: 0, a: 0 };
-    return {
-      r: (c1.r * c1.a * w1 + c2.r * c2.a * w2) / outA,
-      g: (c1.g * c1.a * w1 + c2.g * c2.a * w2) / outA,
-      b: (c1.b * c1.a * w1 + c2.b * c2.a * w2) / outA,
-      a: outA,
-    };
-  }
-  return null;
-}
-
-function relativeLuminance(c: Rgba): number {
-  const ch = (v: number) => {
-    const n = v / 255;
-    return n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4;
-  };
-  return 0.2126 * ch(c.r) + 0.7152 * ch(c.g) + 0.0722 * ch(c.b);
-}
-
-function contrastRatio(fg: Rgba, bg: Rgba): number {
-  const bgOpaque = bg.a < 1 ? compositeOver(bg, { r: 255, g: 255, b: 255, a: 1 }) : bg;
-  const fgOpaque = fg.a < 1 ? compositeOver(fg, bgOpaque) : fg;
-  const l1 = relativeLuminance(fgOpaque);
-  const l2 = relativeLuminance(bgOpaque);
-  const [hi, lo] = l1 >= l2 ? [l1, l2] : [l2, l1];
-  return (hi + 0.05) / (lo + 0.05);
-}
-
-export function parseTokenMap(css: string): Map<string, string> {
-  const map = new Map<string, string>();
-  const clean = stripComments(css);
-  const re = /(--[a-zA-Z0-9_-]+)\s*:\s*([^;{}]+);/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(clean)) !== null) {
-    map.set(m[1]!, m[2]!.trim());
-  }
-  return map;
-}
-
-export function loadThemeTokens(repoRoot: string): { light: Map<string, string>; dark: Map<string, string> } {
-  const tokDir = join(repoRoot, "packages/ui/src/styles/tokens");
-  const primitives = parseTokenMap(readFileSync(join(tokDir, "TokenPrimitives.css"), "utf8"));
-  const lightSem = parseTokenMap(readFileSync(join(tokDir, "TokenSemanticLight.css"), "utf8"));
-  const darkSem = parseTokenMap(readFileSync(join(tokDir, "TokenSemanticDark.css"), "utf8"));
-  const light = new Map([...primitives, ...lightSem]);
-  const dark = new Map([...primitives, ...lightSem, ...darkSem]);
-  return { light, dark };
-}
-
-/**
- * Upward-only non-regression floors for contrast pairs pending semantic token adjustment (`R1-P2-31`).
- * Strict AA mode (`checkThemeContrast(repoRoot, { strict: true })`) evaluates these at >= 4.5:1.
- */
-export const PENDING_AA_CONTRAST_RATCHET_PAIRS: ReadonlyArray<{
-  theme: "light" | "dark";
-  fg: string;
-  bg: string;
-  floorRatio: number;
-}> = [
-  { theme: "light", fg: "--vl-warn-label", bg: "--vl-bg", floorRatio: 2.79 },
-  { theme: "light", fg: "--vl-warn-label", bg: "--vl-warn-soft", floorRatio: 2.58 },
-  { theme: "light", fg: "--vl-loomi-amber-ink", bg: "--vl-loomi-card-bg", floorRatio: 2.79 },
-  { theme: "light", fg: "--vl-loomi-amber-ink", bg: "--vl-loomi-amber-soft", floorRatio: 2.58 },
-  { theme: "light", fg: "--vl-on-vivid", bg: "--vl-success", floorRatio: 2.28 },
-  { theme: "dark", fg: "--vl-on-vivid", bg: "--vl-success", floorRatio: 2.28 },
-];
+export {
+  type ContrastCheckResult,
+  LEGACY_JSX_SVG_COLOR_LITERAL_BUDGET,
+  LEGACY_UNLAYERED_MODULE_CSS_FILES,
+  loadThemeTokens,
+  MAX_GHOST_VL_CLASSES,
+  MAX_JSX_INLINE_COLOR_LITERALS,
+  MAX_JSX_INLINE_FONT_SIZES,
+  MAX_LEGACY_NON_VL_TOKENS,
+  PENDING_AA_CONTRAST_RATCHET_PAIRS,
+  parseTokenMap,
+  type VisualRulesReport,
+  type VisualRuleViolation,
+} from "./CheckVisualRulesHelpers.js";
 
 function evaluateContrastPairs(
   light: Map<string, string>,
@@ -390,6 +113,12 @@ export function checkThemeContrast(repoRoot: string, options?: { strict?: boolea
     { theme: "light", fg: "--vl-danger", bg: "--vl-loomi-card-inset", minRatio: 4.5 },
     { theme: "light", fg: "--vl-success-ink", bg: "--vl-loomi-card-inset", minRatio: 4.5 },
     { theme: "light", fg: "--vl-warning-ink", bg: "--vl-loomi-card-inset", minRatio: 4.5 },
+    // Promoted from R1-P2-31 ratchet to strict WCAG AA >= 4.5:1
+    { theme: "light", fg: "--vl-warn-label", bg: "--vl-bg", minRatio: 4.5 },
+    { theme: "light", fg: "--vl-warn-label", bg: "--vl-warn-soft", minRatio: 4.5 },
+    { theme: "light", fg: "--vl-loomi-amber-ink", bg: "--vl-loomi-card-bg", minRatio: 4.5 },
+    { theme: "light", fg: "--vl-loomi-amber-ink", bg: "--vl-loomi-amber-soft", minRatio: 4.5 },
+    { theme: "light", fg: "--vl-on-vivid", bg: "--vl-success", minRatio: 4.5 },
     // Dark theme AA checks
     { theme: "dark", fg: "--vl-ink", bg: "--vl-bg", minRatio: 4.5 },
     { theme: "dark", fg: "--vl-ink", bg: "--vl-side", minRatio: 4.5 },
@@ -417,6 +146,7 @@ export function checkThemeContrast(repoRoot: string, options?: { strict?: boolea
     { theme: "dark", fg: "--vl-danger", bg: "--vl-loomi-card-inset", minRatio: 4.5 },
     { theme: "dark", fg: "--vl-success-ink", bg: "--vl-loomi-card-inset", minRatio: 4.5 },
     { theme: "dark", fg: "--vl-warning-ink", bg: "--vl-loomi-card-inset", minRatio: 4.5 },
+    { theme: "dark", fg: "--vl-on-vivid", bg: "--vl-success", minRatio: 4.5 },
   ];
 
   if (options?.strict) {
@@ -469,11 +199,33 @@ export function auditJsxInlineStyles(
                 fontSizeHits.push({ line, raw: v });
               }
             }
-          } else if (JSX_COLOR_STYLE_PROPS.has(propName) && ts.isStringLiteralLike(prop.initializer)) {
-            const v = prop.initializer.text.trim();
-            if (JSX_HARDCODED_COLOR_RE.test(v)) {
-              colorHits.push({ line, prop: propName, raw: v });
-            }
+          } else if (JSX_COLOR_STYLE_PROPS.has(propName)) {
+            const inspectColorExpr = (expr: ts.Expression): void => {
+              if (ts.isParenthesizedExpression(expr)) {
+                inspectColorExpr(expr.expression);
+              } else if (ts.isAsExpression(expr) || ts.isSatisfiesExpression(expr)) {
+                inspectColorExpr(expr.expression);
+              } else if (ts.isStringLiteralLike(expr)) {
+                const v = expr.text.trim();
+                if (JSX_HARDCODED_COLOR_RE.test(v)) {
+                  const hitLine = sf.getLineAndCharacterOfPosition(expr.getStart(sf)).line + 1;
+                  colorHits.push({ line: hitLine, prop: propName, raw: v });
+                }
+              } else if (ts.isConditionalExpression(expr)) {
+                inspectColorExpr(expr.whenTrue);
+                inspectColorExpr(expr.whenFalse);
+              } else if (ts.isTemplateExpression(expr)) {
+                const head = expr.head.text.trim();
+                if (JSX_HARDCODED_COLOR_RE.test(head)) {
+                  const hitLine = sf.getLineAndCharacterOfPosition(expr.getStart(sf)).line + 1;
+                  colorHits.push({ line: hitLine, prop: propName, raw: head });
+                }
+                for (const span of expr.templateSpans) {
+                  inspectColorExpr(span.expression);
+                }
+              }
+            };
+            inspectColorExpr(prop.initializer);
           }
         }
       } else if (JSX_SVG_COLOR_ATTRS.has(attrName)) {
@@ -556,7 +308,8 @@ export function checkVisualRules(repoRoot: string): VisualRulesReport {
     }
   }
   for (const file of allTs) {
-    const src = readFileSync(file, "utf8");
+    if (file.endsWith(".test.ts") || file.endsWith(".test.tsx")) continue;
+    const src = stripComments(readFileSync(file, "utf8")).replace(/\/\/.*$/gm, "");
     for (const m of src.matchAll(/setProperty\(\s*["'](--[a-zA-Z0-9_-]+)["']/g)) {
       definedVars.add(m[1]!);
     }

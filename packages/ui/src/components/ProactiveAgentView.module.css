@@ -211,6 +211,7 @@
     font-size: var(--vl-text-sm);
     cursor: pointer;
     text-align: left;
+    min-width: 0;
     max-width: 100%;
     overflow-wrap: anywhere;
   }
@@ -441,6 +442,7 @@
     font-size: var(--vl-text-xs);
     cursor: pointer;
     text-align: left;
+    min-width: 0;
     max-width: 100%;
     transition:
       background-color var(--vl-duration-fast) ease,

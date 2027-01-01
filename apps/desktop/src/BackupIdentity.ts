@@ -1,7 +1,34 @@
 import { createHash } from "node:crypto";
-import { basename, isAbsolute, join, relative, sep } from "node:path";
+import { basename, join, posix, win32 } from "node:path";
 import type { BackupTables } from "./BackupProjectScope.js";
 import { parseHistoryScope } from "./ConversationHistory.js";
+
+function isWindowsStylePath(targetPath: string): boolean {
+  return /^[a-zA-Z]:[\\/]|^\\\\/.test(targetPath);
+}
+
+/**
+ * Relocates a path recorded on a source OS (POSIX or Windows) into `destination` on the host OS.
+ * Returns `null` if `source` or `filePath` is not absolute in the detected flavor or escapes `source`.
+ */
+export function relocateProjectPath(source: string, destination: string, filePath: string): string | null {
+  const sourceIsWin = isWindowsStylePath(source);
+  const pathMod = sourceIsWin ? win32 : posix;
+  if (!pathMod.isAbsolute(source)) return null;
+  if (isWindowsStylePath(filePath) !== sourceIsWin || !pathMod.isAbsolute(filePath)) return null;
+  if (sourceIsWin) {
+    const srcRoot = pathMod.parse(source).root.toLowerCase();
+    const fileRoot = pathMod.parse(filePath).root.toLowerCase();
+    if (srcRoot !== fileRoot) return null;
+  }
+  const rel = pathMod.relative(source, filePath);
+  if (rel === "" || rel === ".." || rel.startsWith(`..${pathMod.sep}`) || pathMod.isAbsolute(rel)) {
+    return null;
+  }
+  const segments = rel.split(/[\\/]+/).filter(Boolean);
+  if (segments.length === 0) return null;
+  return join(destination, ...segments);
+}
 
 function copyId(scope: string, table: string, id: unknown) {
   return createHash("sha256")
@@ -113,17 +140,30 @@ export function copyProjectHistory(
   // A grant on one project never authorizes reading from another.
   tables.scheduled_mcp_read_grants = [];
   rekeyHistory(tables, sessions, messages);
-  if (isAbsolute(source)) {
-    // Never direct an undo in the new project back into a different project.
-    tables.turn_checkpoints = (tables.turn_checkpoints ?? []).filter((row) => {
-      if (typeof row.file_path !== "string" || !isAbsolute(row.file_path)) return false;
-      const part = relative(source, row.file_path);
-      return part !== "" && part !== ".." && !part.startsWith(".." + sep) && !isAbsolute(part);
-    });
-    for (const row of tables.turn_checkpoints ?? []) {
-      row.file_path = join(destination, relative(source, String(row.file_path)));
+  // Never direct an undo or staleness check in the new project back into a different project.
+  const keptCheckpoints: typeof tables.turn_checkpoints = [];
+  for (const row of tables.turn_checkpoints ?? []) {
+    if (typeof row.file_path !== "string") continue;
+    const relocatedPath = relocateProjectPath(source, destination, row.file_path);
+    if (!relocatedPath) continue;
+    row.file_path = relocatedPath;
+    keptCheckpoints.push(row);
+  }
+  tables.turn_checkpoints = keptCheckpoints;
+  for (const row of tables.artifact_lineage ?? []) {
+    if (typeof row.output_path === "string") {
+      const nextOut = relocateProjectPath(source, destination, row.output_path);
+      if (nextOut) row.output_path = nextOut;
     }
-  } else {
-    tables.turn_checkpoints = [];
+    if (typeof row.source_path === "string") {
+      const nextSrc = relocateProjectPath(source, destination, row.source_path);
+      if (nextSrc) row.source_path = nextSrc;
+    }
+  }
+  for (const row of tables.egress_ledger ?? []) {
+    if (typeof row.local_path === "string") {
+      const nextLocal = relocateProjectPath(source, destination, row.local_path);
+      if (nextLocal) row.local_path = nextLocal;
+    }
   }
 }

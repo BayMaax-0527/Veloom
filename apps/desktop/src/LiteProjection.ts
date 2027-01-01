@@ -3,24 +3,44 @@ import { iso } from "@veloom/context-loom/core/Contracts";
 import { searchLoomHistory } from "@veloom/context-loom/lite/LoomTurnSearch";
 import { visibleWork } from "@veloom/context-loom/lite/LoomView";
 import {
+  createPermittedChecker,
   dueLabel,
-  original,
-  permitted,
+  type Fact,
+  type Original,
   refsOf,
   steps,
-  type Fact,
   type Work,
 } from "@veloom/context-loom/lite/LoomWork";
 import type { GlobalSearchItem } from "@veloom/shared/CoreTypes.js";
 import type { CoreDocument, EvidenceView } from "@veloom/shared/LoomCoreTypes.js";
 
-function buildWorkEvidence(db: DatabaseSync, w: Work): EvidenceView[] {
+function batchLoadOriginals(db: DatabaseSync, works: readonly Work[]): Map<string, Original> {
+  const originalIds = new Set<string>();
+  for (const w of works) {
+    for (const ref of refsOf(w)) {
+      if (ref.originalId) originalIds.add(ref.originalId);
+    }
+  }
+  const map = new Map<string, Original>();
+  if (originalIds.size === 0) return map;
+  const rows = db
+    .prepare(
+      "SELECT o.*, s.category FROM originals o JOIN sources_cursor s USING(source_id) WHERE o.external_object<>'' AND s.domain=o.domain AND s.collection_state!='removed' AND o.original_id IN (SELECT value FROM json_each(?))"
+    )
+    .all(JSON.stringify([...originalIds])) as unknown as Original[];
+  for (const row of rows) {
+    map.set(`${row.domain}\0${row.original_id}`, row);
+  }
+  return map;
+}
+
+function buildWorkEvidence(w: Work, originalsByKey: ReadonlyMap<string, Original>): EvidenceView[] {
   const seen = new Set<string>();
   const evidence: EvidenceView[] = [];
   for (const ref of refsOf(w)) {
     if (!ref.originalId || seen.has(ref.originalId)) continue;
     seen.add(ref.originalId);
-    const o = original(db, ref.originalId, w.domain, false);
+    const o = originalsByKey.get(`${w.domain}\0${ref.originalId}`);
     if (!o) continue;
     evidence.push({
       id: o.original_id,
@@ -51,11 +71,19 @@ function buildWorkEvidence(db: DatabaseSync, w: Work): EvidenceView[] {
  * `ChatMatterReferences` resolve live Lite v2 state while preserving paused/localOnly
  * source boundaries enforced by `chatContexts()`.
  */
-export function projectLiteDocuments(db: DatabaseSync, enabled: boolean): CoreDocument[] {
+export function projectLiteDocuments(
+  db: DatabaseSync,
+  enabled: boolean,
+  preloadedWorks?: readonly Work[]
+): CoreDocument[] {
   if (!enabled || !db.isOpen) return [];
-  const works = visibleWork(db, true).filter((w) => !w.muted && w.progress_state !== "cancelled");
+  const canSee = createPermittedChecker(db, false);
+  const works = (preloadedWorks ?? visibleWork(db, true, undefined, canSee)).filter(
+    (w) => !w.muted && w.progress_state !== "cancelled"
+  );
   if (!works.length) return [];
 
+  const originalsByKey = batchLoadOriginals(db, works);
   const factsByTopic = new Map<string, string[]>();
   const factRows = db
     .prepare(
@@ -63,7 +91,7 @@ export function projectLiteDocuments(db: DatabaseSync, enabled: boolean): CoreDo
     )
     .all() as unknown as Fact[];
   for (const fact of factRows) {
-    if (!fact.topic_key || !permitted(db, fact, false)) continue;
+    if (!fact.topic_key || !canSee(fact)) continue;
     const topicKey = `${fact.domain}\0${fact.topic_key}`;
     const list = factsByTopic.get(topicKey) ?? [];
     if (list.length < 8) {
@@ -96,7 +124,7 @@ export function projectLiteDocuments(db: DatabaseSync, enabled: boolean): CoreDo
       topic: w.topic_key || w.title,
       status: w.progress_state === "done" ? "history" : "current",
       participants: w.counterparty_name ? [w.counterparty_name] : [],
-      evidence: buildWorkEvidence(db, w),
+      evidence: buildWorkEvidence(w, originalsByKey),
       links: [],
       conclusion: s.reason || w.progress_note,
       unknowns: [],

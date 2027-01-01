@@ -420,7 +420,17 @@ test("R3-P1-07: BrowserBridge blocks metadata SSRF, enforces per-host confirmati
       detach: () => {
         this.attached = false;
       },
-      sendCommand: async (cmd: string) => {
+      sendCommand: async (cmd: string, params?: Record<string, unknown>) => {
+        if (cmd === "Page.getFrameTree") {
+          return { frameTree: { frame: { id: "frame-main" } } };
+        }
+        if (cmd === "Page.createIsolatedWorld") {
+          return { executionContextId: 7 };
+        }
+        if (cmd === "Runtime.evaluate") {
+          assert.equal(params?.contextId, 7);
+          return { result: { value: { scrollY: 0, scrollHeight: 800, viewportHeight: 600 } } };
+        }
         if (cmd === "Accessibility.getFullAXTree") {
           return {
             nodes: [{ role: { value: "button" }, name: { value: "导出报表" }, backendDOMNodeId: 11 }],
@@ -428,7 +438,11 @@ test("R3-P1-07: BrowserBridge blocks metadata SSRF, enforces per-host confirmati
         }
         if (cmd === "DOM.resolveNode") {
           if (failDebuggerResolve) throw new Error("CDP target crashed");
+          assert.equal(params?.executionContextId, 7);
           return { object: { objectId: "obj-11" } };
+        }
+        if (cmd === "DOM.getNodeForLocation") {
+          return { backendNodeId: 11 };
         }
         if (cmd === "Runtime.callFunctionOn") {
           return { result: { value: { connected: true, type: "button", name: liveLabel } } };

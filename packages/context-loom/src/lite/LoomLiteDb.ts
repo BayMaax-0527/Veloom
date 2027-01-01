@@ -13,6 +13,7 @@ import {
   nextFactReview,
   recordFactRow,
   recoverFoldedFactsOnRetire,
+  sliceFactRow,
   undoOwnerCorrection,
   withdrawFactById,
 } from "./LoomFactMutations.js";
@@ -445,6 +446,9 @@ export class LoomLiteDb {
       recordFactRow(this.mutationHost, input, now, undefined, undefined, opts?.invalidate ?? true)
     );
   }
+  sliceFact(row: FactRow, from: number, to: number | null, now = Date.now()): string {
+    return this.tx(() => sliceFactRow(this.mutationHost, row, from, to, now));
+  }
   correct(factId: string, narrative: string, validFrom?: number, now = Date.now()): string {
     return correctFactByOwner(this.mutationHost, factId, narrative, validFrom, now);
   }
@@ -602,6 +606,25 @@ export class LoomLiteDb {
   }
   prune(now = Date.now()) {
     this.tx(() => pruneLite(this.db, now));
-    if (!this.db.isTransaction) this.db.exec("PRAGMA incremental_vacuum(512)");
+    if (!this.db.isTransaction) {
+      const autoVacuum = Number(
+        (this.db.prepare("PRAGMA auto_vacuum").get() as { auto_vacuum?: number } | undefined)?.auto_vacuum ??
+          0
+      );
+      if (autoVacuum === 0) {
+        const pageCount = Number(
+          (this.db.prepare("PRAGMA page_count").get() as { page_count?: number } | undefined)?.page_count ?? 0
+        );
+        const freelistCount = Number(
+          (this.db.prepare("PRAGMA freelist_count").get() as { freelist_count?: number } | undefined)
+            ?.freelist_count ?? 0
+        );
+        if (freelistCount >= 64 || pageCount <= 8192) {
+          this.db.exec("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;");
+          return;
+        }
+      }
+      this.db.exec("PRAGMA incremental_vacuum(512)");
+    }
   }
 }

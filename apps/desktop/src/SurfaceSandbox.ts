@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { protocol, session, type WebContents } from "electron";
 import {
   buildSandboxHtmlDocument,
   buildSandboxResponseCsp,
   parseSandboxRequestUrl,
   type SurfaceAppOptions,
 } from "@veloom/shared/HtmlPreviewCsp.js";
+import { protocol, session, type WebContents } from "electron";
 
 const prefix = "veloom-app://sandbox/";
 const APP_MAX_BYTES = 256 * 1024;
@@ -102,6 +102,15 @@ export function installSurfaceSandbox() {
 
 // Electron allows only one onBeforeRequest handler on a session.
 let guarding = false;
+let mediaRequestGuard: ((rawUrl: string, webContentsId: number) => boolean) | null = null;
+
+export function setVeloomMediaRequestGuard(
+  guard: ((rawUrl: string, webContentsId: number) => boolean) | null
+): void {
+  mediaRequestGuard = guard;
+  installRequestGuard();
+}
+
 function installRequestGuard() {
   if (guarding) return;
   session.defaultSession.webRequest.onBeforeRequest((d, respond) => {
@@ -127,6 +136,18 @@ function installRequestGuard() {
       // Sandboxed offline apps may only access inline data: or blob: subresources
       // (blocking veloom-media://, file://, http(s)://, and all other external/custom protocols).
       respond({ cancel: !urlLower.startsWith("data:") && !urlLower.startsWith("blob:") });
+      return;
+    }
+    if (urlLower.startsWith("veloom-media:") && mediaRequestGuard) {
+      let allowed = false;
+      if (typeof d.webContentsId === "number") {
+        try {
+          allowed = mediaRequestGuard(d.url, d.webContentsId);
+        } catch {
+          allowed = false;
+        }
+      }
+      respond({ cancel: !allowed });
       return;
     }
     respond({ cancel: false });

@@ -2,6 +2,7 @@ import type { SessionGoalState, SessionGoalStatus, SessionGoalUpdatePatch } from
 import { AlertTriangle, Check, Pause, Pencil, Play, Target, X } from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { Badge, type BadgeTone, Button } from "../primitives/Index.js";
 import styles from "./GoalBar.module.css";
@@ -151,7 +152,7 @@ export function GoalBar({ goal, onUpdate, onPause, onResume, onClear }: GoalBarP
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (isImeComposing(e)) return;
     if (e.key === "Enter") {
       e.preventDefault();
       void commitEdit();

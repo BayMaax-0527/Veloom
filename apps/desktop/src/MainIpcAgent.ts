@@ -1,4 +1,5 @@
-import type { ReplaySelection } from "@veloom/shared/Replication.js";
+import { parseReplicationCommand, type ReplaySelection } from "@veloom/shared/Replication.js";
+import type { TaskAccess } from "@veloom/shared/TaskAccess.js";
 import type {
   PlanReviewDecisionInput,
   PromptAttachment,
@@ -14,6 +15,7 @@ import { enrichInboxSnapshot } from "./MainRuntimeAgent.js";
 import { executeChatTurn, queuedFollowupRunner } from "./MainTurnExecution.js";
 import { scheduleQueuedFollowupTurn } from "./MainTurnHelpers.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
+import { attachInboxItemAccess } from "./SessionAccessSnapshot.js";
 
 const EMPTY_SNAPSHOT: TurnInboxSnapshot = { nextStep: [], nextTurn: [] };
 
@@ -23,7 +25,7 @@ export function registerAgentIpc(rt: MainRuntime): void {
     enrichInboxSnapshot(rt, sessionId, rt.turnInboxes.get(sessionId)?.snapshot() ?? EMPTY_SNAPSHOT);
   handle(
     "veloom:agent:steer",
-    (_event, sessionId: string, text: string, attachments?: PromptAttachment[]) => {
+    (_event, sessionId: string, text: string, attachments?: PromptAttachment[], access?: TaskAccess) => {
       if (!rt.db.getSession(sessionId)) {
         return { ok: false, snapshot: EMPTY_SNAPSHOT, error: "会话不存在" };
       }
@@ -40,9 +42,10 @@ export function registerAgentIpc(rt: MainRuntime): void {
       rt.jobRegistry?.resetWakeCounter(sessionId);
       rt.crossSessionGuard?.onHumanTurn(sessionId);
       const item = inbox.steer(trimmed, "user", validAttachments);
-      const goal = rt.goalDriver?.getGoal?.(sessionId);
-      if (goal?.replication && goal.status === "waiting_user")
+      attachInboxItemAccess(item, access);
+      if (rt.sessionWorkflows.hasBlockingQuestion(sessionId)) {
         rt.sessionWorkflows.yieldQuestionForSteer(sessionId);
+      }
       if (!rt.activeTurns.has(sessionId)) {
         scheduleQueuedFollowupTurn(rt, sessionId, queuedFollowupRunner(rt, sessionId));
       } else {
@@ -54,7 +57,14 @@ export function registerAgentIpc(rt: MainRuntime): void {
 
   handle(
     "veloom:agent:queueFollowup",
-    (_event, sessionId: string, text: string, attachments?: PromptAttachment[], replay?: ReplaySelection) => {
+    (
+      _event,
+      sessionId: string,
+      text: string,
+      attachments?: PromptAttachment[],
+      replay?: ReplaySelection,
+      access?: TaskAccess
+    ) => {
       if (!rt.db.getSession(sessionId)) {
         return { ok: false, snapshot: EMPTY_SNAPSHOT, error: "会话不存在" };
       }
@@ -71,6 +81,7 @@ export function registerAgentIpc(rt: MainRuntime): void {
       rt.jobRegistry?.resetWakeCounter(sessionId);
       rt.crossSessionGuard?.onHumanTurn(sessionId);
       const item = inbox.followup(trimmed, "user", validAttachments, replay);
+      attachInboxItemAccess(item, access);
       if (!rt.activeTurns.has(sessionId)) {
         scheduleQueuedFollowupTurn(rt, sessionId, queuedFollowupRunner(rt, sessionId));
       }
@@ -91,12 +102,23 @@ export function registerAgentIpc(rt: MainRuntime): void {
   handle("veloom:agent:promoteQueued", (_event, sessionId: string, itemId: string) => {
     const inbox = rt.turnInboxes.get(sessionId);
     if (!inbox) return { ok: false, snapshot: snapshotFor(sessionId), error: "队列中没有该消息" };
+    const candidate = inbox.snapshot().nextTurn.find((entry) => entry.id === itemId);
+    if (candidate && (candidate.replay || parseReplicationCommand(candidate.text))) {
+      return {
+        ok: false,
+        snapshot: snapshotFor(sessionId),
+        error: "复刻或回放命令需要独立的技能上下文，请等待当前回合结束后自动执行。",
+      };
+    }
     const promoted = inbox.promoteToSteer(itemId);
     if (!promoted) {
       return { ok: false, snapshot: snapshotFor(sessionId), error: "无法立即发送该排队消息" };
     }
     rt.jobRegistry?.resetWakeCounter(sessionId);
     rt.crossSessionGuard?.onHumanTurn(sessionId);
+    if (rt.sessionWorkflows.hasBlockingQuestion(sessionId)) {
+      rt.sessionWorkflows.yieldQuestionForSteer(sessionId);
+    }
     if (!rt.activeTurns.has(sessionId)) {
       scheduleQueuedFollowupTurn(rt, sessionId, queuedFollowupRunner(rt, sessionId));
     } else {

@@ -49,6 +49,7 @@ import {
 } from "./MainTurnHelpers.js";
 import { assertProjectFileIdentities } from "./ProjectFileIdentity.js";
 import { assertVerifiedQuoteAttachments } from "./SelectionQuoteHost.js";
+import { recordSessionTaskAccess, resolveQueuedTurnAccess } from "./SessionAccessSnapshot.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
 import {
   createTurnPrivacyNoticeBlock,
@@ -59,8 +60,20 @@ import { hasLocalOnlyTurnMaterial, prepareTurnWebSearch } from "./WebSearchTurnR
 
 /** The queue can also be drained by a job, a question or a goal waking an idle session. */
 export function queuedFollowupRunner(rt: MainRuntime, sessionId: string): QueuedFollowupRunner {
-  return (text, attachments, options) =>
-    executeChatTurn(rt, sessionId, text, attachments, undefined, undefined, undefined, undefined, options);
+  return (text, attachments, options) => {
+    const resolvedAccess = resolveQueuedTurnAccess(rt, sessionId, options?.access);
+    return executeChatTurn(
+      rt,
+      sessionId,
+      text,
+      attachments,
+      undefined,
+      undefined,
+      undefined,
+      resolvedAccess,
+      options
+    );
+  };
 }
 
 export type { RetryTurn } from "./DirectTurnExecution.js";
@@ -84,6 +97,9 @@ export async function executeChatTurn(
     return { ok: false, error: "当前对话正在关闭或删除" };
   }
   if (rt.activeTurns.has(sessionId)) return { ok: false, error: "当前对话正在生成" };
+  if (access !== undefined) {
+    recordSessionTaskAccess(rt, sessionId, access);
+  }
   rt.goalDriver?.cancelPendingRound(sessionId);
   const slash = handleTurnSlashCommands(
     rt,
@@ -183,6 +199,9 @@ export async function executeChatTurn(
       try {
         clearTurnPermissions(rt, sessionId);
         rt.turnInboxes?.get(sessionId)?.drainWhere?.((item) => item.source === "todo-reminder");
+        if ((turnOutcome === "cancelled" && !isSteerInterrupt) || turnOutcome === "error") {
+          rt.turnInboxes?.get(sessionId)?.demoteUnconsumedSteers?.();
+        }
         rt.sessionRecovery?.clearTurnRunning(sessionId);
         if (!succeeded || forceCloseLiveSession || (turnOutcome === "cancelled" && !isSteerInterrupt))
           await closeLiveSession(rt, sessionId);
@@ -604,7 +623,13 @@ async function executeReservedChatTurn(
       preparedWebSearch,
       access: effectiveAccess,
       enablePiiShield: privacyDecision.enablePiiShield,
-      blockRawCloudImages: Boolean(privacyDecision.hasLocalOnlyMaterial && privacyDecision.enablePiiShield),
+      blockRawCloudImages: Boolean(
+        privacyDecision.enablePiiShield &&
+          (privacyDecision.hasLocalOnlyMaterial ||
+            privacyDecision.reasons.includes("explicit_marked") ||
+            privacyDecision.reasons.includes("prior_privacy_turn") ||
+            turnOptions?.privacyProtected === true)
+      ),
       turnStartedAt,
       turnId,
       getSavedUserMessageId: () => savedUserMessageId,

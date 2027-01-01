@@ -1,29 +1,10 @@
+import { isHardBlockedSensitiveApp, isVeloomDevSelfProtectEnabled } from "@veloom/shared/AsarPath.js";
 import type { ComputerUseAppRule } from "@veloom/shared/ComputerUseTypes.js";
 import { normalizeAppKey } from "./ComputerUseRuntime.js";
 
 const SELF_PROTECTED_TOKENS = ["veloom", "com.veloom.desktop", "com.veloom.app", "veloom helper"];
-
-const HARD_BLOCKED_SENSITIVE_APPS = [
-  "1password",
-  "com.1password",
-  "bitwarden",
-  "com.bitwarden",
-  "keepassxc",
-  "keepass",
-  "keychain access",
-  "com.apple.keychainaccess",
-  "com.apple.passwords",
-  "apple passwords",
-  "lastpass",
-  "dashlane",
-  "enpass",
-  "nordpass",
-  "钥匙串访问",
-  "钥匙串",
-];
-
-// Exact normalized app-name blocks that must not trigger on arbitrary Chinese/English prose substrings.
-const HARD_BLOCKED_EXACT_APP_NAMES = new Set(["passwords", "passwords.app", "密码", "密码.app"]);
+const DEV_SELF_PROTECTED_TOKENS = ["com.github.electron"];
+const DEV_SELF_PROTECTED_EXACT_NAMES = new Set(["electron", "electron.app"]);
 
 const HIGH_RISK_CONFIRM_ONCE_APPS = [
   "system settings",
@@ -104,11 +85,13 @@ export function evaluateComputerUseTargetPolicy(params: {
   rawMessage?: string;
   selfPid?: number;
   selfBundleId?: string;
+  isDev?: boolean;
   appRules: readonly ComputerUseAppRule[];
 }): CuaPolicyVerdict {
   const appName = params.appName.trim() || "桌面应用";
   const appKey = normalizeAppKey(appName);
   const hay = `${appName} ${params.rawMessage ?? ""}`.toLowerCase();
+  const protectDevHost = params.isDev ?? isVeloomDevSelfProtectEnabled();
 
   // 1. Hard self-approval immunity: NEVER allow controlling Veloom itself (unoverridable).
   const selfPidMatched =
@@ -117,6 +100,9 @@ export function evaluateComputerUseTargetPolicy(params: {
     new RegExp(`(?:^|[^\\d])pid:${params.selfPid}(?:$|[^\\d])`).test(hay);
   if (
     SELF_PROTECTED_TOKENS.some((tok) => hay.includes(tok)) ||
+    (protectDevHost &&
+      (DEV_SELF_PROTECTED_EXACT_NAMES.has(appKey) ||
+        DEV_SELF_PROTECTED_TOKENS.some((tok) => hay.includes(tok)))) ||
     (params.selfBundleId && hay.includes(params.selfBundleId.toLowerCase())) ||
     selfPidMatched
   ) {
@@ -127,10 +113,7 @@ export function evaluateComputerUseTargetPolicy(params: {
   }
 
   // 2. Password managers & OS keychains (including Apple Passwords): hard-blocked by default.
-  if (
-    HARD_BLOCKED_EXACT_APP_NAMES.has(appKey) ||
-    HARD_BLOCKED_SENSITIVE_APPS.some((tok) => hay.includes(tok))
-  ) {
+  if (isHardBlockedSensitiveApp(appName, params.rawMessage)) {
     return {
       decision: "hard_block",
       reason: `安全护栏：已默认拦截对高敏凭据应用「${appName}」的自动操控。`,

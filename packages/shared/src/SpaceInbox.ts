@@ -5,6 +5,8 @@
  * Pure string/path utilities with zero Node runtime imports so both desktop main
  * process, workspace MCP server, and browser-only UI code share identical rules.
  */
+import { sanitizeWindowsSafeFilename } from "./SafeFilename.js";
+
 export const SPACE_INBOX_DIR_NAME = "待整理文件";
 
 export function normalizeProjectRelPath(rawPath: string): string {
@@ -42,10 +44,17 @@ export function resolveSpaceInboxAbsPath(projectRoot: string): string {
   return `${trimmed}${sep}${SPACE_INBOX_DIR_NAME}`;
 }
 
+function isWindowsLikePath(rawPath: string): boolean {
+  return /^[A-Za-z]:[\\/]/.test(rawPath) || rawPath.startsWith("\\\\");
+}
+
 export function isPathInsideDir(targetPath: string, dirPath: string): boolean {
+  const caseInsensitive = isWindowsLikePath(targetPath) || isWindowsLikePath(dirPath);
   const normTarget = targetPath.replace(/\\/g, "/").replace(/\/+$/, "");
   const normDir = dirPath.replace(/\\/g, "/").replace(/\/+$/, "");
-  return normTarget === normDir || normTarget.startsWith(`${normDir}/`);
+  const t = caseInsensitive ? normTarget.toLowerCase() : normTarget;
+  const d = caseInsensitive ? normDir.toLowerCase() : normDir;
+  return t === d || t.startsWith(`${d}/`);
 }
 
 export function buildSpaceInboxRelativePath(fileName: string): string {
@@ -56,12 +65,7 @@ export function buildSpaceInboxRelativePath(fileName: string): string {
 }
 
 export function sanitizeDeliverableStem(rawTitle: string | undefined, fallback: string): string {
-  const cleaned = (rawTitle ?? "")
-    .trim()
-    .replace(/[\\/:*?"<>|]+/g, "-")
-    .replace(/\.+$/, "")
-    .trim();
-  return cleaned || fallback;
+  return sanitizeWindowsSafeFilename(rawTitle ?? "", { fallback });
 }
 
 /**

@@ -1,6 +1,7 @@
 import { testSingleCliProvider } from "@veloom/acp-gateway";
 import { tencentLocationEndpoint } from "@veloom/shared/PluginMarketplaceTypes.js";
 import type { PluginAuthProbeResult } from "@veloom/shared/Types.js";
+import { mergeProcessEnv, resolveSafeSpawnCommand } from "@veloom/shared/WinFsHelpers.js";
 import {
   getCliPluginSearchDirs,
   LIBREOFFICE_PLUGIN_ID,
@@ -111,12 +112,16 @@ export async function probePluginAuthStateForRuntime(
       codex,
       command: cli.command,
       env: cli.env,
-      runExec: (file, args, opts) =>
-        execFileAsync(file, args, {
+      runExec: (file, args, opts) => {
+        const mergedEnv = mergeProcessEnv(opts.env, {});
+        const launch = resolveSafeSpawnCommand(file, args, mergedEnv);
+        return execFileAsync(launch.command, launch.args, {
           ...opts,
+          env: mergedEnv,
+          shell: false,
           windowsHide: true,
-          ...(process.platform === "win32" && /\.(?:cmd|bat)$/i.test(file) ? { shell: true } : {}),
-        }),
+        });
+      },
     });
   }
 

@@ -1,6 +1,86 @@
 import type { ApiTurnCallbacks, NormalizedAcpEvent } from "@veloom/acp-gateway";
 import type { StreamEvent } from "@veloom/shared/Types.js";
 
+export const DEFAULT_DELTA_COALESCE_WINDOW_MS = 20;
+
+interface PendingDeltaEntry {
+  type: "text_delta" | "thought_delta";
+  text: string;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+/**
+ * Coalesces consecutive `text_delta` / `thought_delta` events per `sessionId` over a short
+ * window (default 20ms) while flushing IMMEDIATELY before any non-delta event or delta-type
+ * switch so event ordering and lifecycle boundaries remain exact.
+ */
+export class StreamingDeltaCoalescer {
+  private readonly pending = new Map<string, PendingDeltaEntry>();
+
+  constructor(
+    private readonly emit: (event: StreamEvent) => void,
+    private readonly windowMs = DEFAULT_DELTA_COALESCE_WINDOW_MS
+  ) {}
+
+  push(event: StreamEvent): void {
+    if (event.type === "text_delta" || event.type === "thought_delta") {
+      if (!event.text) return;
+      if (this.windowMs <= 0) {
+        this.emit(event);
+        return;
+      }
+      const existing = this.pending.get(event.sessionId);
+      if (existing && existing.type !== event.type) {
+        this.flush(event.sessionId);
+      }
+      const current = this.pending.get(event.sessionId);
+      if (current) {
+        current.text += event.text;
+        return;
+      }
+      const entry: PendingDeltaEntry = {
+        type: event.type,
+        text: event.text,
+        timer: setTimeout(() => {
+          this.flush(event.sessionId);
+        }, this.windowMs),
+      };
+      entry.timer?.unref?.();
+      this.pending.set(event.sessionId, entry);
+      return;
+    }
+
+    if ("sessionId" in event && typeof event.sessionId === "string" && event.sessionId) {
+      this.flush(event.sessionId);
+    }
+    this.emit(event);
+  }
+
+  flush(sessionId: string): void {
+    const entry = this.pending.get(sessionId);
+    if (!entry) return;
+    this.pending.delete(sessionId);
+    if (entry.timer) {
+      clearTimeout(entry.timer);
+      entry.timer = null;
+    }
+    this.emit({ type: entry.type, sessionId, text: entry.text });
+  }
+
+  flushAll(): void {
+    for (const sessionId of [...this.pending.keys()]) {
+      this.flush(sessionId);
+    }
+  }
+
+  dispose(): void {
+    for (const entry of this.pending.values()) {
+      if (entry.timer) clearTimeout(entry.timer);
+    }
+    this.pending.clear();
+  }
+}
+
 export function acpTurnEvent(event: NormalizedAcpEvent, sessionId: string): StreamEvent | null {
   switch (event.type) {
     case "text_delta":

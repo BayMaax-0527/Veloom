@@ -8,6 +8,7 @@ import {
   type HeadingItem,
   type MarkdownEditorMode,
   readingPositions,
+  rememberReadingPosition,
 } from "./MarkdownEditorHelpers.js";
 import type { RichMarkdownSurfaceHandle } from "./RichMarkdownSurface.js";
 
@@ -34,11 +35,7 @@ export function usePreviewReadingPosition(
     if (!restored) observer.observe(pane);
     const remember = () => {
       if (!pane.clientHeight || !restored) return;
-      readingPositions.delete(key);
-      readingPositions.set(key, pane.scrollTop);
-      if (readingPositions.size > 128) {
-        readingPositions.delete(readingPositions.keys().next().value!);
-      }
+      rememberReadingPosition(key, pane.scrollTop);
     };
     pane.addEventListener("scroll", remember, { passive: true });
     return () => {

@@ -8,6 +8,7 @@ import type {
 } from "@veloom/shared";
 import { isChartFileName, isMarkdownExt, isTextReviewableExt } from "@veloom/shared/AttachmentTypes.js";
 import { sanitizeMindMapWebUrl } from "@veloom/shared/Mindmap.js";
+import { applyTextReplacement } from "@veloom/shared/TextDrafts.js";
 import {
   basenameWorkspacePath,
   joinWorkspacePath,
@@ -15,7 +16,7 @@ import {
   resolvePathWithinRoot,
   sameWorkspacePath,
 } from "@veloom/shared/WorkspacePath.js";
-import { AppWindow, ArrowLeft, ExternalLink, FileText, MessageSquare } from "lucide-react";
+import { AppWindow, ArrowLeft, ExternalLink, EyeOff, FileText, MessageSquare } from "lucide-react";
 import React from "react";
 import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
@@ -25,7 +26,7 @@ import { confirmAction } from "./ConfirmDialog.js";
 import { ChartPreviewCanvas } from "./charts/ChartPreviewCanvas.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { canReviewDraftFile } from "./EditorDrafts.js";
-import { isArchiveFileExt } from "./ExtraFormatTypes.js";
+import { isArchiveFileExt, isExtendedImageExt } from "./ExtraFormatTypes.js";
 import type { FileMenuItem } from "./FileActionMenu.js";
 import {
   CodeFileEditor,
@@ -43,6 +44,7 @@ import {
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
 import { OfficeDraftBanner } from "./OfficeDraftBanner.js";
 import type { PromptAttachmentDocScope } from "./ScopedPreviewSelection.js";
+import { SpaceCsvDraftBanner } from "./SpaceCsvDraftBanner.js";
 import { SpaceExtraFormatStage, SpaceExtraFormatToolbar } from "./SpaceExtraFormatStage.js";
 import {
   type CanvasAnchor,
@@ -188,12 +190,20 @@ export function SpaceViewEditorStage({
   });
   const isCsvOrTsv = openFile.ext.toLowerCase() === ".csv" || openFile.ext.toLowerCase() === ".tsv";
   const [csvSourceMode, setCsvSourceMode] = React.useState(false);
+  const [annotateImageOpen, setAnnotateImageOpen] = React.useState(false);
+  const [stageDirty, setStageDirty] = React.useState(false);
   const csvSourceActive = Boolean(isCsvOrTsv && csvSourceMode);
   const kind = classifyFileEntry(openFile);
   const isChart = isChartFileName(openFile.name);
   const isSvg = openFile.ext.toLowerCase() === ".svg";
   const isArchive = isArchiveFileExt(openFile.ext);
+  const isWorkspaceImage = !isSvg && kind === "media" && isExtendedImageExt(openFile.ext);
   const isManualDirtyEditor = kind === "office" || (kind === "spreadsheet" && !csvSourceActive);
+  // Mirror DocumentPreviewTab: defer location jumps while dirty in Office/Spreadsheet edit mode.
+  const [displayLocation, setDisplayLocation] = React.useState(location);
+  React.useEffect(() => {
+    if (!isManualDirtyEditor || !stageDirty) setDisplayLocation(location);
+  }, [stageDirty, isManualDirtyEditor, location]);
   const editorDirtyRef = React.useRef(false);
   const manualDirtyRef = React.useRef(false);
   const recordMindMapAnchor = React.useCallback<React.ComponentProps<typeof MindMapCanvas>["onAnchorChange"]>(
@@ -209,6 +219,7 @@ export function SpaceViewEditorStage({
     (dirty: boolean) => {
       editorDirtyRef.current = dirty;
       manualDirtyRef.current = isManualDirtyEditor && dirty;
+      setStageDirty(dirty);
       onDirtyChange(dirty);
     },
     [isManualDirtyEditor, onDirtyChange]
@@ -343,6 +354,50 @@ export function SpaceViewEditorStage({
     });
     if (!res.ok) throw new Error(res.error);
     await onRefreshDrafts?.();
+  }
+
+  async function enterCsvSourceEdit() {
+    if (editorDirtyRef.current || manualDirtyRef.current) {
+      const ok = await confirmAction({
+        title: t("sf.officeEdit.discardConfirmTitle"),
+        description: t("sf.officeEdit.discardConfirm"),
+        confirmLabel: t("sf.officeEdit.cancelDiscard"),
+        cancelLabel: t("sf.officeEdit.keepEditing"),
+        tone: "danger",
+      });
+      if (!ok) return;
+    }
+    try {
+      const snap = await getVeloomClient().files.readText(openFile.path, project.path);
+      if (!mountedRef.current) return;
+      manualDirtyRef.current = false;
+      reportDirty(false);
+      revisionRef.current = snap.revision;
+      onUpdateSavedContent(snap.content, snap.revision);
+      setCsvSourceMode(true);
+    } catch (err) {
+      if (!mountedRef.current) return;
+      onStatusMessage(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleAcceptCsvDraftInTable(aiDraft: CanvasDraftRecord) {
+    if (editorDirtyRef.current || manualDirtyRef.current) {
+      onStatusMessage(t("dr.draft.unsaved"));
+      return;
+    }
+    try {
+      const snap = await getVeloomClient().files.readText(openFile.path, project.path);
+      if (!mountedRef.current) return;
+      revisionRef.current = snap.revision;
+      const nextContent = applyTextReplacement(snap.content, aiDraft.originalText, aiDraft.replacement);
+      await applyAiDraftContent(aiDraft.draftId, nextContent, t("sf.stage.codeDraftAccepted"));
+      await onReloadFromDisk(true);
+      await onRefreshFiles();
+    } catch (err) {
+      if (!mountedRef.current) return;
+      onStatusMessage(err instanceof Error ? err.message : String(err));
+    }
   }
 
   async function handleApplyOfficeDraft(aiDraft: CanvasDraftRecord) {
@@ -521,7 +576,18 @@ export function SpaceViewEditorStage({
           extraToolbarItems={
             kind === "media" && isTranscribableMediaExt(openFile.ext)
               ? buildMediaTranscribeToolbarItems({ runner: transcribeRunner, filePath: openFile.path, t })
-              : undefined
+              : isWorkspaceImage
+                ? [
+                    {
+                      id: "annotate-redact-image",
+                      label: t("cm.annotate.toolRedact"),
+                      icon: <EyeOff size={14} />,
+                      display: "pill",
+                      priority: 8,
+                      onSelect: () => setAnnotateImageOpen(true),
+                    },
+                  ]
+                : undefined
           }
           fileActions={fileActions}
           onReturnToDirectory={onReturnToDirectory}
@@ -560,6 +626,16 @@ export function SpaceViewEditorStage({
           projectRoot={project.path}
           drafts={fileDrafts}
           onApplyDraft={handleApplyOfficeDraft}
+          onRejectDraft={handleRejectAiDraft}
+        />
+      )}
+
+      {kind === "spreadsheet" && isCsvOrTsv && !csvSourceActive && (
+        <SpaceCsvDraftBanner
+          projectRoot={project.path}
+          drafts={fileDrafts}
+          onSwitchToSource={() => void enterCsvSourceEdit()}
+          onAcceptDraft={handleAcceptCsvDraftInTable}
           onRejectDraft={handleRejectAiDraft}
         />
       )}
@@ -637,7 +713,7 @@ export function SpaceViewEditorStage({
               await onRefreshFiles();
             }}
             data={officeData}
-            location={location}
+            location={displayLocation}
             onBack={onReturnToDirectory}
             fileActions={fileActions}
             onAnchorChange={onHandleOfficeAnchor}
@@ -683,7 +759,7 @@ export function SpaceViewEditorStage({
             relativePath={openFile.relativePath}
             fileName={openFile.name}
             data={spreadsheetData}
-            target={location?.kind === "spreadsheet" ? location : undefined}
+            target={displayLocation?.kind === "spreadsheet" ? displayLocation : undefined}
             filePath={openFile.path}
             projectRoot={project.path}
             onReloadFromDisk={async () => {
@@ -706,30 +782,7 @@ export function SpaceViewEditorStage({
                       display: "pill",
                       priority: 8,
                       onSelect: () => {
-                        void (async () => {
-                          if (editorDirtyRef.current || manualDirtyRef.current) {
-                            const ok = await confirmAction({
-                              title: t("sf.officeEdit.discardConfirmTitle"),
-                              description: t("sf.officeEdit.discardConfirm"),
-                              confirmLabel: t("sf.officeEdit.cancelDiscard"),
-                              cancelLabel: t("sf.officeEdit.keepEditing"),
-                              tone: "danger",
-                            });
-                            if (!ok) return;
-                          }
-                          try {
-                            const snap = await getVeloomClient().files.readText(openFile.path, project.path);
-                            if (!mountedRef.current) return;
-                            manualDirtyRef.current = false;
-                            reportDirty(false);
-                            revisionRef.current = snap.revision;
-                            onUpdateSavedContent(snap.content, snap.revision);
-                            setCsvSourceMode(true);
-                          } catch (err) {
-                            if (!mountedRef.current) return;
-                            onStatusMessage(err instanceof Error ? err.message : String(err));
-                          }
-                        })();
+                        void enterCsvSourceEdit();
                       },
                     },
                   ]
@@ -826,8 +879,11 @@ export function SpaceViewEditorStage({
             mediaZoom={mediaZoom}
             location={location}
             effectiveLineSeq={effectiveLineSeq}
+            annotateOpen={annotateImageOpen}
+            onAnnotateOpenChange={setAnnotateImageOpen}
             onChangeMediaZoom={onChangeMediaZoom}
             onRefreshFiles={onRefreshFiles}
+            onStatusMessage={onStatusMessage}
             onAskAiInChat={onAskAiInChat}
           />
         )}

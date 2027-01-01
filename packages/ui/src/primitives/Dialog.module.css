@@ -93,6 +93,13 @@
     outline-offset: 2px;
   }
 
+  .floatingCloseBtn {
+    position: absolute;
+    top: var(--vl-space-3);
+    right: var(--vl-space-3);
+    z-index: var(--vl-z-above);
+  }
+
   .body {
     flex: 1;
     min-height: 0;

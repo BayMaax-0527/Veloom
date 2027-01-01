@@ -67,7 +67,8 @@ export const WATERFALL_PROFIT_CHART: FlexibleChartInput = {
   title: "2026 Q4 经营净利润增减桥（万元）",
   subtitle: "从 Q3 经营净利基数 310 万拆解至 Q4 经营净利 408 万",
   description: "新增 ARR (+142万) 与老客增购 (+48万) 覆盖云算力、渠道返点与 3.0 研发投入，净增 +98 万元。",
-  sourceNote: "数据来源：表格/云帆2026年度经营与试点数据看板.xlsx · 发布预算追踪",
+  sourceNote:
+    "数据来源：文档/云帆3.0企业版项目验收与复盘报告.docx · 第 1 章 & 演示/云帆2026复盘与2027路线图汇报.pptx · 第 7 页",
   definition: {
     type: "waterfall",
     xField: "item",
@@ -124,7 +125,7 @@ export const SHOWCASE_LEARNING_GUIDE_MD = `# 00 · 从这里开始学习 Veloom�
 | 指标项 | 2026 全年 / Q4 口径 | 对应源文件锚点 |
 | --- | --- | --- |
 | 全年总营收 | **4,830 万元**（Q4 1,680 万元） | [数据看板 · 经营总览](表格/云帆2026年度经营与试点数据看板.xlsx#sheet=经营总览&cell=B6) |
-| Q4 综合毛利率 | **73.4%**（全年均值 71.0%） | [验收与复盘报告 · 第 2 章](文档/云帆3.0企业版项目验收与复盘报告.docx#block=8) |
+| Q4 综合毛利率 | **73.4%**（全年均值 71.0%） | [验收与复盘报告 · 第 2 章](文档/云帆3.0企业版项目验收与复盘报告.docx#block=15) |
 | 企业版签约客户 | **112 家**（NDR 116%，NPS 58） | [年度汇报 PPT · 第 3 页](演示/云帆2026复盘与2027路线图汇报.pptx#slide=3) |
 | 云帆 3.0 计划发布日 | **2027-03-15**（预算 260 万元） | [产品白皮书 · 第 1 页](PDF/云帆3.0企业版产品白皮书与验收签核表.pdf#p1) |
 | 晨会预算复核结论 | 市场与渠道预留 15% 机动项 | [晨会逐字稿 · 00:01](交互与素材/晨会逐字稿.md#t=00:01) |
@@ -640,7 +641,7 @@ export const SHOWCASE_BUDGET_HTML = `<!doctype html>
     <h1>云帆 3.0 发布预算与 2027 ARR 试算器</h1>
     <p class="sub">纯本地离线交互页面 · 拖动滑块即可模拟 2027 预期 ARR 与发布投入产出比（ROI）</p>
     <section class="grid">
-      <div class="kpi"><span>2027 预测总 ARR</span><strong id="arrOut">7,808 万元</strong></div>
+      <div class="kpi"><span>2027 预测总 ARR</span><strong id="arrOut">7,830 万元</strong></div>
       <div class="kpi"><span>发布会总投入</span><strong id="budgetOut">260 万元</strong></div>
       <div class="kpi"><span>新增营收 / 发布预算 ROI</span><strong id="roiOut" class="ok">11.5x</strong></div>
     </section>
@@ -661,7 +662,7 @@ export const SHOWCASE_BUDGET_HTML = `<!doctype html>
       <input id="budget" type="range" min="180" max="360" step="10" value="260" />
     </div>
     <div class="bar"><i id="progressBar" style="width:100%"></i></div>
-    <p class="note" id="goalNote">已达到 2027 年度 7,800 万元营收目标（+8 万元安全垫）。</p>
+    <p class="note" id="goalNote">已达到 2027 年度 7,800 万元营收目标（+30 万元安全垫）。</p>
   </main>
   <script>
     const baseArr = 4830;
@@ -775,7 +776,8 @@ export const SHOWCASE_PILOT_CONFIG_JSON = JSON.stringify(
   2
 );
 
-export const SHOWCASE_TRANSCRIPT_MD = `# 云帆 3.0 发布筹备晨会逐字稿
+export const SHOWCASE_TRANSCRIPT_MD = `<!-- veloom-audio: 晨会纪要录音样例.wav -->
+# 云帆 3.0 发布筹备晨会逐字稿
 
 关联录音：[晨会纪要录音样例.wav](晨会纪要录音样例.wav)
 
@@ -849,7 +851,7 @@ export function summarizeLaunchBudget(lines: readonly BudgetLine[]): BudgetSumma
 
 export const SHOWCASE_CODE_TEST_TS = `import assert from "node:assert/strict";
 import test from "node:test";
-import { summarizeLaunchBudget } from "./BudgetCalc.js";
+import { summarizeLaunchBudget } from "./BudgetCalc.ts";
 
 test("summarizeLaunchBudget calculates Yunfan 3.0 budget totals accurately", () => {
   const res = summarizeLaunchBudget([

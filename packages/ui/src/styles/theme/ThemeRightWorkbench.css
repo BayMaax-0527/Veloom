@@ -30,7 +30,7 @@
 
 /* Clear macOS traffic lights + sidebar toggle + search + history arrows when fullscreen AND left sidebar collapsed */
 .vl-shell[data-rightbar-fullscreen="true"][data-sidebar-collapsed="true"] .rp-tabstrip {
-  padding-inline-start: 224px;
+  padding-inline-start: calc(var(--vl-traffic-light-inset) + 134px);
 }
 
 .rp-tabs-scroll {

@@ -408,6 +408,7 @@ export const EN_MINDMAP_SURFACE_CHARTS = {
   "ms.surface.mailSubject": "Subject",
   "ms.surface.mailBody": "Message",
   "ms.surface.trackReply": "Track reply",
+  "ms.surface.trackReplyRequiresLoomi": "Enable Loomi to register a reply follow-up reminder",
   "ms.surface.replyBy": "Reply by",
   "ms.surface.outboundBlocked": "Outbound mail is disabled for Loomi. You can copy the draft.",
   "ms.surface.copyInstead": "No sending account available. You can copy the draft.",

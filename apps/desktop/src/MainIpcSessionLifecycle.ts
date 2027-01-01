@@ -2,6 +2,7 @@ import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { extractProviderConfigState } from "@veloom/acp-gateway";
 import { assertAllowedSessionTarget } from "@veloom/shared/BlockedProviders.js";
+import { thoughtLevelsForModel } from "@veloom/shared/CoreTypes.js";
 import { isContainedPath } from "@veloom/shared/SecurityRules.js";
 import type { ProviderConfigState, ProviderId } from "@veloom/shared/Types.js";
 import { cleanupSessionCliScreenshots } from "./CliToolMediaStore.js";
@@ -99,6 +100,7 @@ export async function removeProjectWithTeardown(rt: MainRuntime, projectId: stri
       rt.webSearchGrants?.revokeSession(sess.id);
       rt.browserBridge?.clearSession(sess.id);
       rt.autoTitleEligibleSessions.delete(sess.id);
+      rt.cuaKillSwitchTrippedSessions?.delete(sess.id);
       clearSessionPrivacyTainted(rt, sess.id);
       bumpSessionRevision(rt, sess.id);
       await disposeSessionMcpPool(sess.id).catch(() => {});
@@ -138,6 +140,7 @@ export async function deleteSessionWithTeardown(rt: MainRuntime, sessionId: stri
     rt.webSearchGrants?.revokeSession(sessionId);
     rt.browserBridge?.clearSession(sessionId);
     rt.autoTitleEligibleSessions.delete(sessionId);
+    rt.cuaKillSwitchTrippedSessions?.delete(sessionId);
     clearSessionPrivacyTainted(rt, sessionId);
     await disposeSessionMcpPool(sessionId).catch(() => {});
     await cleanupSessionCliScreenshots(sess?.providerId, sessionId, {
@@ -355,6 +358,15 @@ export function updateSessionConfigWithPlanGuard(
           providerId: updatedSession.providerId,
           commands: config.commands ?? [],
         });
+      } else if (
+        patch.modelId !== undefined &&
+        patch.thoughtLevel === undefined &&
+        updatedSession.thoughtLevel
+      ) {
+        const nextLevels = thoughtLevelsForModel(config, patch.modelId);
+        if (!nextLevels.some((lvl) => lvl.value === updatedSession.thoughtLevel)) {
+          updatedSession = rt.db.updateSessionConfig(sessionId, { thoughtLevel: null });
+        }
       }
     } else {
       config = rt.providerConfigCache.scope(updatedSession.providerId, projectPath).state ?? null;

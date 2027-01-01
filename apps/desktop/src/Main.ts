@@ -1,24 +1,28 @@
 import { mkdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, type BrowserWindow, dialog, nativeTheme, powerMonitor } from "electron";
 import { ConfigStore } from "@veloom/config-store";
 import { resolveLocalePreference, setActiveLocale, t } from "@veloom/shared/I18nRuntime.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import { terminateAllActiveSofficeProcesses } from "@veloom/shared/SofficeRunner.js";
+import { canonicalPathsEqualSync, safeRelativeInsideRoot } from "@veloom/shared/WinFsHelpers.js";
+import { app, type BrowserWindow, dialog, nativeTheme, powerMonitor } from "electron";
 import { scheduleStartupProviderLaunchScan } from "./AcpProviderLaunchSync.js";
+import { resetAfterSystemResume, startAcpIdlePoolTimer } from "./AcpSessionPool.js";
+import { createBrowserBridge, registerBrowserBridgeIpc } from "./BrowserBridgeIpc.js";
 import { pruneExpiredCliScreenshots } from "./CliToolMediaStore.js";
 import { installMainProcessCrashGuards } from "./CrashGuard.js";
 import { quarantineCorruptedDatabase, VeloomDatabase } from "./Database.js";
-import { resetAfterSystemResume, startAcpIdlePoolTimer } from "./AcpSessionPool.js";
-import { DesktopLoom } from "./DesktopLoom.js";
+import { writeStartupRecoveryNotice } from "./DatabaseSchema.js";
 import {
   LocalCliSocketServer,
   parseVeloomDeepLink,
   type VeloomDeepLinkAction,
 } from "./DeepLinkAndLocalCli.js";
-import { warmLoginShellEnvSnapshot } from "./LoginShellEnv.js";
+import { DesktopLoom } from "./DesktopLoom.js";
 import { LIBREOFFICE_PLUGIN_ID, syncLibreOfficePluginPreference } from "./LibreOfficeRuntime.js";
-import { applySqliteWalHygiene } from "./StorageHygiene.js";
+import { warmLoginShellEnvSnapshot } from "./LoginShellEnv.js";
+import { registerLoomiPopup, toggleLoomiPopup } from "./LoomiPopup.js";
 import { registerCliAgentIpc } from "./MainIpcCliAgents.js";
 import { registerCoreIpc } from "./MainIpcCore.js";
 import { registerLoomSchedulesIpc } from "./MainIpcLoomSchedules.js";
@@ -32,6 +36,7 @@ import {
   createElectronSecretCodec,
   createMainRuntime,
   electronFetch,
+  type MainRuntime,
   readDraftsFromDisk,
   sendEvent,
   setLoomiShortcutHandler,
@@ -40,10 +45,12 @@ import {
   unregisterGlobalShortcuts,
 } from "./MainRuntime.js";
 import { runScheduledTask } from "./MainScheduledRuns.js";
+import { drainAllActiveTurns, setRuntimeQuiescing } from "./MainTurnHelpers.js";
 import {
   createWindow,
   ensureTray,
   headlessSmoke,
+  installApplicationMenu,
   registerMediaProtocol,
   sendAppNavigate,
   showMainWindow,
@@ -51,6 +58,7 @@ import {
 } from "./MainWindow.js";
 import { registerVeloomMediaSchemePrivileges } from "./MediaSession.js";
 import { refreshRemoteMcpGrant } from "./PluginAuthWindow.js";
+import { createPortableRuntimeService, registerPortableRuntimeIpc } from "./PortableRuntimeIpc.js";
 import { TaskScheduler } from "./Scheduler.js";
 import { flushCoalescedRendererEvents } from "./SecureIpcPush.js";
 import {
@@ -59,14 +67,11 @@ import {
   registerSettingsSystemIpc,
   startSettingsMaintenanceLoop,
 } from "./SettingsSystemIpc.js";
-import { drainAllActiveTurns, setRuntimeQuiescing } from "./MainTurnHelpers.js";
 import { createSpeechService, registerSpeechIpc } from "./SpeechIpc.js";
-import { createBrowserBridge, registerBrowserBridgeIpc } from "./BrowserBridgeIpc.js";
-import { createPortableRuntimeService, registerPortableRuntimeIpc } from "./PortableRuntimeIpc.js";
-import { flushVeloomLogger, initVeloomLogger, veloomLogger } from "./VeloomLogger.js";
+import { applySqliteWalHygiene } from "./StorageHygiene.js";
 import { registerSurfaceIpc } from "./SurfaceIpc.js";
-import { registerLoomiPopup, toggleLoomiPopup } from "./LoomiPopup.js";
 import { applyDevUserDataIsolation } from "./UserDataIsolation.js";
+import { flushVeloomLogger, initVeloomLogger, veloomLogger } from "./VeloomLogger.js";
 import { WorkbenchWindowHub } from "./WorkbenchWindowHub.js";
 import { registerWorkbenchWindowIpc } from "./WorkbenchWindowIpc.js";
 
@@ -75,10 +80,9 @@ applyDevUserDataIsolation(app, process.argv, process.env);
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const appRoot = resolve(currentDir, "../..");
-const rt = createMainRuntime(appRoot);
-let stopBackgroundLoops: (() => void) | undefined;
-installMainProcessCrashGuards(rt);
 const serviceFlag = "--veloom-loom-service";
+let rt!: MainRuntime;
+let stopBackgroundLoops: (() => void) | undefined;
 let service = process.argv.includes(serviceFlag);
 let shutdownFromOS = false;
 let ready: Promise<void>;
@@ -96,7 +100,16 @@ function dispatchDeepLinkAction(action: VeloomDeepLinkAction) {
     return;
   }
   if (action.type === "file") {
-    sendAppNavigate(rt, { tab: "space", filePath: action.path });
+    const projects = rt.db?.listProjects?.() ?? [];
+    const owner = projects.find(
+      (p) =>
+        canonicalPathsEqualSync(p.path, action.path) || safeRelativeInsideRoot(p.path, action.path) !== null
+    );
+    sendAppNavigate(rt, {
+      tab: "space",
+      filePath: action.path,
+      ...(owner ? { projectId: owner.id } : {}),
+    });
     return;
   }
   const projectKey = action.project;
@@ -143,6 +156,11 @@ function registerIpcHandlers(): void {
 const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) app.quit();
 else {
+  if (process.platform === "win32" && typeof app.setAppUserModelId === "function") {
+    app.setAppUserModelId("com.veloom.desktop");
+  }
+  rt = createMainRuntime(appRoot);
+  installMainProcessCrashGuards(rt);
   if (app.isPackaged && process.env.VELOOM_SMOKE_TEST !== "1") {
     try {
       app.setAsDefaultProtocolClient("veloom");
@@ -188,6 +206,18 @@ async function start() {
     const msg = dbErr instanceof Error ? dbErr.message : String(dbErr);
     if (/integrity|完整性|malformed|corrupt|not a database/i.test(msg)) {
       const quarantined = quarantineCorruptedDatabase(rt.dbPath);
+      try {
+        writeStartupRecoveryNotice(rt.dataDir, {
+          kind: "db_corrupted_quarantined",
+          dbPath: rt.dbPath,
+          quarantinedPath: quarantined,
+          backupDir: join(rt.dataDir, "backups", "migrations"),
+          error: msg,
+          occurredAt: new Date().toISOString(),
+        });
+      } catch (noticeErr) {
+        veloomLogger.warn("db-integrity", "写入启动恢复提示失败", { error: noticeErr });
+      }
       veloomLogger.error("db-integrity", "主库损坏，已自动隔离并重建空白库", { quarantined, error: msg });
       rt.db = new VeloomDatabase(rt.dbPath);
     } else {
@@ -324,6 +354,7 @@ async function openInteractive(loomStartPromise?: Promise<unknown>) {
   });
   registerMediaProtocol(rt);
   registerIpcHandlers();
+  installApplicationMenu();
   createWindow(rt);
   let smokeCspViolations = 0;
   let smokeLoadPromise: Promise<void> | null = null;
@@ -537,17 +568,22 @@ app.on("window-all-closed", () => {
 });
 
 app.on("before-quit", (event) => {
-  if (!primaryInstance || rt.shutdownComplete) return;
+  if (!primaryInstance || !rt || rt.shutdownComplete) return;
   event.preventDefault();
   if (rt.shutdown) return;
-  rt.shutdown = saveBeforeQuit().then((saved) => {
-    if (saved) {
-      rt.isQuitting = true;
-      return shutDown();
-    }
-    rt.isQuitting = false;
-    rt.shutdown = null;
-  });
+  rt.quittingPromptActive = true;
+  rt.shutdown = saveBeforeQuit()
+    .finally(() => {
+      rt.quittingPromptActive = false;
+    })
+    .then((saved) => {
+      if (saved) {
+        rt.isQuitting = true;
+        return shutDown();
+      }
+      rt.isQuitting = false;
+      rt.shutdown = null;
+    });
 });
 
 async function withQuitTimeout<T>(work: Promise<T>, label: string, ms = 4000): Promise<T> {
@@ -601,41 +637,57 @@ async function saveBeforeQuit(): Promise<boolean> {
     }
   }
 
-  let failedWin: BrowserWindow | null = null;
-  let errorMessage: string | undefined;
+  let firstFailedWin: BrowserWindow | null = null;
+  const errorMessages: string[] = [];
   for (const win of targetWindows) {
     const result = await flushWindowDraftsBeforeQuit(win);
     if (!result.ok) {
-      failedWin = win;
-      errorMessage = result.errorMessage;
-      break;
+      if (!firstFailedWin) firstFailedWin = win;
+      if (result.errorMessage) errorMessages.push(result.errorMessage);
     }
   }
-  if (!failedWin) return true;
+  const activeTurnCount = rt.activeTurns?.size ?? 0;
+  const pendingApprovalCount = (rt.pendingPermissions?.size ?? 0) + (rt.pendingElicitations?.size ?? 0);
+  const hasActiveWork =
+    !shutdownFromOS &&
+    !headlessSmoke() &&
+    process.env.VELOOM_SMOKE_TEST !== "1" &&
+    (activeTurnCount > 0 || pendingApprovalCount > 0);
+  if (!firstFailedWin && !hasActiveWork) return true;
 
   for (const win of disabledWindows) {
     if (!win.isDestroyed()) win.setEnabled(true);
   }
 
-  if (failedWin === rt.mainWindow) {
+  const targetDialogWin = firstFailedWin ?? rt.mainWindow;
+  if (targetDialogWin === rt.mainWindow) {
     showMainWindow(rt, { force: true });
-  } else if (!headlessSmoke() && !failedWin.isDestroyed()) {
-    if (failedWin.isMinimized()) failedWin.restore();
-    failedWin.show();
-    failedWin.focus();
+  } else if (targetDialogWin && !headlessSmoke() && !targetDialogWin.isDestroyed()) {
+    if (targetDialogWin.isMinimized()) targetDialogWin.restore();
+    targetDialogWin.show();
+    targetDialogWin.focus();
   }
 
-  const dialogParent = !failedWin.isDestroyed()
-    ? failedWin
-    : rt.mainWindow && !rt.mainWindow.isDestroyed()
-      ? rt.mainWindow
-      : null;
+  const dialogParent =
+    targetDialogWin && !targetDialogWin.isDestroyed()
+      ? targetDialogWin
+      : rt.mainWindow && !rt.mainWindow.isDestroyed()
+        ? rt.mainWindow
+        : null;
   if (dialogParent) {
+    const detailParts: string[] = [];
+    if (errorMessages.length > 0) detailParts.push(errorMessages.join("\n"));
+    else if (firstFailedWin) detailParts.push(t("quit.unsavedDetail"));
+    if (hasActiveWork) {
+      detailParts.push(
+        `当前仍有 ${activeTurnCount} 个进行中的对话任务、${pendingApprovalCount} 个待处理审批，强制退出将中止它们。`
+      );
+    }
     const { response } = await dialog
       .showMessageBox(dialogParent, {
         type: "warning",
         message: t("quit.unsavedTitle"),
-        detail: errorMessage ?? t("quit.unsavedDetail"),
+        detail: detailParts.join("\n\n") || t("quit.unsavedDetail"),
         buttons: [t("quit.backToEdit"), t("quit.quitAnyway")],
         defaultId: 0,
         cancelId: 0,
@@ -666,6 +718,7 @@ async function shutDown(): Promise<void> {
     rt.speechService?.dispose();
     rt.portableRuntimeService?.dispose();
     rt.browserBridge?.dispose();
+    rt.abortAutoUpdater?.();
     rt.pluginAuthManager?.dispose();
     rt.cliAgentInstaller.disposeAll();
     rt.terminalManager.disposeAll();
@@ -676,6 +729,11 @@ async function shutDown(): Promise<void> {
     const disposeSidechats = rt.sidechatService
       ? settle(rt.sidechatService.disposeAll(), "关闭侧边问答 ACP 会话")
       : Promise.resolve();
+    // Flush persisted subagent/team state BEFORE disposing subagents so clean quit
+    // keeps completed/interrupted summaries instead of overwriting with an empty list.
+    if (rt.flushAgentRuntimeState) {
+      await settle(rt.flushAgentRuntimeState(), "刷新子代理与协作看板持久化状态", 2000);
+    }
     const disposeSubagents = rt.subagents
       ? settle(rt.subagents.disposeAll(), "关闭子代理 ACP 会话")
       : Promise.resolve();
@@ -712,12 +770,10 @@ async function shutDown(): Promise<void> {
         import("./SessionMcpPool.js").then((m) => m.disposeAllSessionMcpPools()),
         import("./LocalHtmlPreviewServer.js").then((m) => m.closeLocalHtmlPreviewServer()),
         import("./WorkspaceCatalogDb.js").then((m) => m.closeAllWorkspaceCatalogDbs()),
+        terminateAllActiveSofficeProcesses(),
       ]),
-      "关闭会话 MCP 连接池、本地预览与工作区目录索引"
+      "关闭会话 MCP 连接池、本地预览、工作区目录索引与 Office 转换进程"
     );
-    const flushAgentState = rt.flushAgentRuntimeState
-      ? settle(rt.flushAgentRuntimeState(), "刷新子代理与协作看板持久化状态", 2000)
-      : Promise.resolve();
     const closeCuaBridge = settle(
       Promise.all([
         import("./ComputerUseApprovalBridge.js").then((m) => m.closeComputerUseApprovalBridge(rt)),
@@ -745,7 +801,6 @@ async function shutDown(): Promise<void> {
       disposeSidechats,
       disposeSubagents,
       disposePools,
-      flushAgentState,
       closeCuaBridge,
       disposeAuth,
       stopLocalCli,
@@ -766,7 +821,18 @@ async function shutDown(): Promise<void> {
   }
   veloomLogger.info("lifecycle", "Veloom 主进程完成清理并退出", { continueAfterQuit, shutdownFromOS });
   await settle(flushVeloomLogger(), "刷新运行日志", 1500);
-  if (continueAfterQuit && !shutdownFromOS) {
+  if (rt.restartRequested && !shutdownFromOS) {
+    const root = app.getPath("userData");
+    const dataArgs = process.argv.some((a) => a.startsWith("--user-data-dir="))
+      ? ["--user-data-dir=" + root]
+      : [];
+    const args = [...(app.isPackaged ? [] : [appRoot]), ...dataArgs];
+    try {
+      app.relaunch({ args });
+    } catch (err) {
+      veloomLogger.error("lifecycle", "无法重启 Veloom", { error: err });
+    }
+  } else if (continueAfterQuit && !shutdownFromOS) {
     // Preserve the data root, never forward inspector ports, URLs, user commands or development flags.
     const root = app.getPath("userData");
     const dataArgs = process.argv.some((a) => a.startsWith("--user-data-dir="))

@@ -6,6 +6,7 @@ import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { ComputerUsePanel } from "./ComputerUsePanel.js";
+import { confirmAction } from "./ConfirmDialog.js";
 
 const DEFAULT_SHELL_ALLOW = [
   "ls *",
@@ -126,7 +127,16 @@ function RuleTagEditor({
             type="button"
             className="vl-modal-text-btn"
             disabled={disabled}
-            onClick={onReset}
+            onClick={() => {
+              void confirmAction({
+                title: t("sc.sec.resetConfirmTitle"),
+                description: t("sc.sec.resetConfirmDesc"),
+                confirmLabel: t("sc.sec.resetDefaults"),
+                tone: "danger",
+              }).then((ok) => {
+                if (ok) onReset();
+              });
+            }}
             data-tooltip={t("sc.sec.resetDefaultsTooltip")}
           >
             <RotateCcw size={12} />
@@ -216,7 +226,7 @@ export function SettingsSecuritySection({
         <h2>{t("settings.section.security")}</h2>
       </header>
 
-      <section className="vl-settings-section">
+      <section className="vl-settings-section" data-setting-id="security-presets">
         <header>
           <h3>{t("settings.security.coreGroup")}</h3>
           <p className="vl-settings-section-note">{t("sc.sec.coreNote")}</p>
@@ -321,7 +331,7 @@ export function SettingsSecuritySection({
           <h3>{t("settings.security.advancedGroup")}</h3>
         </header>
         <div className="vl-settings-list">
-          <details className="vl-settings-disclosure">
+          <details className="vl-settings-disclosure" data-setting-id="security-shell">
             <summary>
               <div className="vl-disclosure-summary-copy">
                 <span className="vl-setting-label">{t("sc.sec.shellRulesTitle")}</span>
@@ -399,7 +409,7 @@ export function SettingsSecuritySection({
             </div>
           </details>
 
-          <details className="vl-settings-disclosure">
+          <details className="vl-settings-disclosure" data-setting-id="security-mcp">
             <summary>
               <div className="vl-disclosure-summary-copy">
                 <span className="vl-setting-label">{t("sc.sec.trustedDirsTitle")}</span>
@@ -465,7 +475,9 @@ export function SettingsSecuritySection({
           )}
         </div>
       </section>
-      <ComputerUsePanel mode="security" />
+      <div data-setting-id="security-computer-use">
+        <ComputerUsePanel mode="security" />
+      </div>
     </div>
   );
 }

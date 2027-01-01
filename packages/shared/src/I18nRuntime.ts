@@ -97,12 +97,11 @@ export function translateKey(
 ): string {
   const locale = localeOverride ?? activeLocale;
   const table = dynamicCatalogs[locale] ?? dynamicCatalogs["zh-CN"];
-  let template: string = table[key] ?? dynamicCatalogs["zh-CN"][key] ?? key;
+  const template: string = table[key] ?? dynamicCatalogs["zh-CN"][key] ?? key;
   if (!params) return template;
-  for (const [paramKey, rawVal] of Object.entries(params)) {
-    template = template.replaceAll(`{${paramKey}}`, String(rawVal));
-  }
-  return template;
+  return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, paramKey: string) =>
+    Object.hasOwn(params, paramKey) ? String(params[paramKey]) : match
+  );
 }
 
 export function t(

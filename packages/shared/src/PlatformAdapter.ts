@@ -109,7 +109,7 @@ export function createPlatformAdapter(
     },
 
     defaultShell(): string {
-      if (isWindows) return env.COMSPEC || "powershell.exe";
+      if (isWindows) return env.ComSpec || env.COMSPEC || "powershell.exe";
       if (isMac) return env.SHELL || "/bin/zsh";
       return env.SHELL || "/bin/bash";
     },

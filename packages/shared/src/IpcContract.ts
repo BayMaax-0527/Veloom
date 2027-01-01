@@ -188,6 +188,25 @@ export interface VeloomInvokeContractMap {
   "veloom:updater:getStatus": FnContract<NonNullable<VeloomApi["settings"]["getUpdaterStatus"]>>;
   "veloom:updater:check": FnContract<NonNullable<VeloomApi["settings"]["checkForUpdates"]>>;
   "veloom:updater:download": FnContract<NonNullable<VeloomApi["settings"]["downloadUpdate"]>>;
+  "veloom:settings:getStartupRecoveryNotice": {
+    args: [];
+    result: {
+      kind: "db_corrupted_quarantined";
+      dbPath: string;
+      quarantinedPath: string | null;
+      backupDir: string;
+      error: string;
+      occurredAt: string;
+    } | null;
+  };
+  "veloom:settings:dismissStartupRecoveryNotice": {
+    args: [];
+    result: { ok: boolean };
+  };
+  "veloom:lifecycle:rendererReady": {
+    args: [];
+    result: { ok: boolean };
+  };
   "veloom:ext:openPluginAuthWindow": FnContract<VeloomApi["extensions"]["openPluginAuthWindow"]>;
   "veloom:ext:importLocalCliTokenToMcp": FnContract<VeloomApi["extensions"]["importLocalCliTokenToMcp"]>;
   "veloom:ext:startMailOAuthLogin": FnContract<VeloomApi["extensions"]["startMailOAuthLogin"]>;

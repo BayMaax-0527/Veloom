@@ -131,7 +131,7 @@
   margin-left: 8px;
   margin-right: 8px;
   font-size: var(--vl-text-xs);
-  color: var(--vl-caption);
+  color: var(--vl-muted);
   font-variant-numeric: tabular-nums;
 }
 

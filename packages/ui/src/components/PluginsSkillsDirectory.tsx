@@ -18,6 +18,7 @@ import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
+import { confirmAction } from "./ConfirmDialog.js";
 import { PersonalSkillEditorModal } from "./PersonalSkillEditorModal.js";
 import modalStyles from "./PersonalSkillEditorModal.module.css";
 import type { InstalledPluginEntry } from "./PluginsSidebar.js";
@@ -607,19 +608,27 @@ export function PluginsSkillsDirectory({
                 disabled={busyKeys.has(`ps-trash:${skill.managedPersonal.id}`)}
                 onClick={() => {
                   const target = skill.managedPersonal!;
-                  void runAction(`ps-trash:${target.id}`, async () => {
-                    const res = await getVeloomClient().extensions.removePersonalSkill?.(target.id);
-                    if (res?.ok) {
-                      await refreshManagedPersonal();
-                      await onReloadExtensions();
-                      showNotice(
-                        t(isTable ? "pc.references.trashedNotice" : "pc.skills.trashedNotice", {
-                          name: target.name,
-                        })
-                      );
-                    } else if (res?.error) {
-                      showNotice(res.error, "error");
-                    }
+                  void confirmAction({
+                    title: t("pc.skills.deleteConfirmTitle", { name: target.name }),
+                    description: t("pc.skills.deleteConfirmDesc"),
+                    confirmLabel: t("pc.common.delete"),
+                    tone: "danger",
+                  }).then((ok) => {
+                    if (!ok) return;
+                    void runAction(`ps-trash:${target.id}`, async () => {
+                      const res = await getVeloomClient().extensions.removePersonalSkill?.(target.id);
+                      if (res?.ok) {
+                        await refreshManagedPersonal();
+                        await onReloadExtensions();
+                        showNotice(
+                          t(isTable ? "pc.references.trashedNotice" : "pc.skills.trashedNotice", {
+                            name: target.name,
+                          })
+                        );
+                      } else if (res?.error) {
+                        showNotice(res.error, "error");
+                      }
+                    });
                   });
                 }}
               >

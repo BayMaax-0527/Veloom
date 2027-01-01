@@ -1,16 +1,16 @@
 import type { Dirent } from "node:fs";
-import { readFile, readdir, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import type { ApiToolExecResult } from "@veloom/acp-gateway";
 import {
+  type DocumentScope,
   documentIdentity,
   resolveAuthorizedReadTarget,
-  type DocumentScope,
 } from "@veloom/shared/DocumentReader.js";
 import { formatNumberedFileSlice } from "@veloom/shared/OutputWindowing.js";
 import { readEditableText, resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { detectCloudPlaceholder } from "./CloudPlaceholderGuard.js";
-import { isProtectedSensitiveFile } from "./SecurityRules.js";
+import { checkBlockedProjectTarget, isPrunedSensitiveDir } from "./WorkspaceToolsWriteOps.js";
 
 interface GitignoreRule {
   negated: boolean;
@@ -162,6 +162,7 @@ export interface GlobProjectFilesOptions {
   subdir?: string;
   maxResults?: number;
   includeHidden?: boolean;
+  dataDir?: string | null;
   protectedFilePatterns?: string[];
   signal?: AbortSignal;
 }
@@ -210,11 +211,21 @@ export async function globProjectFiles(
       const relPosix = relative(projectRoot, fullPath).split(sep).join("/");
       if (matcher.isIgnored(relPosix, entry.isDirectory())) continue;
       if (entry.isDirectory()) {
+        if (isPrunedSensitiveDir(fullPath, projectRoot, options.dataDir)) continue;
         await walk(fullPath, depth + 1);
       } else if (entry.isFile()) {
         scanned += 1;
         if (!regex.test(relPosix)) continue;
-        if (isProtectedSensitiveFile(relPosix, options.protectedFilePatterns).protected) continue;
+        if (
+          checkBlockedProjectTarget({
+            targetPath: fullPath,
+            projectRoot,
+            dataDir: options.dataDir,
+            protectedFilePatterns: options.protectedFilePatterns,
+          }).blocked
+        ) {
+          continue;
+        }
         try {
           const info = await stat(fullPath);
           matches.push({ path: relPosix, size: info.size, mtimeMs: Math.round(info.mtimeMs) });
@@ -333,13 +344,14 @@ export async function executeReadProjectFileTool(
 export async function executeGlobProjectFilesTool(
   projectRoot: string,
   args: Record<string, unknown>,
-  options?: { protectedFilePatterns?: string[]; signal?: AbortSignal }
+  options?: { dataDir?: string | null; protectedFilePatterns?: string[]; signal?: AbortSignal }
 ): Promise<ApiToolExecResult> {
   const res = await globProjectFiles(projectRoot, {
     pattern: String(args.pattern ?? "*"),
     subdir: typeof args.subdir === "string" ? args.subdir : undefined,
     maxResults: typeof args.maxResults === "number" ? args.maxResults : undefined,
     includeHidden: Boolean(args.includeHidden),
+    dataDir: options?.dataDir,
     protectedFilePatterns: options?.protectedFilePatterns,
     signal: options?.signal,
   });

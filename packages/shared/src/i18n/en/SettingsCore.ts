@@ -212,6 +212,9 @@ export const EN_SETTINGS_CORE = {
     "On-demand (~{size}) · bundles duckdb, pandas, openpyxl, pdfplumber, pillow & matplotlib for large spreadsheets, complex PDF tables, and batch image tasks",
   "sc.net.pyEnable": "Enable",
   "sc.net.pyUninstall": "Uninstall",
+  "sc.net.pyUninstallConfirmTitle": "Uninstall portable Python runtime?",
+  "sc.net.pyUninstallConfirmDesc":
+    "This moves the downloaded ~165 MB portable runtime to Trash. You will need to re-download it later if needed.",
   "sc.net.pyInstallOk": "Portable Python runtime installed and verified",
   "sc.net.pyInstallCanceled": "Portable runtime download canceled",
   "sc.net.pyInstallFailed": "Failed to install portable runtime",
@@ -250,6 +253,8 @@ export const EN_SETTINGS_CORE = {
   "sc.sec.removeRule": "Remove rule {rule}",
   "sc.sec.resetDefaultsTooltip": "Restore default rules",
   "sc.sec.resetDefaults": "Reset",
+  "sc.sec.resetConfirmTitle": "Reset rules to defaults?",
+  "sc.sec.resetConfirmDesc": "This overwrites your current custom rule list with the built-in defaults.",
   "sc.sec.pickTrustedDir": "Select an external folder for read-only AI access",
   "sc.sec.trustedDirExists": "This folder is already trusted",
   "sc.sec.trustedDirAdded": "Added trusted read-only external folder",
@@ -351,6 +356,8 @@ export const EN_SETTINGS_CORE = {
   "sc.ws.saveKey": "Save Key",
   "sc.ws.clearKeyAria": "Clear {label} API key",
   "sc.ws.clearKeyTitle": "Clear saved key",
+  "sc.ws.clearKeyConfirmTitle": "Clear saved API key for “{label}”?",
+  "sc.ws.clearKeyConfirmDesc": "This search provider will stop working until you enter a new API key.",
   "sc.ws.keyClearedNotice": "Cleared {label} API key",
   "sc.ws.searxngUrlAria": "SearXNG endpoint URL",
   "sc.ws.searxngSaved": "Saved and enabled SearXNG URL",
@@ -361,8 +368,8 @@ export const EN_SETTINGS_CORE = {
   "sc.ws.saveId": "Save ID",
   "sc.ws.testBtn": "Test Search",
   "sc.ws.fixedQuery": "Fixed test query: {query}",
-  "sc.ws.testPass": "Passed ({ms}ms · {count} results)",
-  "sc.ws.testPassSample": "Passed ({ms}ms · {count} results · Sample: {sample})",
+  "sc.ws.testPass": "Passed ({ms}ms · {count} result(s))",
+  "sc.ws.testPassSample": "Passed ({ms}ms · {count} result(s) · Sample: {sample})",
   "sc.ws.testFail": "Test failed",
 
   // SettingsChatAgentSection
@@ -405,6 +412,9 @@ export const EN_SETTINGS_CORE = {
   "sc.chat.presetAppliedNotice": "Applied “{label}” global instruction preset",
   "sc.chat.instClearedNotice": "Cleared global custom instructions",
   "sc.chat.clear": "Clear",
+  "sc.chat.overwriteInstTitle": "Replace custom instructions with preset?",
+  "sc.chat.clearInstTitle": "Clear custom instructions?",
+  "sc.chat.overwriteInstDesc": "Your current custom instructions will be replaced and saved immediately.",
   "sc.chat.instPlaceholder":
     "e.g. Lead with conclusions; format weekly reports and proposals as Background / Conclusion / Action Items…",
   "sc.chat.instCharCount": "{count} / 6000 chars",
@@ -451,7 +461,7 @@ export const EN_SETTINGS_CORE = {
   "sc.data.chooseProject": "Select Project",
   "sc.data.dataDirLabel": "App Data Folder",
   "sc.data.dataDirFallback": "Local user data directory",
-  "sc.data.openInFinder": "Reveal in Finder",
+  "sc.data.openInFinder": "Reveal in File Manager",
   "sc.data.backupHeading": "Backup & Lossless Restore",
   "sc.data.backupNote":
     "Project folders live independently of the app and are never deleted on uninstall. Back up the app database and memory to any external or project folder for lossless restore after reinstalling.",
@@ -532,6 +542,9 @@ export const EN_SETTINGS_CORE = {
     "Single-project backup (original path: {path}). Keep as-is on the same machine or pick another folder.",
   "sc.data.restorePickTargetFolder": "Choose Target Folder",
   "sc.data.restoreConfirmBtn": "Start Restore",
+  "sc.data.restoreConfirmTitle": "Restore from this backup?",
+  "sc.data.restoreConfirmDesc":
+    "Restoring will immediately stop all active conversations and terminals, close detached workbench windows, and overwrite the current database, Loomi records, and preferences with this snapshot.",
   "sc.data.restoreMissingProjectsTitle":
     "These restored project folders were not found on disk—rebind them with one click (all chats & memory are intact):",
   "sc.data.restoreCredentialsTitle": "Services requiring keys or re-authorization:",
@@ -555,7 +568,8 @@ export const EN_SETTINGS_CORE = {
     "Enabled by default as a last line of defense for cloud models: routes sensitive PII, protected paths, or local-only sources to your privacy model and applies reversible local masking before external calls. Turn off if you exclusively use local or private enterprise models to route everything through your regular model.",
   "sc.chat.privacyEngineLabel": "Privacy Model Engine",
   "sc.chat.privacyEngineDesc":
-    "Pick a local, enterprise server, or any API / ACP model. Loomi inherits this by default and can override it.",
+    "Pick a local, enterprise server, or Direct API model (cloud ACP CLIs are blocked because their native tools bypass the local masking shield). Loomi inherits this by default and can override it.",
+  "sc.chat.statusCloudAcpUnsafe": " · External CLI unshielded",
   "sc.chat.privacyEngineNone": "Not set (apply reversible local masking on external models)",
   "sc.chat.privacyModelLabel": "Privacy Model",
   "sc.chat.privacyThoughtLabel": "Privacy Model Reasoning Effort",

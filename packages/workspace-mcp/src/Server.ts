@@ -1,5 +1,5 @@
 import { lstat, readFile } from "node:fs/promises";
-import { basename, dirname, extname, join, relative } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { CanvasDraftRecord } from "@veloom/shared";
@@ -28,7 +28,11 @@ import {
 import { editDocxInPlace, editPptxInPlace, editXlsxInPlace } from "@veloom/shared/OfficeInPlaceEditor.js";
 import type { OfficeWrite } from "@veloom/shared/OfficeXmlHelpers.js";
 import { createUniqueProjectFile, resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
-import { isProtectedSensitiveFile } from "@veloom/shared/SecurityRules.js";
+import {
+  isBlockedSensitiveHostPath,
+  isContainedPath,
+  isProtectedSensitiveFile,
+} from "@veloom/shared/SecurityRules.js";
 import { resolveGeneratedDeliverableRelPath } from "@veloom/shared/SpaceInbox.js";
 import { writeStateJson } from "@veloom/shared/StateFiles.js";
 import { z } from "zod";
@@ -39,6 +43,7 @@ import {
 } from "./HostToolsRegistration.js";
 import { OFFICE_EDIT_DRAFT_SCHEMA_FIELDS, runWorkspaceOfficeEdit } from "./OfficeEditDraftHelper.js";
 import { notifyOfficeFileWritten, requestOfficeWriteApproval } from "./OfficeWriteApproval.js";
+import { guardWorkspaceDocumentResult, guardWorkspaceTextOutput } from "./PrivacyOutputGuard.js";
 
 const stateFile = process.env.VELOOM_MCP_STATE_FILE;
 const draftsDir = process.env.VELOOM_DRAFTS_DIR;
@@ -61,6 +66,8 @@ const trustedExternalReadDirs: string[] = (() => {
 const liveGrantSchema = z.object({
   turnId: z.string().optional(),
   documentScratchDir: z.string().min(1).optional(),
+  privacyShield: z.boolean().optional(),
+  blockRawCloudImages: z.boolean().optional(),
   paths: z.array(z.string().min(1)),
   scopes: z
     .record(
@@ -123,6 +130,17 @@ const protectedPatterns: string[] = (() => {
 })();
 
 function assertNotProtectedMcpTarget(targetPath: string): void {
+  const abs = projectRoot && !isAbsolute(targetPath) ? resolve(projectRoot, targetPath) : targetPath;
+  const rRoot = projectRoot ? resolve(projectRoot) : "";
+  const rData = dataDir ? resolve(dataDir) : "";
+  const allowed = rRoot && rData && rRoot !== rData && isContainedPath(rRoot, rData) ? [rRoot] : [];
+  const host = isBlockedSensitiveHostPath({
+    realTargetPath: abs,
+    dataDir,
+    allowedDataSubdirs: allowed,
+    protectedFilePatterns: protectedPatterns,
+  });
+  if (host.blocked) throw new Error(`拒绝访问或修改受保护敏感文件（${host.reason}）`);
   const check = isProtectedSensitiveFile(targetPath, protectedPatterns);
   if (check.protected) {
     throw new Error(`拒绝访问或修改受保护敏感文件（命中规则「${check.matchedRule}」）`);
@@ -183,16 +201,7 @@ if (projectRoot && (!rawPhase || rawPhase === "chat_read")) {
       });
       if (rawBefore !== JSON.stringify(await readRawAuthorizedChatPaths()))
         throw new Error("本轮附件授权已变化");
-      return {
-        content: [
-          { type: "text" as const, text: res.outputText },
-          ...res.images.map((img) => ({
-            type: "image" as const,
-            mimeType: img.mimeType,
-            data: img.dataBase64,
-          })),
-        ],
-      };
+      return guardWorkspaceDocumentResult(res, grant);
     }
   );
 }
@@ -214,14 +223,9 @@ if (canvasFile) {
     },
     async () => {
       await assertNoBranchRestriction();
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify({ workspace: workspaceName, activeCanvas: await activeCanvas() }),
-          },
-        ],
-      };
+      const grant = await readLiveAuthorizedChatPaths().catch(() => undefined);
+      const text = JSON.stringify({ workspace: workspaceName, activeCanvas: await activeCanvas() });
+      return { content: [{ type: "text", text: guardWorkspaceTextOutput(text, grant) }] };
     }
   );
 }
@@ -330,6 +334,8 @@ if (projectRoot && (draftsDir || stateFile)) {
 }
 
 const officeMode = process.env.VELOOM_OFFICE_WRITE_MODE;
+const defaultOfficeDraftMode =
+  process.env.VELOOM_OFFICE_DEFAULT_DRAFT_MODE === "apply" || officeMode === "task" ? "apply" : "propose";
 const approvalEndpoint = process.env.VELOOM_OFFICE_APPROVAL_SOCKET;
 const loomMode = process.env.VELOOM_LOOM_TOOLS;
 if (approvalEndpoint && projectRoot && !rawPhase && (loomMode === "read" || loomMode === "chat")) {
@@ -438,7 +444,12 @@ if (projectRoot && canOfferOfficeTools()) {
     const buf = await generate();
     const path = await createUniqueProjectFile(projectRoot, absPath, buf);
     if (approvalEndpoint) await notifyOfficeFileWritten(approvalEndpoint, path);
-    return { ok: true, path, relativePath: relative(projectRoot, path), bytes: buf.byteLength };
+    return {
+      ok: true,
+      path,
+      relativePath: relative(projectRoot, path).replaceAll("\\", "/"),
+      bytes: buf.byteLength,
+    };
   };
 
   server.registerTool(
@@ -619,7 +630,7 @@ if (projectRoot && canOfferOfficeTools()) {
         tool: "veloom_edit_xlsx",
         path: input.path,
         ops: input.ops as unknown as XlsxEditOp[],
-        mode: input.mode ?? (officeMode === "task" ? "apply" : "propose"),
+        mode: input.mode ?? defaultOfficeDraftMode,
         rationale: input.rationale,
         approvalEndpoint,
         approveEdit,
@@ -663,7 +674,7 @@ if (projectRoot && canOfferOfficeTools()) {
         tool: "veloom_edit_docx",
         path: input.path,
         ops: input.ops as unknown as DocxEditOp[],
-        mode: input.mode ?? (officeMode === "task" ? "apply" : "propose"),
+        mode: input.mode ?? defaultOfficeDraftMode,
         rationale: input.rationale,
         approvalEndpoint,
         approveEdit,
@@ -707,7 +718,7 @@ if (projectRoot && canOfferOfficeTools()) {
         tool: "veloom_edit_pptx",
         path: input.path,
         ops: input.ops as unknown as PptxEditOp[],
-        mode: input.mode ?? (officeMode === "task" ? "apply" : "propose"),
+        mode: input.mode ?? defaultOfficeDraftMode,
         rationale: input.rationale,
         approvalEndpoint,
         approveEdit,

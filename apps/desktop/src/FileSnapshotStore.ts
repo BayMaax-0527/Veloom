@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, type Stats, statSync } from "node:fs";
-import { lstat, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { readFileSync, type Stats, statSync } from "node:fs";
+import { lstat, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { renameWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
@@ -8,6 +8,9 @@ import { renameWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
 export const MAX_SINGLE_SNAPSHOT_BYTES = 64 * 1024 * 1024; // 64 MiB
 export const MAX_SNAPSHOT_STORE_BYTES = 256 * 1024 * 1024; // 256 MiB
 const MAX_REVISION_HASH_BYTES = 128 * 1024 * 1024; // 128 MiB
+const PRUNE_WRITE_INTERVAL = 20;
+const PRUNE_BYTE_INTERVAL = 32 * 1024 * 1024;
+const snapshotPruneState = new Map<string, { writes: number; addedBytes: number; running: boolean }>();
 
 export interface PreEditSnapshotResult {
   sha256: string | null;
@@ -55,34 +58,37 @@ export function computeFileRevisionSha256Sync(filePath: string): string | null {
   }
 }
 
-function listAllSnapshotBlobs(blobsDir: string): Array<{ path: string; size: number; mtimeMs: number }> {
-  if (!existsSync(blobsDir)) return [];
-  const results: Array<{ path: string; size: number; mtimeMs: number }> = [];
+async function listAllSnapshotBlobs(
+  blobsDir: string
+): Promise<Array<{ path: string; size: number; mtimeMs: number }>> {
   let shards: string[];
   try {
-    shards = readdirSync(blobsDir);
+    shards = await readdir(blobsDir);
   } catch {
     return [];
   }
-  for (const shard of shards) {
-    const shardDir = join(blobsDir, shard);
-    let entries: string[];
-    try {
-      entries = readdirSync(shardDir);
-    } catch {
-      continue;
-    }
-    for (const name of entries) {
-      if (!name.endsWith(".blob")) continue;
-      const fullPath = join(shardDir, name);
-      try {
-        const info = statSync(fullPath);
-        if (info.isFile()) {
-          results.push({ path: fullPath, size: info.size, mtimeMs: info.mtimeMs });
-        }
-      } catch {
-        // ignore vanishing blob
+  const results: Array<{ path: string; size: number; mtimeMs: number }> = [];
+  const candidatePaths: string[] = [];
+  await Promise.all(
+    shards.map(async (shard) => {
+      const shardDir = join(blobsDir, shard);
+      const entries = await readdir(shardDir).catch(() => [] as string[]);
+      for (const name of entries) {
+        if (name.endsWith(".blob")) candidatePaths.push(join(shardDir, name));
       }
+    })
+  );
+  const CONCURRENCY = 16;
+  for (let i = 0; i < candidatePaths.length; i += CONCURRENCY) {
+    const batch = candidatePaths.slice(i, i + CONCURRENCY);
+    const infos = await Promise.all(
+      batch.map(async (fullPath) => {
+        const info = await stat(fullPath).catch(() => null);
+        return info?.isFile() ? { path: fullPath, size: info.size, mtimeMs: info.mtimeMs } : null;
+      })
+    );
+    for (const item of infos) {
+      if (item) results.push(item);
     }
   }
   return results;
@@ -92,7 +98,7 @@ export async function pruneSnapshotBlobs(
   dataDir: string,
   maxTotalBytes = MAX_SNAPSHOT_STORE_BYTES
 ): Promise<{ removed: number; freedBytes: number }> {
-  const blobs = listAllSnapshotBlobs(getSnapshotBlobsDir(dataDir));
+  const blobs = await listAllSnapshotBlobs(getSnapshotBlobsDir(dataDir));
   let totalBytes = blobs.reduce((acc, b) => acc + b.size, 0);
   if (totalBytes <= maxTotalBytes) {
     return { removed: 0, freedBytes: 0 };
@@ -146,7 +152,7 @@ export async function capturePreEditSnapshot(
   const blobPath = getBlobPath(dataDir, sha256);
   const existingBlob = await stat(blobPath).catch(() => null);
   if (!existingBlob) {
-    mkdirSync(dirname(blobPath), { recursive: true });
+    await mkdir(dirname(blobPath), { recursive: true });
     const tempPath = `${blobPath}.${randomUUID()}.tmp`;
     await writeFile(tempPath, bytes, { mode: 0o600 });
     try {
@@ -155,7 +161,24 @@ export async function capturePreEditSnapshot(
       await moveToSystemTrash(tempPath).catch(() => {});
       throw err;
     }
-    void pruneSnapshotBlobs(dataDir).catch(() => {});
+    let st = snapshotPruneState.get(dataDir);
+    if (!st) {
+      st = { writes: 0, addedBytes: 0, running: false };
+      snapshotPruneState.set(dataDir, st);
+    }
+    st.writes += 1;
+    st.addedBytes += bytes.length;
+    if (!st.running && (st.writes >= PRUNE_WRITE_INTERVAL || st.addedBytes >= PRUNE_BYTE_INTERVAL)) {
+      st.writes = 0;
+      st.addedBytes = 0;
+      st.running = true;
+      void pruneSnapshotBlobs(dataDir)
+        .catch(() => {})
+        .finally(() => {
+          const cur = snapshotPruneState.get(dataDir);
+          if (cur) cur.running = false;
+        });
+    }
   }
   return { sha256, existed: true, byteSize: bytes.length };
 }

@@ -373,6 +373,14 @@ export function actionMaterial(
         !hiddenDeliveryChars.test(material.risk + material.body),
       text.controlChars
     );
+    check(
+      !principalProhibitsChannel(auth.selection.rules, calBinding.account, calendarWrite.title, body, {
+        channel: "calendar",
+        principal: auth.selection.principal,
+        productAliases: options?.productAliases,
+      }),
+      text.prohibitedOutbound
+    );
     return {
       ...material,
       seal: hash(

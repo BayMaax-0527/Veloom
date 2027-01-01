@@ -1,5 +1,3 @@
-import type React from "react";
-import { ArrowUp, CircleStop, CornerDownLeft, SendHorizontal, ShieldCheck, Square } from "lucide-react";
 import type {
   EnterKeyMode,
   ProviderConfigState,
@@ -7,13 +5,15 @@ import type {
   ProviderInfo,
   TurnSteerMode,
 } from "@veloom/shared";
+import { ArrowUp, CircleStop, CornerDownLeft, SendHorizontal, ShieldCheck, Square } from "lucide-react";
+import type React from "react";
 import { useT } from "../app/UseLocale.js";
 import { ComposerAddMenu } from "./ComposerMenus.js";
 import { MinimizedQuestionPill, PlanModeChip } from "./ComposerWorkflowControls.js";
 import { EnginePicker } from "./EnginePicker.js";
+import { LoomiNavIcon } from "./LoomiNavIcon.js";
 import { SpeechMicButton, SpeechVoiceCapsule } from "./SpeechVoiceBar.js";
 import type { SpeechRecorderController } from "./UseSpeechRecorder.js";
-import { LoomiNavIcon } from "./LoomiNavIcon.js";
 
 export interface ComposerInputAreaProps {
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
@@ -201,6 +201,7 @@ export function ComposerStandardInput(
     isQuickPanel: boolean;
     acceptDocumentDrop: boolean;
     dragActive: boolean;
+    loomEnabled?: boolean;
     loomReferenceEnabled: boolean;
     onToggleLoomReference?: () => void;
   }
@@ -255,6 +256,7 @@ export function ComposerStandardInput(
     isQuickPanel,
     acceptDocumentDrop,
     dragActive,
+    loomEnabled = true,
     loomReferenceEnabled,
     onToggleLoomReference,
   } = props;
@@ -312,7 +314,7 @@ export function ComposerStandardInput(
               aria-checked={loomReferenceEnabled}
               aria-label="Loomi"
               className={`lv2-composer-loom-switch${loomReferenceEnabled ? " is-active" : ""}`}
-              disabled={!projectRoot || isStreaming}
+              disabled={!loomEnabled || !projectRoot || isStreaming}
               title={loomReferenceEnabled ? t("composer.loomTooltipOn") : t("composer.loomTooltipOff")}
               onClick={onToggleLoomReference}
             >

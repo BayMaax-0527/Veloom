@@ -339,7 +339,10 @@ export function createProactiveAgent(config: ProactiveAgentConfig = {}): Proacti
     const historyTurns: HistoryTurnInput[] = request.historyTurns
       ? [...request.historyTurns]
       : request.conversationId
-        ? listConversationTurns(memory.db.driver, request.conversationId)
+        ? listConversationTurns(memory.db.driver, request.conversationId, 40, {
+            namespace: targetNs,
+            externalModel: effectiveExternal,
+          })
             .filter(
               (t): t is ConversationTurnRow & { role: "user" | "assistant" } =>
                 t.role === "user" || t.role === "assistant"

@@ -76,6 +76,22 @@ function escapeSbplString(value: string): string {
   return value.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
 }
 
+function escapeSbplRegexLiteral(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replaceAll('"', '\\"');
+}
+
+const BRIDGE_SOCKET_DIR_PREFIX_RE = "(vl-cua-|vl-office-|vl-mcp-|vl-loom-acp-)";
+
+function collectBlockedBridgeSocketRegexes(tempRoots: readonly string[]): string[] {
+  const patterns = new Set<string>(["^(/private)?/tmp/dsh-cua-"]);
+  for (const raw of tempRoots) {
+    const trimmed = raw.replace(/\/+$/, "");
+    if (!trimmed || trimmed === "/") continue;
+    patterns.add(`^${escapeSbplRegexLiteral(trimmed)}/${BRIDGE_SOCKET_DIR_PREFIX_RE}`);
+  }
+  return Array.from(patterns);
+}
+
 function isContainedOrEqual(parent: string, child: string): boolean {
   const normP = parent.endsWith(sep) ? parent : parent + sep;
   return child === parent || child.startsWith(normP);
@@ -142,6 +158,7 @@ export function buildBwrapMountSpecs(params: {
   explicitWriteDirs: readonly string[];
   dataDenyDirs: readonly string[];
   sensitiveDirs: readonly string[];
+  sensitiveFiles?: readonly string[];
 }): BwrapMountSpec[] {
   const norm = (p: string): string => {
     const trimmed = p.replace(/\/+$/, "");
@@ -206,6 +223,11 @@ export function buildBwrapMountSpecs(params: {
   for (const dir of sensitive) {
     put(dir, "tmpfs");
   }
+  for (const file of params.sensitiveFiles ?? []) {
+    const p = norm(file);
+    if (p === "/" || p === "/tmp") continue;
+    put(p, "mask-file");
+  }
 
   return Array.from(mounts.entries())
     .map(([path, kind]) => ({ path, kind }))
@@ -238,7 +260,10 @@ function buildSeatbeltProfile(params: {
   baseWriteRoots: string[];
   explicitWriteDirs: string[];
   dataDenyDirs: string[];
+  postCarveOutDenyDirs: string[];
+  blockedSocketRegexes: string[];
   sensitiveDirs: string[];
+  sensitiveFiles: string[];
   extraReadDirs: string[];
   readOnlyFiles: string[];
   selectedInputRoot?: string;
@@ -285,9 +310,21 @@ function buildSeatbeltProfile(params: {
   for (const readDir of safeExtraReadDirs) {
     lines.push(`(allow file-read* (subpath "${escapeSbplString(readDir)}"))`);
   }
-  // Sensitive dirs (~/.ssh, ~/.aws, Keychains, etc.) are always denied LAST so broad extraReadDirs cannot pierce them.
+  // Re-deny sensitive subpaths nested inside carved-out read dirs (e.g. plugin-cli-runtime/dsh-cua).
+  for (const denyDir of params.postCarveOutDenyDirs) {
+    lines.push(`(deny file-read* (subpath "${escapeSbplString(denyDir)}"))`);
+  }
+  // Sensitive dirs & dotfile credentials (~/.ssh, ~/.aws, ~/.npmrc, Keychains, etc.) are always
+  // denied LAST so broad extraReadDirs cannot pierce them.
   for (const sensitiveDir of params.sensitiveDirs) {
     lines.push(`(deny file-read* (subpath "${escapeSbplString(sensitiveDir)}"))`);
+  }
+  for (const sensitiveFile of params.sensitiveFiles) {
+    lines.push(`(deny file-read* (literal "${escapeSbplString(sensitiveFile)}"))`);
+  }
+  // Block native CUA helper & Veloom local bridge socket dirs unconditionally (even inside /tmp).
+  for (const pat of params.blockedSocketRegexes) {
+    lines.push(`(deny file-read* (regex #"${pat}"))`);
   }
 
   lines.push("(deny file-write*)");
@@ -308,18 +345,33 @@ function buildSeatbeltProfile(params: {
   for (const dir of safeExplicitWriteDirs) {
     lines.push(`(allow file-write* (subpath "${escapeSbplString(dir)}"))`);
   }
+  for (const denyDir of params.postCarveOutDenyDirs) {
+    lines.push(`(deny file-write* (subpath "${escapeSbplString(denyDir)}"))`);
+  }
   for (const file of params.readOnlyFiles) {
     lines.push(`(deny file-write* (literal "${escapeSbplString(file)}"))`);
   }
-  // Re-deny writes on sensitive dirs LAST so projectRoot === $HOME cannot write ~/.ssh, etc.
+  // Re-deny writes on sensitive dirs/files and bridge socket dirs LAST so projectRoot === $HOME
+  // or ambient /tmp writes cannot mutate ~/.ssh, ~/.npmrc, or local IPC sockets.
   for (const sensitiveDir of params.sensitiveDirs) {
     lines.push(`(deny file-write* (subpath "${escapeSbplString(sensitiveDir)}"))`);
+  }
+  for (const sensitiveFile of params.sensitiveFiles) {
+    lines.push(`(deny file-write* (literal "${escapeSbplString(sensitiveFile)}"))`);
+  }
+  for (const pat of params.blockedSocketRegexes) {
+    lines.push(`(deny file-write* (regex #"${pat}"))`);
   }
   lines.push(
     '(allow file-write* (literal "/dev/null") (literal "/dev/tty") (literal "/dev/stdout") (literal "/dev/stderr") (literal "/dev/dtracehelper") (subpath "/dev/fd"))'
   );
+  // Always deny AF_UNIX outbound connects to the native CUA helper & Veloom bridge sockets,
+  // even when allowNetwork is true.
+  for (const pat of params.blockedSocketRegexes) {
+    lines.push(`(deny network-outbound (remote unix-socket (path-regex #"${pat}")))`);
+  }
   if (!params.allowNetwork) {
-    // Block IP network and mDNSResponder DNS socket while preserving local AF_UNIX sockets for Python IPC.
+    // Block IP network and mDNSResponder DNS socket while preserving benign local AF_UNIX sockets.
     lines.push("(deny network-outbound (remote ip))");
     lines.push("(deny network-inbound (local ip))");
     lines.push(
@@ -366,11 +418,13 @@ function escapePowerShellSingleQuoted(value: string): string {
 
 export function buildWindowsJobWrapperScript(command: string, args: string[]): string {
   const argString = buildWindowsProcessArgumentsString(command, args);
+  const fullCmdLine = `${quoteWinArg(command)}${argString ? ` ${argString}` : ""}`;
   return [
     "$ErrorActionPreference = 'Stop'",
     "$src = @'",
     "using System;",
     "using System.Runtime.InteropServices;",
+    "using System.Text;",
     "public static class VeloomJob {",
     "  [StructLayout(LayoutKind.Sequential)]",
     "  public struct JOBOBJECT_BASIC_LIMIT_INFORMATION {",
@@ -395,32 +449,68 @@ export function buildWindowsJobWrapperScript(command: string, args: string[]): s
     "    public IO_COUNTERS IoInfo;",
     "    public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;",
     "  }",
-    '  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]',
+    "  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]",
+    "  public struct STARTUPINFO {",
+    "    public uint cb;",
+    "    public string lpReserved, lpDesktop, lpTitle;",
+    "    public uint dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;",
+    "    public ushort wShowWindow, cbReserved2;",
+    "    public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;",
+    "  }",
+    "  [StructLayout(LayoutKind.Sequential)]",
+    "  public struct PROCESS_INFORMATION {",
+    "    public IntPtr hProcess, hThread;",
+    "    public uint dwProcessId, dwThreadId;",
+    "  }",
+    '  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]',
     "  public static extern IntPtr CreateJobObjectW(IntPtr lpJobAttributes, string lpName);",
-    '  [DllImport("kernel32.dll")]',
+    '  [DllImport("kernel32.dll", SetLastError = true)]',
     "  public static extern bool SetInformationJobObject(IntPtr hJob, int infoClass, ref JOBOBJECT_EXTENDED_LIMIT_INFORMATION lpInfo, uint cbLength);",
-    '  [DllImport("kernel32.dll")]',
+    '  [DllImport("kernel32.dll", SetLastError = true)]',
     "  public static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);",
-    "  public static IntPtr CreateKillOnCloseJob() {",
+    '  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]',
+    "  public static extern bool CreateProcessW(string lpApp, StringBuilder lpCmd, IntPtr lpProcAttr, IntPtr lpThreadAttr, bool bInherit, uint dwFlags, IntPtr lpEnv, string lpCwd, ref STARTUPINFO lpSi, out PROCESS_INFORMATION lpPi);",
+    '  [DllImport("kernel32.dll", SetLastError = true)]',
+    "  public static extern uint ResumeThread(IntPtr hThread);",
+    '  [DllImport("kernel32.dll", SetLastError = true)]',
+    "  public static extern bool TerminateProcess(IntPtr hProcess, uint uExitCode);",
+    '  [DllImport("kernel32.dll", SetLastError = true)]',
+    "  public static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMs);",
+    '  [DllImport("kernel32.dll", SetLastError = true)]',
+    "  public static extern bool GetExitCodeProcess(IntPtr hProcess, out uint lpExitCode);",
+    '  [DllImport("kernel32.dll")]',
+    "  public static extern bool CloseHandle(IntPtr hObject);",
+    "  public static int RunInJob(string cmdLine) {",
     "    IntPtr hJob = CreateJobObjectW(IntPtr.Zero, null);",
-    "    if (hJob == IntPtr.Zero) return IntPtr.Zero;",
+    "    if (hJob == IntPtr.Zero) return 125;",
     "    var info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();",
-    "    info.BasicLimitInformation.LimitFlags = 0x2000;", // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-    "    SetInformationJobObject(hJob, 9, ref info, (uint)Marshal.SizeOf(info));",
-    "    return hJob;",
+    // JOB_OBJECT_LIMIT_ACTIVE_PROCESS (0x8) | JOB_OBJECT_LIMIT_JOB_MEMORY (0x200) | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE (0x2000)
+    "    info.BasicLimitInformation.LimitFlags = 0x2208;",
+    "    info.BasicLimitInformation.ActiveProcessLimit = 64;",
+    "    info.JobMemoryLimit = IntPtr.Size == 8 ? new UIntPtr(2UL * 1024 * 1024 * 1024) : new UIntPtr(1536UL * 1024 * 1024);",
+    "    if (!SetInformationJobObject(hJob, 9, ref info, (uint)Marshal.SizeOf(info))) { CloseHandle(hJob); return 125; }",
+    "    var si = new STARTUPINFO();",
+    "    si.cb = (uint)Marshal.SizeOf(typeof(STARTUPINFO));",
+    "    PROCESS_INFORMATION pi;",
+    // CREATE_SUSPENDED (0x4): assign to Job Object before the child executes any instruction.
+    "    if (!CreateProcessW(null, new StringBuilder(cmdLine), IntPtr.Zero, IntPtr.Zero, true, 0x00000004, IntPtr.Zero, null, ref si, out pi)) { CloseHandle(hJob); return 127; }",
+    "    if (!AssignProcessToJobObject(hJob, pi.hProcess)) {",
+    "      TerminateProcess(pi.hProcess, 125); CloseHandle(pi.hThread); CloseHandle(pi.hProcess); CloseHandle(hJob); return 125;",
+    "    }",
+    "    if (ResumeThread(pi.hThread) == uint.MaxValue) {",
+    "      TerminateProcess(pi.hProcess, 125); CloseHandle(pi.hThread); CloseHandle(pi.hProcess); CloseHandle(hJob); return 125;",
+    "    }",
+    "    WaitForSingleObject(pi.hProcess, 0xFFFFFFFF);",
+    "    uint exitCode = 1;",
+    "    GetExitCodeProcess(pi.hProcess, out exitCode);",
+    "    CloseHandle(pi.hThread); CloseHandle(pi.hProcess); CloseHandle(hJob);",
+    "    return (int)exitCode;",
     "  }",
     "}",
     "'@",
     "Add-Type -TypeDefinition $src -Language CSharp | Out-Null",
-    "$job = [VeloomJob]::CreateKillOnCloseJob()",
-    "$psi = New-Object System.Diagnostics.ProcessStartInfo",
-    `$psi.FileName = '${escapePowerShellSingleQuoted(command)}'`,
-    `$psi.Arguments = '${escapePowerShellSingleQuoted(argString)}'`,
-    "$psi.UseShellExecute = $false",
-    "$proc = [System.Diagnostics.Process]::Start($psi)",
-    "if ($job -ne [IntPtr]::Zero -and $proc) { try { [void][VeloomJob]::AssignProcessToJobObject($job, $proc.Handle) } catch {} }",
-    "$proc.WaitForExit()",
-    "exit $proc.ExitCode",
+    `$exitCode = [VeloomJob]::RunInJob('${escapePowerShellSingleQuoted(fullCmdLine)}')`,
+    "exit $exitCode",
   ].join("\n");
 }
 
@@ -430,8 +520,19 @@ function sensitiveUserDirs(home: string): string[] {
     join(home, ".aws"),
     join(home, ".gnupg"),
     join(home, ".kube"),
+    join(home, ".docker"),
     join(home, ".config", "gh"),
     join(home, "Library", "Keychains"),
+  ];
+}
+
+function sensitiveUserFiles(home: string): string[] {
+  return [
+    join(home, ".npmrc"),
+    join(home, ".netrc"),
+    join(home, ".pypirc"),
+    join(home, ".pgpass"),
+    join(home, ".git-credentials"),
   ];
 }
 
@@ -467,7 +568,22 @@ function realNonSymlinkDirs(paths: string[]): string[] {
 function probeBwrapUsable(bwrapBin: string): boolean {
   if (cachedBwrapProbe && cachedBwrapProbe.bin === bwrapBin) return cachedBwrapProbe.usable;
   try {
-    const res = spawnSync(bwrapBin, ["--ro-bind", "/", "/", "--", "/bin/true"], {
+    const probeArgs = [
+      "--ro-bind",
+      "/",
+      "/",
+      "--dev",
+      "/dev",
+      "--unshare-pid",
+      "--unshare-ipc",
+      "--unshare-uts",
+      "--proc",
+      "/proc",
+      ...(existsSync("/dev/shm") ? ["--tmpfs", "/dev/shm"] : []),
+      "--",
+      "/bin/true",
+    ];
+    const res = spawnSync(bwrapBin, probeArgs, {
       timeout: 2000,
       stdio: "ignore",
     });
@@ -522,7 +638,10 @@ export function prepareSandboxedCommand(params: {
     return { command: params.command, args: params.args, env: cleanEnv, mode: "env-only" };
   }
 
-  const home = cleanEnv.HOME?.trim() || homedir();
+  // Union real OS homedir() with cleanEnv.HOME so a spoofed HOME can never unmask credential stores.
+  const homes = Array.from(
+    new Set([homedir(), cleanEnv.HOME?.trim()].filter((h): h is string => Boolean(h)))
+  );
   const projectReal = (() => {
     try {
       return realpathSync(resolve(params.projectRoot));
@@ -530,9 +649,12 @@ export function prepareSandboxedCommand(params: {
       return resolve(params.projectRoot);
     }
   })();
-  const sensitiveDirs = canonicalizePaths(sensitiveUserDirs(home));
+  const sensitiveDirs = canonicalizePaths(homes.flatMap((h) => sensitiveUserDirs(h)));
+  const sensitiveFiles = canonicalizePaths(homes.flatMap((h) => sensitiveUserFiles(h)));
   const dataDenyRaw: string[] = [];
+  const postCarveOutDenyRaw: string[] = [];
   let nestedProject = false;
+  const extraReadDirs = canonicalizePaths((params.extraReadDirs ?? []).filter((d) => existsSync(d)));
   if (params.dataDir?.trim() && existsSync(params.dataDir)) {
     const dataReal = (() => {
       try {
@@ -544,13 +666,23 @@ export function prepareSandboxedCommand(params: {
     if (dataReal !== projectReal) {
       // Always deny dataDir even when projectRoot is inside dataDir (e.g. Loomi managed workspace
       // `<dataDir>/loomi-products/<uuid>`) or an ancestor (`$HOME`); carve out only `projectReal`
-      // when nested inside `dataDir`.
+      // when nested inside `dataDir`, plus read-only `<dataDir>/plugin-cli-runtime` for managed CLIs
+      // (while keeping `plugin-cli-runtime/dsh-cua` policy/config denied).
       nestedProject = isContainedOrEqual(dataReal, projectReal);
       dataDenyRaw.push(params.dataDir);
+      const cliRuntimeDir = join(dataReal, "plugin-cli-runtime");
+      if (existsSync(cliRuntimeDir)) {
+        extraReadDirs.push(...canonicalizePaths([cliRuntimeDir]));
+      }
+      const dshCuaDir = join(cliRuntimeDir, "dsh-cua");
+      postCarveOutDenyRaw.push(dshCuaDir);
+      if (existsSync(dshCuaDir)) {
+        dataDenyRaw.push(dshCuaDir);
+      }
     }
   }
   const dataDenyDirs = canonicalizePaths(dataDenyRaw);
-  const extraReadDirs = canonicalizePaths((params.extraReadDirs ?? []).filter((d) => existsSync(d)));
+  const postCarveOutDenyDirs = canonicalizePaths(postCarveOutDenyRaw);
   const readOnlyFiles = canonicalizePaths(params.readOnlyFiles ?? []).filter((file) => {
     try {
       return (
@@ -590,13 +722,14 @@ export function prepareSandboxedCommand(params: {
       }
     }
   }
-  const baseWriteRoots = canonicalizePaths([
-    params.projectRoot,
-    params.cwd,
+  const tempRoots = canonicalizePaths([
     tmpdir(),
+    "/tmp",
     ...(platform === "darwin" ? ["/private/tmp"] : []),
     ...(cleanEnv.TMPDIR ? [cleanEnv.TMPDIR] : []),
   ]);
+  const baseWriteRoots = canonicalizePaths([params.projectRoot, params.cwd, ...tempRoots]);
+  const blockedSocketRegexes = collectBlockedBridgeSocketRegexes(tempRoots);
   const explicitWriteDirs = canonicalizePaths((params.extraWriteDirs ?? []).filter((d) => existsSync(d)));
   if (nestedProject) {
     extraReadDirs.push(projectReal);
@@ -608,7 +741,10 @@ export function prepareSandboxedCommand(params: {
       baseWriteRoots,
       explicitWriteDirs,
       dataDenyDirs,
+      postCarveOutDenyDirs,
+      blockedSocketRegexes,
       sensitiveDirs,
+      sensitiveFiles,
       extraReadDirs,
       readOnlyFiles,
       previousInputs,
@@ -632,6 +768,9 @@ export function prepareSandboxedCommand(params: {
         "/",
         "--dev",
         "/dev",
+        "--unshare-pid",
+        "--unshare-ipc",
+        "--unshare-uts",
         "--proc",
         "/proc",
         "--tmpfs",
@@ -640,8 +779,15 @@ export function prepareSandboxedCommand(params: {
         "--die-with-parent",
       ];
       if (existsSync("/dev/shm")) {
-        bwrapArgs.push("--bind", "/dev/shm", "/dev/shm");
+        bwrapArgs.push("--tmpfs", "/dev/shm");
       }
+      const existingSensitiveFiles = sensitiveFiles.filter((file) => {
+        try {
+          return lstatSync(file).isFile();
+        } catch {
+          return false;
+        }
+      });
       bwrapArgs.push(
         ...buildBwrapMountArgs({
           extraReadDirs: realNonSymlinkDirs(extraReadDirs),
@@ -652,6 +798,7 @@ export function prepareSandboxedCommand(params: {
           explicitWriteDirs: realNonSymlinkDirs(explicitWriteDirs),
           dataDenyDirs: realNonSymlinkDirs(dataDenyDirs),
           sensitiveDirs: realNonSymlinkDirs(sensitiveDirs),
+          sensitiveFiles: existingSensitiveFiles,
         })
       );
       if (!allowNetwork) {

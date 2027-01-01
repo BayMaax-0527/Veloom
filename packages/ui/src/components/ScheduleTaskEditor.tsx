@@ -32,6 +32,7 @@ function isMindMap(entry: FileEntry) {
 
 export interface ScheduleEditorDraftGuard {
   dirty: boolean;
+  isNew?: boolean;
   invalidReason: string | null;
   flush: () => Promise<boolean>;
 }
@@ -48,6 +49,7 @@ interface EditorProps {
   onCancel: () => void;
   onSaved: (saved: ScheduledTaskRecord, opts?: { auto?: boolean }) => void;
   onDraftGuardChange?: (guard: ScheduleEditorDraftGuard | null) => void;
+  onOpenSettings?: () => void;
   hidden: boolean;
 }
 
@@ -82,9 +84,11 @@ function ActiveTaskEditor({
   onCancel,
   onSaved,
   onDraftGuardChange,
+  onOpenSettings,
   hidden,
 }: EditorProps) {
   const { t } = useT();
+  const engineSectionRef = useRef<HTMLElement>(null);
   const preferredProviderId = backgroundProviderId || defaultProviderId;
   const defaultReady =
     providers.find((item) => item.id === preferredProviderId && item.ready) ??
@@ -294,11 +298,14 @@ function ActiveTaskEditor({
     ]
   );
 
+  const providerReady = Boolean(provider?.ready);
+  const requiresReadyProvider = !task || Boolean(task.enabled);
   const canSave = Boolean(
     name.trim() &&
       (selectedSkillId || prompt.trim()) &&
       validCron === cron &&
       !needsNative &&
+      (!requiresReadyProvider || providerReady) &&
       task?.lastRunStatus !== "running"
   );
 
@@ -306,9 +313,11 @@ function ActiveTaskEditor({
     ? t("sk.blockNameRequired")
     : !selectedSkillId && !prompt.trim()
       ? t("sk.blockPromptRequired")
-      : validCron !== cron
-        ? t("sk.blockTimingInvalid")
-        : "";
+      : requiresReadyProvider && !providerReady
+        ? t("sk.noReadyProviderHint")
+        : validCron !== cron
+          ? t("sk.blockTimingInvalid")
+          : "";
 
   const formSignature = useMemo(() => {
     const { enabled: _enabled, ...editable } = buildTaskInput();
@@ -359,9 +368,10 @@ function ActiveTaskEditor({
     if (!onDraftGuardChange) return;
     onDraftGuardChange(
       task
-        ? { dirty: existingDirty, invalidReason, flush: flushExistingSave }
+        ? { dirty: existingDirty, isNew: false, invalidReason, flush: flushExistingSave }
         : {
             dirty: formDirty,
+            isNew: true,
             invalidReason: formDirty ? draftInvalidReason : null,
             flush: async () => false,
           }
@@ -501,12 +511,25 @@ function ActiveTaskEditor({
         <ScheduleTiming key={timingVersion} cron={cron} onChange={setCron} onValidityChange={setValidCron} />
 
         {/* Section 3: Engine & Authorization (Always Visible) */}
-        <section className="vl-sched-section" aria-label={t("sk.engineAndAuth")}>
+        <section ref={engineSectionRef} className="vl-sched-section" aria-label={t("sk.engineAndAuth")}>
           <header className="vl-sched-section-head">
             <h3>{t("sk.engineAndAuth")}</h3>
             <span className="vl-sched-section-meta">{native ? t("sk.nativeEngine") : t("sk.directApi")}</span>
           </header>
           <div className="vl-sched-group">
+            {requiresReadyProvider && !providerReady && (
+              <div className="vl-sched-auth-banner" role="alert">
+                <span className="vl-sched-auth-copy">
+                  <span className="vl-dot is-amber" aria-hidden="true" />
+                  <span>{t("sk.noReadyProviderHint")}</span>
+                </span>
+                {onOpenSettings && (
+                  <button type="button" className="vl-modal-pill-btn" onClick={onOpenSettings}>
+                    {t("sk.configureEngineBtn")}
+                  </button>
+                )}
+              </div>
+            )}
             <label className="vl-sched-row">
               <span className="vl-sched-row-k">{t("sk.engine")}</span>
               <select
@@ -839,9 +862,7 @@ function ActiveTaskEditor({
                 className="vl-sched-perm-trigger"
                 title={grantLabels.join(t("sk.listSeparator")) || t("sk.readOnlyProject")}
                 onClick={() => {
-                  const target =
-                    nativeAuthRef.current ??
-                    document.querySelector<HTMLElement>(".schedule-form .schedule-section");
+                  const target = nativeAuthRef.current ?? engineSectionRef.current;
                   target?.scrollIntoView({ block: "center", behavior: "smooth" });
                 }}
               >

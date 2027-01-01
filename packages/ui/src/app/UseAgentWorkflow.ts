@@ -11,6 +11,7 @@ import type {
 import type { ReplaySelection } from "@veloom/shared/Replication.js";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useOptionalVeloomClient } from "../services/VeloomClient.js";
+import { useRestoreGeneration } from "./ChatSharedState.js";
 
 const EMPTY_QUEUE: TurnInboxSnapshot = { nextStep: [], nextTurn: [] };
 const EMPTY_STATUSES: Record<string, SessionStatusInfo> = {};
@@ -95,6 +96,7 @@ export function useAgentWorkflow(
   options: UseAgentWorkflowOptions = {}
 ): AgentWorkflowController {
   const { isViewingChat = true } = options;
+  const restoreGeneration = useRestoreGeneration();
   const client = useOptionalVeloomClient();
   const agent = client?.agent;
 
@@ -124,6 +126,7 @@ export function useAgentWorkflow(
 
   // Synchronize global statuses & interrupted recovery list
   useEffect(() => {
+    void restoreGeneration;
     const statusesSeq = ++statusesSeqRef.current;
     const interruptedSeq = ++interruptedSeqRef.current;
     livePatchedStatusSessionsRef.current.clear();
@@ -235,10 +238,11 @@ export function useAgentWorkflow(
       unsubWorkflow?.();
       unsubInbox?.();
     };
-  }, [agent]);
+  }, [agent, restoreGeneration]);
 
   // Fetch per-session workflow snapshot & inbox queue with stale-response guards
   useEffect(() => {
+    void restoreGeneration;
     const workflowSeq = ++workflowSeqRef.current;
     const queueSeq = ++queueSeqRef.current;
     seenMarkerRef.current = null;
@@ -299,7 +303,7 @@ export function useAgentWorkflow(
           }
         });
     }
-  }, [activeSessionId, agent]);
+  }, [activeSessionId, agent, restoreGeneration]);
 
   // Mark active session seen cleanly when viewing a session with unread_done
   const activeStatus = activeSessionId

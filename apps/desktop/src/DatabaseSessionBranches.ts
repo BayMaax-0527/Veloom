@@ -7,7 +7,7 @@ import type {
   SessionBranchLink,
   SessionRecord,
 } from "@veloom/shared/Types.js";
-import { indexMessageFts, runTransaction, type FtsState } from "./DatabaseSchema.js";
+import { type FtsState, indexMessageFts, runTransaction } from "./DatabaseSchema.js";
 
 export function listChildBranchesRows(db: DatabaseSync, parentSessionId: string): SessionBranchLink[] {
   const rows = db
@@ -115,8 +115,8 @@ export function forkSessionForModelRetryRow(
     );
 
     const insertStmt = db.prepare(
-      `INSERT INTO messages (id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, provider_id, created_at, origin_message_id)
-       SELECT ?, ?, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, ?, created_at, COALESCE(origin_message_id, id)
+      `INSERT INTO messages (id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, has_external_media, provider_id, created_at, origin_message_id)
+       SELECT ?, ?, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, has_external_media, ?, created_at, COALESCE(origin_message_id, id)
        FROM messages WHERE id = ?`
     );
     for (let i = 0; i < prefix.length; i += 1) {

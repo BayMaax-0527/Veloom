@@ -52,7 +52,7 @@ Information is scattered across local project folders, email threads, team chats
 | **Vendor-Neutral Multi-Engine** | Run official native CLIs via **ACP** (Antigravity, Codex, Qwen Code, Kimi Code, Copilot CLI, OpenCode) alongside direct **APIs** (DeepSeek, OpenAI-compatible, Gemini)—no reverse proxies, traffic sniffing, or credential scraping; Claude CLI and Anthropic / Claude models are explicitly disabled by project policy |
 | **Safe Visual Computer Use** | Standalone **0 MB core-bloat** plugin powered by open-source `@deepseek-ai/dsh` (MIT) with no desktop client prerequisite; background Accessibility/UIA first, real-time PiP live monitor, protocol-level per-app approval, and `⌘⇧Esc` instant kill switch |
 | **Detachable Multi-Window Workbench** | Chrome-style single-tab or whole-pane tear-out and cross-window merge across displays; open Space files directly in independent windows with clear *Back to Space* / *Move to Chat Pane* and targeted *Send to AI* session routing |
-| **Local-First Restraint & Backup** | Zero cloud account lock-in, decoupled project folders that survive app uninstall, lossless `.zip` & AES-256-GCM encrypted `.vbackup` export/restore, OS keychain encryption (`safeStorage`), `local_only` privacy fence, single-use `permit()` delivery gates, and AST-enforced OS-Trash-only deletion |
+| **Local-First Restraint & Backup** | Zero cloud account lock-in, decoupled project folders that survive app uninstall, lossless `.zip` & AES-256-GCM encrypted `.vbackup` export/restore, OS keychain encryption (`safeStorage`), default-on Privacy Mode (`local_only` fence + reversible PII shielding), single-use `permit()` delivery gates, and AST-enforced OS-Trash-only deletion |
 
 ---
 
@@ -171,7 +171,7 @@ flowchart LR
 
 ## Security Boundaries & Design Restraint
 
-- **Local-First, No Cloud Lock-In**: No cloud accounts, no closed app store, no silent telemetry or data uploads. Credentials are encrypted via Electron `safeStorage` (OS keychain), and sensitive sources support a `local_only` fence that blocks external cloud model access.
+- **Local-First, No Cloud Lock-In**: No cloud accounts, no closed app store, no silent telemetry or data uploads. Credentials are encrypted via Electron `safeStorage` (OS keychain); when Privacy Mode is enabled (default on), `local_only` sources are fenced from external cloud model access (disabling Privacy Mode suspends the fence for trusted private/local endpoints).
 - **Zero Silent External Writes**: Sending emails/messages, mutating external services, or writing protected locations requires human review, explicit confirmation, and a single-use cryptographic `permit()`.
 - **Least-Privilege Computer Use & Global Kill Switch**: Non-bypassable protocol-level per-app approval, hard isolation from Veloom itself and password managers / Apple Passwords, once-only confirmation for high-risk system settings, `⌘⇧Esc` / `Ctrl+Shift+Esc` instant abort, and strict prohibition in unattended Cron schedules.
 - **System Trash Only (Zero Permanent Delete)**: Every user-facing file/folder cleanup routes through OS Trash (`SafeTrash` / `shell.trashItem` / `/usr/bin/trash`), enforced repo-wide by an AST static guardrail.
@@ -212,13 +212,14 @@ Veloom/
 │   ├── acp-gateway/              # Unified engine gateway (ACP CLI process pool + DeepSeek/OpenAI-compatible/Gemini APIs)
 │   ├── config-store/             # Atomic serialized config, OS keychain codec, Skills/MCP/CLI registry
 │   ├── context-loom/             # Lightweight Context Loom kernel (SQLite WAL + FTS5, synthesis, todo inference, prep & delivery)
+│   ├── loomer/                   # `@loomer/core` standalone context & privacy redaction core package
 │   ├── shared/                   # Shared contracts, IpcContract, ComputerUseTypes, SafeTrash, LLM resilience, redacted logger & I18n
 │   ├── ui/                       # React 19 desktop interface, Computer Use live PiP overlay & 3-tier design token system
 │   └── workspace-mcp/            # Built-in local Workspace MCP server (canvas drafts & guarded Office tools)
 ├── plugins/
 │   ├── connectors/               # Bundled read-only Mail & Calendar connectors
 │   ├── intelligent-ui/           # Built-in Veloom Surface (LoomSurface) interactive panel & sandbox skill guide
-│   └── templates/                # Official plugin templates (Computer Use, DingTalk, Feishu, WeCom, Volcengine, LibreOffice)
+│   └── templates/                # Official plugin templates (charts, computeruse, dingtalk, feishu, libreoffice, volcengine, wecom)
 ├── site/                         # Bilingual GitHub Pages landing site (+ JSON-LD & sitemap)
 ├── scripts/                      # Build, packaging, iron/arch/visual/supply-chain guardrails, E2E & regression suites
 └── docs/                         # Architecture, Loomi & Computer Use specs, frontend conventions, replay spec & roadmap
@@ -278,7 +279,7 @@ npm run test:ui            # UI primitives & component Vitest + Testing Library 
 npm run test:surface       # Real Electron desktop acceptance for interactive panels, offline sandbox & Loomi search
 npm run test:e2e           # Headless Electron E2E on real built bundles (IPC / SQLite / sandbox / 0 CSP violations)
 npm run test:ui-flow       # 103 real-app headless Playwright user-flow assertions across 15 suites
-npm run visual:baseline    # 26-scene × light/dark (52 captures) overflow, BoundingBox geometry & pixel baseline verification
+npm run visual:baseline    # 34-scene × light/dark (68 captures) overflow, BoundingBox geometry & pixel baseline verification
 npm run test:loom-eval     # Context Loom offline recording & history replay evaluation
 npm run test:audit         # Full automated regression test suite
 npm run bench:scale        # 10,000-message + 2,000-Loom-record SQLite P95 latency & memory benchmark

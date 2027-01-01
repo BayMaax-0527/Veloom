@@ -40,6 +40,7 @@ export interface DocumentPreviewStageProps {
   spreadsheetData: SpreadsheetPreviewData | null;
   officeData: OfficePreviewData | null;
   imageData: { dataUrl: string; size: number; mimeType: string } | null;
+  imageSrc?: string | null;
   zipData?: ZipArchivePreviewData | null;
   imageZoom: number;
   onImageZoomChange: (zoom: number) => void;
@@ -86,6 +87,7 @@ export interface DocumentPreviewStageProps {
   onRefineAiDraft: (draft: CanvasDraftRecord, instruction: string) => void;
   onExitCsvSourceMode: () => void;
   onEnterCsvSourceMode: () => void;
+  onRefreshFiles?: () => Promise<void> | void;
   onOpenLocalFile?: (filePath: string, line?: number, location?: SearchLocation) => void;
   onOpenWebUrl?: (url: string) => void;
 }
@@ -104,6 +106,7 @@ export function DocumentPreviewStage({
   spreadsheetData,
   officeData,
   imageData,
+  imageSrc = null,
   zipData = null,
   imageZoom,
   onImageZoomChange,
@@ -146,6 +149,7 @@ export function DocumentPreviewStage({
   onRefineAiDraft,
   onExitCsvSourceMode,
   onEnterCsvSourceMode,
+  onRefreshFiles,
   onOpenLocalFile,
   onOpenWebUrl,
 }: DocumentPreviewStageProps) {
@@ -211,7 +215,7 @@ export function DocumentPreviewStage({
         compact
         fileActions={fileActions}
         onAnchorChange={onChartAnchorChange}
-        onAskAiForSelection={onAskAiForSelection}
+        onAskAiForSelection={(promptText) => onAskAiForSelection(promptText)}
       />
     );
   }
@@ -308,15 +312,17 @@ export function DocumentPreviewStage({
         fileName={entry.name}
         data={zipData}
         compact
+        onRefreshFiles={onRefreshFiles}
       />
     );
   }
 
-  if (isImage && imageData) {
+  const resolvedImageSrc = imageSrc ?? imageData?.dataUrl ?? null;
+  if (isImage && resolvedImageSrc) {
     return (
       <div className="dp-image-view">
         <ImageZoomStage
-          src={imageData.dataUrl}
+          src={resolvedImageSrc}
           alt={entry.name}
           compact
           zoom={imageZoom}

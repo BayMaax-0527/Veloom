@@ -7,6 +7,7 @@ import type {
   SpreadsheetSearchLocation,
 } from "@veloom/shared/Types.js";
 import type { readBackupDatabases } from "./BackupDatabase.js";
+import { AsyncSemaphore } from "./LocalMediaLimiter.js";
 
 export type FileJob =
   | {
@@ -19,7 +20,8 @@ export type FileJob =
   | { type: "validate"; bytes: Uint8Array; entryName?: "state/workspace.json" | "state/project.json" }
   | { type: "cells"; ext: string; bytes: Uint8Array; limit: number }
   | { type: "sheet"; ext: string; bytes: Uint8Array; target?: SpreadsheetSearchLocation }
-  | { type: "generate"; input: XlsxGenerationInput };
+  | { type: "generate"; input: XlsxGenerationInput }
+  | { type: "pdfPages"; bytes: Uint8Array; maxPages: number };
 
 interface Results {
   export:
@@ -32,9 +34,11 @@ interface Results {
   cells: { text: string; location: SpreadsheetSearchLocation }[];
   sheet: SpreadsheetPreviewData;
   generate: Uint8Array;
+  pdfPages: Array<{ number: number; text: string; totalPages: number }>;
 }
 
 const DEFAULT_FILE_JOB_TIMEOUT_MS = 120_000;
+const fileJobSemaphore = new AsyncSemaphore(2);
 
 function minimalWorkerEnv(sourceTree: boolean): Record<string, string> {
   const env: Record<string, string> = {};
@@ -56,57 +60,65 @@ export function runFileJob<J extends FileJob>(
   job: J,
   timeoutMs = DEFAULT_FILE_JOB_TIMEOUT_MS
 ): Promise<Results[J["type"]]> {
-  return new Promise((resolve, reject) => {
-    const source = import.meta.url.endsWith(".ts");
-    const entry =
-      job.type === "generate" || job.type === "sheet" || job.type === "cells"
-        ? "SheetWorker"
-        : "BackupWorker";
-    const worker = new Worker(
-      new URL(source ? "./WorkerSource.mjs" : "./" + entry + ".js", import.meta.url),
-      {
-        name: entry,
-        execArgv: [],
-        env: minimalWorkerEnv(source),
-        workerData: { entry, job },
-      }
-    );
-    let result: Results[J["type"]] | undefined;
-    let completed = false;
-    let settled = false;
-    const finish = (err?: unknown) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (err !== undefined) {
-        void worker.terminate().catch(() => {});
-        reject(err);
-      } else {
-        resolve(result as Results[J["type"]]);
-      }
-    };
-    const timer = setTimeout(() => {
-      finish(new Error("文件处理进程超时"));
-    }, timeoutMs);
-    timer.unref?.();
-    worker.once("message", (value) => {
-      result = value;
-      completed = true;
-    });
-    worker.once("error", (err) => {
-      // Worker errors retain their name but lose the subclass used by both XLS fallback paths.
-      if (
-        (job.type === "sheet" || job.type === "cells") &&
-        job.ext === ".xls" &&
-        err instanceof Error &&
-        err.name === "LegacyXlsNeedsSofficeError"
-      ) {
-        finish(new LegacyXlsNeedsSofficeError(err.message));
-      } else finish(err);
-    });
-    worker.once("exit", (code) => {
-      if (code !== 0 || !completed) finish(new Error("文件处理进程意外退出"));
-      else finish();
-    });
-  });
+  return fileJobSemaphore.run(
+    () =>
+      new Promise((resolve, reject) => {
+        const source = import.meta.url.endsWith(".ts");
+        const entry =
+          job.type === "generate" || job.type === "sheet" || job.type === "cells" || job.type === "pdfPages"
+            ? "SheetWorker"
+            : "BackupWorker";
+        const worker = new Worker(
+          new URL(source ? "./WorkerSource.mjs" : "./" + entry + ".js", import.meta.url),
+          {
+            name: entry,
+            execArgv: [],
+            env: minimalWorkerEnv(source),
+            resourceLimits: {
+              maxOldGenerationSizeMb: entry === "SheetWorker" ? 256 : 512,
+            },
+            workerData: { entry, job },
+          }
+        );
+        let result: Results[J["type"]] | undefined;
+        let completed = false;
+        let settled = false;
+        const finish = (err?: unknown) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          void worker.terminate().catch(() => {});
+          if (err !== undefined) {
+            reject(err);
+          } else {
+            resolve(result as Results[J["type"]]);
+          }
+        };
+        const timer = setTimeout(() => {
+          finish(new Error("文件处理进程超时"));
+        }, timeoutMs);
+        timer.unref?.();
+        worker.once("message", (value) => {
+          result = value;
+          completed = true;
+          finish();
+        });
+        worker.once("error", (err) => {
+          // Worker errors retain their name but lose the subclass used by both XLS fallback paths.
+          if (
+            (job.type === "sheet" || job.type === "cells") &&
+            job.ext === ".xls" &&
+            err instanceof Error &&
+            err.name === "LegacyXlsNeedsSofficeError"
+          ) {
+            finish(new LegacyXlsNeedsSofficeError(err.message));
+          } else finish(err);
+        });
+        worker.once("exit", (code) => {
+          if (settled) return;
+          if (code !== 0 || !completed) finish(new Error("文件处理进程意外退出"));
+          else finish();
+        });
+      })
+  );
 }

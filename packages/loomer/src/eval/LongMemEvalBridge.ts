@@ -5,6 +5,7 @@ import {
   createLoomerMemory,
   EvidenceScope,
   type IngestEventInput,
+  isVisible,
   type LoomerMemory,
   type LoomerModelInput,
   type MemoryExtractContext,
@@ -164,16 +165,24 @@ function queryValidFactsAt(
   memory: LoomerMemory,
   namespace: Namespace,
   atMs: number,
-  knownAtMs: number
+  knownAtMs: number,
+  external: boolean
 ): FactRow[] {
   return memory.db.driver
     .prepare(
       `SELECT * FROM narrative_facts
-       WHERE domain = ? AND recorded_until IS NULL AND created_at <= ?
+       WHERE domain = ? AND created_at <= ? AND (recorded_until IS NULL OR recorded_until > ?)
          AND valid_from <= ? AND (invalid_at IS NULL OR invalid_at > ?)
        ORDER BY valid_from DESC, created_at DESC`
     )
-    .all<FactRow>(namespace, knownAtMs, atMs, atMs);
+    .all<FactRow>(namespace, knownAtMs, knownAtMs, atMs, atMs)
+    .filter((row) =>
+      isVisible(memory.db.driver, row.citations_json, {
+        domain: namespace,
+        external,
+        knownAt: knownAtMs,
+      })
+    );
 }
 
 export function defaultLongMemEvalAnswerer(input: LongMemEvalAnswererInput): LongMemEvalPredictedAnswer {
@@ -314,7 +323,13 @@ export async function runLongMemEvalBenchmark(
       totalConflictNumerator += conflictRatio.numerator;
       totalConflictDenominator += conflictRatio.denominator;
 
-      const activeFactsAtQuery = queryValidFactsAt(memory, namespace, queryAtMs, questionMs);
+      const activeFactsAtQuery = queryValidFactsAt(
+        memory,
+        namespace,
+        queryAtMs,
+        questionMs,
+        options.externalModel ?? true
+      );
       const compiledContext = memory.compileContext(record.question, {
         namespace,
         at: queryAtMs,

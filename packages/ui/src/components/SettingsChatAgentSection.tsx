@@ -17,6 +17,7 @@ import { useT } from "../app/UseLocale.js";
 import { Select } from "../primitives/Index.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
+import { confirmAction } from "./ConfirmDialog.js";
 import type { ProvidersSubTab } from "./SettingsProvidersSection.js";
 
 const INSTRUCTION_PRESET_SPECS: ReadonlyArray<{ id: string; labelKey: I18nKey; textKey: I18nKey }> = [
@@ -196,6 +197,15 @@ export function SettingsChatAgentSection({
   });
 
   async function applyInstructionImmediately(nextText: string, noticeMessage: string) {
+    if (instructionsRef.current.trim() && instructionsRef.current.trim() !== nextText.trim()) {
+      const ok = await confirmAction({
+        title: t(nextText.trim() ? "sc.chat.overwriteInstTitle" : "sc.chat.clearInstTitle"),
+        description: t("sc.chat.overwriteInstDesc"),
+        confirmLabel: t(nextText.trim() ? "common.confirm" : "sc.chat.clear"),
+        tone: "danger",
+      });
+      if (!ok) return;
+    }
     instructionsRef.current = nextText;
     setInstructions(nextText);
     const saved = await flushInstructions();
@@ -257,7 +267,7 @@ export function SettingsChatAgentSection({
             </div>
           )}
 
-          <div className="vl-settings-row">
+          <div className="vl-settings-row" data-setting-id="chat-default-model">
             <div>
               <div className="vl-setting-label">{t("settings.chat.defaultEngineLabel")}</div>
               <p>{t("sc.chat.defaultEngineDesc")}</p>
@@ -384,7 +394,7 @@ export function SettingsChatAgentSection({
               <Switch.Thumb className="switch-thumb" />
             </Switch.Root>
           </div>
-          <details className="vl-settings-disclosure">
+          <details className="vl-settings-disclosure" data-setting-id="chat-instructions">
             <summary>
               <div className="vl-disclosure-summary-copy">
                 <span className="vl-setting-label">{t("settings.chat.instructionsLabel")}</span>
@@ -447,7 +457,7 @@ export function SettingsChatAgentSection({
         </div>
       </section>
 
-      <section className="vl-settings-section">
+      <section className="vl-settings-section" data-setting-id="chat-privacy">
         <header>
           <h3>{t("sc.chat.privacyGroupTitle")}</h3>
         </header>
@@ -493,19 +503,24 @@ export function SettingsChatAgentSection({
                     {t("sc.chat.providerUnavailable", { id: preferences.privacyProviderId })}
                   </option>
                 )}
-              {visibleProviders.map((p) => (
-                <option key={p.id} value={p.id} disabled={!p.ready}>
-                  {t("sc.chat.providerOption", {
-                    label: p.label,
-                    kind: p.kind === "api" ? t("sc.chat.directApi") : p.vendor,
-                    status: p.credentialsUnavailable
-                      ? t("sc.chat.statusMissingKey")
-                      : p.ready
-                        ? ""
-                        : t("sc.chat.statusNotReady"),
-                  })}
-                </option>
-              ))}
+              {visibleProviders.map((p) => {
+                const isCloudAcp = p.kind !== "api";
+                return (
+                  <option key={p.id} value={p.id} disabled={!p.ready || isCloudAcp}>
+                    {t("sc.chat.providerOption", {
+                      label: p.label,
+                      kind: p.kind === "api" ? t("sc.chat.directApi") : p.vendor,
+                      status: isCloudAcp
+                        ? t("sc.chat.statusCloudAcpUnsafe")
+                        : p.credentialsUnavailable
+                          ? t("sc.chat.statusMissingKey")
+                          : p.ready
+                            ? ""
+                            : t("sc.chat.statusNotReady"),
+                    })}
+                  </option>
+                );
+              })}
             </Select>
           </div>
 
@@ -661,7 +676,7 @@ export function SettingsChatAgentSection({
 
       <section className="vl-settings-section">
         <div className="vl-settings-list">
-          <details className="vl-settings-disclosure">
+          <details className="vl-settings-disclosure" data-setting-id="chat-compact">
             <summary>
               <div className="vl-disclosure-summary-copy">
                 <span className="vl-setting-label">{t("settings.chat.contextLabel")}</span>
@@ -764,6 +779,12 @@ export function SettingsChatAgentSection({
                     }
                   >
                     <option value="">{t("sc.chat.followChatModel")}</option>
+                    {preferences.summaryProviderId &&
+                      !enabledApiProfiles.some((p) => `api:${p.id}` === preferences.summaryProviderId) && (
+                        <option value={preferences.summaryProviderId} disabled>
+                          {t("sc.chat.providerUnavailable", { id: preferences.summaryProviderId })}
+                        </option>
+                      )}
                     {enabledApiProfiles.map((p) => (
                       <option key={p.id} value={`api:${p.id}`} disabled={p.credentialsUnavailable}>
                         {t("sc.chat.summaryApiOption", {

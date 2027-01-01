@@ -17,6 +17,11 @@ export const ZH_APP_HOOKS = {
   "ah.personal": "个人",
   "ah.listSeparator": "、",
   "ah.closeDialog": "关闭弹窗",
+  "ah.resizeLeftSidebar": "调整左侧栏宽度",
+  "ah.resizeRightPane": "调整右侧栏宽度",
+  "ah.pdf.removeText": "删除文字批注",
+  "ah.pdf.removeStamp": "删除印章或签名",
+  "ah.pdf.removeRedaction": "删除密文框",
 
   // Chat secondary actions (UseChatSecondaryActions)
   "ah.chat.overwriteTurnsTitle": "{action}将替换后续 {count} 轮历史对话",
@@ -26,6 +31,7 @@ export const ZH_APP_HOOKS = {
   "ah.chat.regenerate": "重新生成",
   "ah.chat.backupBranchCreated": "已将重发前完整对话自动归档为备份分支会话",
   "ah.chat.compactFailed": "压缩上下文失败",
+  "ah.chat.compactBusyToast": "当前正在生成或压缩回复，请稍后再试",
   "ah.chat.compactedExtractive":
     "已将 {count} 条历史消息整理为原文摘录摘要（未检测到可用模型，未做语义改写）",
   "ah.chat.compactedSummary": "已将 {count} 条历史消息压缩为精简摘要",

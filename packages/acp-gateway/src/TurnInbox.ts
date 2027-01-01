@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { type ReplaySelection, replaySelection } from "@veloom/shared/Replication.js";
+import {
+  parseReplicationCommand,
+  type ReplaySelection,
+  replaySelection,
+} from "@veloom/shared/Replication.js";
 import type {
   PromptAttachment,
   TurnInboxItem,
@@ -189,6 +193,12 @@ export class TurnInbox {
   promoteToSteer(id: string): TurnInboxItem | null {
     const turnIdx = this.nextTurnQueue.findIndex((item) => item.id === id);
     if (turnIdx < 0) return null;
+    const candidate = this.nextTurnQueue[turnIdx];
+    if (!candidate) return null;
+    // Replication / replay commands require their own skill context and turn setup; never inject mid-turn.
+    if (candidate.replay || parseReplicationCommand(candidate.text)) {
+      return null;
+    }
     const [existing] = this.nextTurnQueue.splice(turnIdx, 1);
     if (!existing) return null;
     const promoted: TurnInboxItem = {
@@ -199,6 +209,31 @@ export class TurnInbox {
     this.nextStepQueue.push(promoted);
     this.notify();
     return { ...promoted, ...(promoted.attachments ? { attachments: [...promoted.attachments] } : {}) };
+  }
+
+  /**
+   * Demotes unconsumed user `nextStep` steers to the head of `nextTurn` when a turn
+   * ends via cancellation or error so they never hijack the next unrelated turn or
+   * remain frozen in PendingSteerBubbles on an idle session.
+   */
+  demoteUnconsumedSteers(): TurnInboxItem[] {
+    if (this.nextStepQueue.length === 0) return [];
+    const leftover = this.nextStepQueue.splice(0, this.nextStepQueue.length);
+    const demoted: TurnInboxItem[] = [];
+    for (const item of leftover) {
+      if (item.source === "todo-reminder") continue;
+      if (item.kind === "steer") {
+        demoted.push({ ...item, kind: "followup" });
+      }
+    }
+    if (demoted.length > 0) {
+      this.nextTurnQueue.unshift(...demoted);
+    }
+    this.notify();
+    return demoted.map((item) => ({
+      ...item,
+      ...(item.attachments ? { attachments: [...item.attachments] } : {}),
+    }));
   }
 
   remove(id: string): boolean {

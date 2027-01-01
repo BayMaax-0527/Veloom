@@ -1,11 +1,11 @@
-import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { access, readdir, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
-import { resolveSafeSpawnCommand } from "@veloom/shared/WinFsHelpers.js";
+import { runSofficeProcessIsolated } from "@veloom/shared/SofficeRunner.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -19,7 +19,6 @@ export const SOFFICE_HEADLESS_FLAGS = [
 export const MAX_PDF_BYTES = 40 * 1024 * 1024;
 const MAX_PREVIEW_CACHE_BYTES = 200 * 1024 * 1024;
 const MAX_PREVIEW_CACHE_FILES = 60;
-const SOFFICE_KILL_GRACE_MS = 1500;
 
 const activePreviewCacheKeyCounts = new Map<string, number>();
 const activePruneByDir = new Map<string, Promise<void>>();
@@ -36,78 +35,28 @@ export function retainPreviewCacheKey(cacheFileName: string): () => void {
   };
 }
 
-function killPreviewProcessTree(child: ChildProcess): void {
-  const pid = child.pid;
-  if (!pid || child.exitCode !== null) return;
-  if (process.platform === "win32") {
-    try {
-      spawn("taskkill", ["/pid", String(pid), "/t", "/f"], { stdio: "ignore", windowsHide: true }).unref();
-    } catch {
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        /* exited */
-      }
-    }
-    return;
-  }
-  const signalGroup = (sig: NodeJS.Signals) => {
-    try {
-      process.kill(-pid, sig);
-    } catch {
-      try {
-        child.kill(sig);
-      } catch {
-        /* exited */
-      }
-    }
-  };
-  signalGroup("SIGTERM");
-  const timer = setTimeout(() => {
-    if (child.exitCode === null) signalGroup("SIGKILL");
-  }, SOFFICE_KILL_GRACE_MS);
-  timer.unref?.();
-}
-
 export async function runSofficeIsolatedProcess(
   soffice: string,
   args: readonly string[],
-  options: { timeoutMs: number; env?: NodeJS.ProcessEnv }
+  options: { timeoutMs: number; env?: NodeJS.ProcessEnv; signal?: AbortSignal }
 ): Promise<void> {
-  const launch = resolveSafeSpawnCommand(soffice, args, options.env ?? process.env);
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(launch.command, launch.args, {
-      env: options.env ?? process.env,
-      detached: process.platform !== "win32",
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    });
-    let timedOut = false;
-    let settled = false;
-    let stderrText = "";
-    child.stdout?.resume();
-    child.stderr?.on("data", (chunk: Buffer) => {
-      if (stderrText.length < 1024) stderrText += chunk.toString("utf8").slice(0, 1024 - stderrText.length);
-    });
-    const timer = setTimeout(() => {
-      if (settled) return;
-      timedOut = true;
-      killPreviewProcessTree(child);
-    }, options.timeoutMs);
-    timer.unref?.();
-    const finish = (err?: Error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      err ? reject(err) : resolve();
-    };
-    child.once("error", finish);
-    child.once("close", (code) => {
-      if (timedOut) finish(new Error(`LibreOffice preview timed out after ${options.timeoutMs}ms`));
-      else if (code !== 0) finish(new Error(`LibreOffice exit ${code}: ${stderrText.trim()}`));
-      else finish();
-    });
+  const res = await runSofficeProcessIsolated(soffice, args, {
+    timeoutMs: options.timeoutMs,
+    env: options.env ?? process.env,
+    signal: options.signal,
+    maxOutputBytes: 4096,
   });
+  if (res.aborted) {
+    throw options.signal?.reason instanceof Error
+      ? options.signal.reason
+      : new Error("LibreOffice preview cancelled");
+  }
+  if (res.timedOut) {
+    throw new Error(`LibreOffice preview timed out after ${options.timeoutMs}ms`);
+  }
+  if (res.exitCode !== 0) {
+    throw new Error(`LibreOffice exit ${res.exitCode}: ${res.stderr.trim()}`);
+  }
 }
 
 export async function prunePreviewCache(

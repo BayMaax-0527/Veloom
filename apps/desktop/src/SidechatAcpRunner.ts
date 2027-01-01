@@ -19,6 +19,7 @@ export interface SidechatAcpPromptParams {
   projectId?: string;
   providerId: ProviderId;
   modelId?: string | null;
+  thoughtLevel?: string | null;
   projectPath: string;
   systemPrompt: string;
   promptText: string;
@@ -212,6 +213,7 @@ export async function runDesktopAcpSidechatPrompt(
       {
         providerId: params.providerId,
         modelId: normalizedModelId,
+        ...(params.thoughtLevel ? { thoughtLevel: params.thoughtLevel } : {}),
         ...(safeMode ? { modeId: safeMode } : {}),
       },
       created.configOptions,

@@ -28,6 +28,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { isImeComposing } from "../app/ImeGuard.js";
+import { confirmAction } from "./ConfirmDialog.js";
 import { useT } from "../app/UseLocale.js";
 import { Select } from "../primitives/Index.js";
 import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
@@ -340,6 +341,13 @@ export function SettingsSpeechSection({
 
   async function handleUninstall() {
     if (busyAction) return;
+    const ok = await confirmAction({
+      title: t("sp.speech.uninstallConfirmTitle"),
+      description: t("sp.speech.uninstallConfirmDesc"),
+      confirmLabel: t("sp.speech.uninstall"),
+      tone: "danger",
+    });
+    if (!ok) return;
     busyActionRef.current = "uninstall";
     setBusyAction("uninstall");
     statusSeqRef.current += 1;
@@ -382,7 +390,7 @@ export function SettingsSpeechSection({
         : t("sp.speech.permOnFirstRecord");
 
   const speechContent = (
-    <section className="vl-settings-section">
+    <section className="vl-settings-section" data-setting-id="chat-speech">
       <header>
         <h3>{embedded ? t("sp.speech.titleVoiceInput") : t("sp.speech.titleEngineAndMic")}</h3>
         {speechPref.engine === "cloud_api" && onOpenApiProviders && (

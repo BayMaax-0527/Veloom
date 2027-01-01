@@ -59,7 +59,7 @@ function cursor(value: unknown): Partial<SourceCursor> {
 function storedSources(store: LoomLiteDb) {
   return store.db
     .prepare(
-      "SELECT source_id,category,domain,collection_state,access_tier,project_scope_id,cursor_token,last_synced_at,last_gap_note FROM sources_cursor WHERE category NOT IN ('agent_decision','supplement','owner_override')"
+      "SELECT source_id,category,domain,collection_state,access_tier,project_scope_id,cursor_token,last_synced_at,last_gap_note FROM sources_cursor WHERE category NOT IN ('agent_decision','supplement','owner_override') AND source_id NOT LIKE 'owner:%'"
     )
     .all() as unknown as Omit<Required<LiteSource>, "plan_cache_json">[];
 }

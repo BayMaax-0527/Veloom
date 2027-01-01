@@ -8,6 +8,7 @@ import {
   type DocxSectionSpec,
 } from "@veloom/shared/OfficeDeliverables.js";
 import { getRenderableBlocks, summaryBlocks } from "@veloom/shared/Timeline.js";
+import { sanitizeWindowsSafeFilename } from "@veloom/shared/WinFsHelpers.js";
 import type { MessageRecord, PromptAttachment, SessionRecord } from "@veloom/shared";
 import { restoreChatImageAttachments } from "./ChatImageHistory.js";
 import { readCliScreenshotDataUrl } from "./CliToolMediaStore.js";
@@ -23,11 +24,10 @@ export function formatSessionMarkdownExport(params: {
 }): { ok: true; markdown: string; defaultName: string } | { ok: false; error: string } {
   const { sess, projectName, messages, messageId } = params;
   const safeFileTitle = (raw: string): string =>
-    raw
-      .replace(/[\\/:*?"<>|]/g, "-")
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 48) || t("rt.export.defaultFileTitle");
+    sanitizeWindowsSafeFilename(raw, {
+      fallback: t("rt.export.defaultFileTitle"),
+      maxLength: 48,
+    });
   const locale = getActiveLocale();
   const formatBody = (msg: MessageRecord): string => {
     let base = msg.content.trim() || t("rt.export.emptyBody");

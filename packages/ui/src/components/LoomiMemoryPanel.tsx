@@ -7,6 +7,7 @@ import { useT } from "../app/UseLocale.js";
 import { Button } from "../primitives/Button.js";
 import { Input } from "../primitives/Input.js";
 import { useOptionalVeloomClient } from "../services/VeloomClient.js";
+import { confirmAction } from "./ConfirmDialog.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import styles from "./LoomiMemoryPanel.module.css";
 
@@ -14,6 +15,7 @@ export interface LoomiMemoryPanelProps {
   domain?: LiteDomain;
   loomiName?: string;
   active?: boolean;
+  enabled?: boolean;
   onChanged?: () => void;
 }
 
@@ -33,6 +35,7 @@ export function LoomiMemoryPanel({
   domain: defaultDomain = "work",
   loomiName = "Loomi",
   active = true,
+  enabled = true,
   onChanged,
 }: LoomiMemoryPanelProps) {
   const { t } = useT();
@@ -108,7 +111,7 @@ export function LoomiMemoryPanel({
   );
 
   useEffect(() => {
-    if (!active) {
+    if (!active || !enabled) {
       loadSeqRef.current += 1;
       setLoading(false);
       return;
@@ -118,7 +121,7 @@ export function LoomiMemoryPanel({
     setTarget(null);
     setReceipt(null);
     void load(domain);
-  }, [active, domain, load]);
+  }, [active, enabled, domain, load]);
 
   const mutate = async (
     keyId: string,
@@ -180,12 +183,20 @@ export function LoomiMemoryPanel({
   };
 
   const handleForget = (item: FlatMemoryItem) => {
-    const useStopPref = item.listKind === "preference" && item.fact.factKind === "preference";
-    void mutate(item.id, (veloom) =>
-      useStopPref
-        ? veloom.loom2.core.lite({ op: "stopPreference", factId: item.id })
-        : veloom.loom2.core.lite({ op: "withdrawFact", factId: item.id, domain: domainRef.current })
-    );
+    void confirmAction({
+      title: t("lt.mem.forgetConfirmTitle"),
+      description: item.text,
+      confirmLabel: t("lt.mem.forgetAction"),
+      tone: "danger",
+    }).then((ok) => {
+      if (!ok) return;
+      const useStopPref = item.listKind === "preference" && item.fact.factKind === "preference";
+      void mutate(item.id, (veloom) =>
+        useStopPref
+          ? veloom.loom2.core.lite({ op: "stopPreference", factId: item.id })
+          : veloom.loom2.core.lite({ op: "withdrawFact", factId: item.id, domain: domainRef.current })
+      );
+    });
   };
 
   const flatItems = useMemo<FlatMemoryItem[]>(() => {
@@ -214,6 +225,14 @@ export function LoomiMemoryPanel({
   const mutedWorks = data?.mutedWorks ?? [];
   const downgradedTopics = data?.downgradedTopics ?? [];
   const quietCount = mutedWorks.length + downgradedTopics.length;
+
+  if (!enabled) {
+    return (
+      <div className={styles.root}>
+        <div className={styles.empty}>{t("lt.mem.loomiDisabledGate", { loomiName })}</div>
+      </div>
+    );
+  }
 
   return (
     <div className={styles.root}>
@@ -263,6 +282,7 @@ export function LoomiMemoryPanel({
           {t("lt.mem.quickAddBtn")}
         </Button>
       </div>
+      <div className={styles.empty}>{t("lt.mem.styleRuleHint")}</div>
 
       {target !== null && (
         <Input

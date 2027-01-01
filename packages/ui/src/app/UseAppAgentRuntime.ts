@@ -5,6 +5,7 @@ import { parseControlSlashCommand } from "../components/ComposerHelpers.js";
 import { pushFloatingToast, type ToastScope } from "../components/FloatingToast.js";
 import type { SidechatTabRequest } from "../components/RightWorkbenchTypes.js";
 import type { AppNavTab } from "./AppTypes.js";
+import { useQuickTranscriptActive } from "./ChatSharedState.js";
 import { useAgentCollab } from "./UseAgentCollab.js";
 import { useAgentPowerTools } from "./UseAgentPowerTools.js";
 import { useAgentWorkflow } from "./UseAgentWorkflow.js";
@@ -37,8 +38,9 @@ export function useAppAgentRuntime({
     loom2RefreshSignal,
     activeProjectId
   );
+  const quickTranscriptActive = useQuickTranscriptActive();
   const agentWorkflow = useAgentWorkflow(activeSessionId, {
-    isViewingChat: navTab === "chat",
+    isViewingChat: navTab === "chat" || quickTranscriptActive,
   });
   const agentCollab = useAgentCollab(activeSessionId);
   const agentPowerTools = useAgentPowerTools(activeSessionId, {

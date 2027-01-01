@@ -1,5 +1,3 @@
-import { rekeyHistory } from "./BackupIdentity.js";
-import { parseHistoryScope } from "./ConversationHistory.js";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
@@ -7,25 +5,28 @@ import { isBlockedCliProviderId, isBlockedModelId } from "@veloom/shared/Blocked
 import type { BackupConversationScope } from "@veloom/shared/Types.js";
 import { redactSensitiveText } from "./BackupConfig.js";
 import { type BackupFileTransaction, existingFile, validateDatabaseLocation } from "./BackupFiles.js";
+import { rekeyHistory } from "./BackupIdentity.js";
 import {
   type BackupRow,
   type BackupSnapshot,
   type BackupTables,
   type BackupValue,
-  OPTIONAL_WORKSPACE_TABLES,
-  REQUIRED_WORKSPACE_TABLES,
-  WORKSPACE_TABLES_ORDERED,
   exportSupplementaryTables,
   filterScheduledTaskChildren,
+  OPTIONAL_WORKSPACE_TABLES,
   prepareProjectSnapshotForRestore,
-  sanitizeMessageRowForBackup,
+  REQUIRED_WORKSPACE_TABLES,
   redactField,
   redactJsonField,
+  sanitizeMessageRowForBackup,
   serializeBackupRow,
+  WORKSPACE_TABLES_ORDERED,
 } from "./BackupProjectScope.js";
 import { trashFailedDatabase } from "./BackupTrash.js";
+import { parseHistoryScope } from "./ConversationHistory.js";
 import { migrateDatabase } from "./DatabaseMigrations.js";
 import { normalizeProjectPathForCompare } from "./DatabaseSchema.js";
+import { externalizeLargeImagePayloads } from "./StorageHygiene.js";
 import { storedScheduleBlockReason } from "./TaskPermissions.js";
 
 const requiredWorkspaceTables: readonly string[] = REQUIRED_WORKSPACE_TABLES;
@@ -673,6 +674,18 @@ function* applyTables(
               effectiveRow.updated_at = local.updated_at;
             }
           }
+        }
+      }
+      if (table === "messages" && dataRoot && typeof effectiveRow.image_payloads_json === "string") {
+        const externalized = externalizeLargeImagePayloads(dataRoot, effectiveRow.image_payloads_json);
+        if (externalized !== effectiveRow.image_payloads_json) {
+          effectiveRow = {
+            ...effectiveRow,
+            image_payloads_json: externalized,
+            ...(columns.includes("has_external_media")
+              ? { has_external_media: externalized?.includes("externalMediaPath") ? 1 : 0 }
+              : {}),
+          };
         }
       }
       insert.run(...columns.map((key) => decode(effectiveRow[key])));

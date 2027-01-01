@@ -186,12 +186,25 @@ export function mandateRequest(
 ): string {
   const msgs = REVIEW_TEXT[locale];
   const driver = ensureDeliverySqliteDriver(db);
-  const row = driver
-    .prepare(
-      `SELECT content_md FROM agent_turns WHERE domain=? AND turn_id=? AND role='user'
-    AND json_extract(execution_json,'$.status') IN ('completed','partial')`
-    )
-    .get<{ content_md: unknown }>(m.domain, m.userId);
+  const hasTable = (name: string) =>
+    Boolean(driver.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=? LIMIT 1").get(name));
+  const turnTable = hasTable("agent_turns") ? "agent_turns" : hasTable("work_turns") ? "work_turns" : null;
+  let row: { content_md: unknown } | undefined;
+  if (turnTable) {
+    row = driver
+      .prepare(
+        `SELECT content_md FROM ${turnTable} WHERE domain=? AND turn_id=? AND role='user'
+      AND json_extract(execution_json,'$.status') IN ('completed','partial')`
+      )
+      .get<{ content_md: unknown }>(m.domain, m.userId);
+  }
+  if (!row && hasTable("conversation_turns")) {
+    row = driver
+      .prepare(
+        "SELECT content_md FROM conversation_turns WHERE domain=? AND turn_id=? AND role='user' LIMIT 1"
+      )
+      .get<{ content_md: unknown }>(m.domain, m.userId);
+  }
   check(row && hash(row.content_md) === m.requestHash, msgs.changed);
   return String(row.content_md);
 }

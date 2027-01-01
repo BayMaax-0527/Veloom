@@ -1,4 +1,6 @@
 import { relative } from "node:path";
+import { evaluatePrivacySignals, isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
+import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 import type { ProjectRecord } from "@veloom/shared/Types.js";
 import { toProjectRelativePosixPath } from "@veloom/shared/WinFsHelpers.js";
 import type { HostWorkspaceToolHandler } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
@@ -6,9 +8,11 @@ import { writeAcpTurnAccess } from "./AcpTurnAccess.js";
 import { executeAgentWorkflowTool, PRESENT_FILES_TOOL_NAME } from "./AgentWorkflowTools.js";
 import { executeAudioTranscribeTool } from "./AudioTranscribeTool.js";
 import { requestDirectPermission } from "./DirectPermission.js";
+import { recordDynamicEgressRead, unmaskToolArgsDeep } from "./EgressLedgerService.js";
 import { executeBoundGoalTool, GET_GOAL_TOOL_NAME, UPDATE_GOAL_TOOL_NAME } from "./GoalTools.js";
 import { executeJobTool } from "./JobTools.js";
 import { isLoomiSessionId } from "./LoomiSessionPool.js";
+import { syncLiveAcpSessionForPlanMode } from "./MainAcpConfig.js";
 import { type LiveSessionEntry, type MainRuntime, markAppWritten } from "./MainRuntime.js";
 import { executeOfficeConnectorTool } from "./OfficeConnectorTools.js";
 import { resolveAuthorizedOfficePath } from "./OfficeDocumentPaths.js";
@@ -20,10 +24,9 @@ import { normalizeMountTable } from "./ProjectMountTable.js";
 import { createRehearsal } from "./RehearsalContext.js";
 import { replicationPythonArgs } from "./ReplicationPrompt.js";
 import { loadSkillContext, readSkillInstructions } from "./SkillContext.js";
-import { hasLocalOnlyTurnMaterial } from "./WebSearchTurnRuntime.js";
-import { unmaskToolArgsDeep } from "./EgressLedgerService.js";
-import { getAcpPiiUnmasker } from "./TurnPrivacyRouter.js";
+import { getAcpPiiUnmasker, markSessionPrivacyTainted, setAcpPiiUnmasker } from "./TurnPrivacyRouter.js";
 import { applyTaintGateToPermission } from "./TurnTaintGuard.js";
+import { hasLocalOnlyTurnMaterial } from "./WebSearchTurnRuntime.js";
 import { executeOpenWorkbenchViewTool } from "./WorkbenchFocusTool.js";
 import { executeGlobProjectFilesTool } from "./WorkspaceFileSearch.js";
 import { executeGitInspectTool } from "./WorkspaceGitTools.js";
@@ -55,11 +58,43 @@ export function createAcpHostWorkspaceToolHandler(
     }
     const signal = AbortSignal.any([turn.signal, reqSignal]);
     const shield = getAcpPiiUnmasker(entry)?.shield;
-    const args = shield ? (unmaskToolArgsDeep(shield, rawArgs) as typeof rawArgs) : rawArgs;
-    const finalize = (res: Awaited<ReturnType<HostWorkspaceToolHandler>>) =>
-      shield && typeof res.outputText === "string" && res.outputText.length > 0
-        ? { ...res, outputText: shield.mask(res.outputText).text }
-        : res;
+    const args = shield ? (unmaskToolArgsDeep(shield, rawArgs, 0, name) as typeof rawArgs) : rawArgs;
+    const finalize = (res: Awaited<ReturnType<HostWorkspaceToolHandler>>) => {
+      if (
+        !res.isError &&
+        typeof args.path === "string" &&
+        /read_document|pdf_read|document_render/.test(name)
+      ) {
+        recordDynamicEgressRead(
+          typeof rt.db?.getRawDatabase === "function" ? rt.db.getRawDatabase() : null,
+          {
+            sessionId: eventSessionId,
+            turnId: entry.activePythonRunId ?? eventSessionId,
+            providerId: entry.providerId,
+            modelId: entry.configState?.currentModelId ?? null,
+          },
+          args.path,
+          name
+        );
+      }
+      if (typeof res.outputText !== "string" || res.outputText.length === 0) return res;
+      let activeShield = getAcpPiiUnmasker(entry)?.shield;
+      if (
+        !activeShield &&
+        isPrivacyModeEnabled(rt.cachedPreferences) &&
+        evaluatePrivacySignals({ texts: [res.outputText] }).isPrivate
+      ) {
+        markSessionPrivacyTainted(rt, eventSessionId);
+        if (eventSessionId !== sessionId) markSessionPrivacyTainted(rt, sessionId);
+        activeShield = createReversiblePiiShield();
+        setAcpPiiUnmasker(entry, {
+          shield: activeShield,
+          text: activeShield.createStreamUnmasker(),
+          thought: activeShield.createStreamUnmasker(),
+        });
+      }
+      return activeShield ? { ...res, outputText: activeShield.mask(res.outputText).text } : res;
+    };
     const isLoomi =
       Boolean(input.isLoomi) ||
       isLoomiSessionId(sessionId) ||
@@ -222,10 +257,11 @@ export function createAcpHostWorkspaceToolHandler(
         ) {
           // A warm Loomi CLI keeps the same catalog across turns. Check the current binding on each call.
           const replica = entry.activeReplication;
+          const isPlanSafeJobRead = name === "veloom_job_list" || name === "veloom_job_output";
           if (
             (isLoomi && !replica && name !== "veloom_save_personal_skill") ||
             branchRestricted ||
-            isPlanMode
+            (isPlanMode && !isPlanSafeJobRead)
           )
             return { isError: true, outputText: "当前受限会话不可执行该工具。" };
           await entry.foregroundHooks?.verify?.();
@@ -246,9 +282,9 @@ export function createAcpHostWorkspaceToolHandler(
                       policy: await rt.configStore.getPermissionPolicy(),
                       model: {
                         providerId: entry.providerId,
-                        modelId: entry.configState.currentModelId,
-                        thoughtLevel: entry.configState.currentThoughtLevel,
-                        modeId: entry.configState.currentModeId,
+                        modelId: entry.configState?.currentModelId ?? null,
+                        thoughtLevel: entry.configState?.currentThoughtLevel ?? null,
+                        modeId: entry.configState?.currentModeId ?? null,
                       },
                       permit: (permission) =>
                         requestDirectPermission(
@@ -275,6 +311,11 @@ export function createAcpHostWorkspaceToolHandler(
             {
               projectRoot: project.path,
               dataDir: rt.dataDir,
+              isCuaKillSwitchTripped: () =>
+                Boolean(
+                  rt.cuaKillSwitchTrippedSessions?.has(eventSessionId) ||
+                    rt.cuaKillSwitchTrippedSessions?.has(sessionId)
+                ),
               sessionId: eventSessionId,
               runId: replica?.runId ?? entry.activePythonRunId,
               authorizedLocalPaths: replica?.paths ?? entry.activeAuthorizedPaths,
@@ -397,9 +438,6 @@ export function createAcpHostWorkspaceToolHandler(
         }
 
         if (name === PDF_READ_TOOL_NAME || name === PDF_EDIT_TOOL_NAME || name === "veloom_document_render") {
-          if (name === PDF_EDIT_TOOL_NAME && isLoomi) {
-            return { isError: true, outputText: "当前会话不支持原地编辑 PDF 文档" };
-          }
           if (name === PDF_EDIT_TOOL_NAME && isPlanMode) {
             return {
               isError: true,
@@ -528,6 +566,22 @@ export function createAcpHostWorkspaceToolHandler(
             { sessionId: eventSessionId, manager: rt.sessionWorkflows },
             { projectRoot: project.path, signal }
           );
+        }
+
+        if (name === "veloom_exit_plan_mode") {
+          if (isLoomi || !rt.sessionWorkflows) {
+            return { isError: true, outputText: "当前会话未启用计划审批退出工具" };
+          }
+          const res = await executeAgentWorkflowTool(
+            "veloom_exit_plan_mode",
+            args,
+            { sessionId: eventSessionId, manager: rt.sessionWorkflows },
+            { projectRoot: project.path, signal }
+          );
+          if (!res.isError && !rt.sessionWorkflows.getPlanMode(eventSessionId)) {
+            await syncLiveAcpSessionForPlanMode(rt, eventSessionId, false);
+          }
+          return { outputText: res.outputText, isError: res.isError };
         }
 
         if (name === PRESENT_FILES_TOOL_NAME) {

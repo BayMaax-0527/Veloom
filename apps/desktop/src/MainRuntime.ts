@@ -130,6 +130,7 @@ export interface LiveSessionEntry {
   handoffInjected: boolean;
   requestedForegroundMode?: string | null;
   customInstructionsInjected: boolean;
+  customInstructionsHash?: string;
   workspaceInstructionsHash?: string;
   workbenchGuideHash?: string;
   approvedPermissionKeys: Set<string>;
@@ -237,7 +238,10 @@ export interface MainRuntime {
   openBrief?: () => void;
   onComputerUseTurnEnded?: (sessionId: string) => void;
   flushAgentRuntimeState?: () => Promise<void>;
+  abortAutoUpdater?: () => void;
   isQuitting: boolean;
+  quittingPromptActive?: boolean;
+  restartRequested?: boolean;
   shutdown: Promise<void> | null;
   shutdownComplete: boolean;
   db: VeloomDatabase;
@@ -319,6 +323,8 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     pluginAuthManager: null,
     tray: null,
     isQuitting: false,
+    quittingPromptActive: false,
+    restartRequested: false,
     shutdown: null,
     shutdownComplete: false,
     db: undefined as unknown as VeloomDatabase,
@@ -380,11 +386,16 @@ export function resolveElicitationByProtocolId(
   sessionId: string,
   elicitationId: string
 ): void {
+  let changed = false;
   for (const [id, pending] of rt.pendingElicitations) {
     if (pending.sessionId !== sessionId || pending.elicitationId !== elicitationId) continue;
     rt.pendingElicitations.delete(id);
     pending.resolve({ action: "accept" });
     sendEvent(rt, { type: "elicitation_resolved", sessionId, requestId: id });
+    changed = true;
+  }
+  if (changed) {
+    void import("./MainRuntimeSystem.js").then((sys) => sys.syncAppAttentionBadge(rt)).catch(() => {});
   }
 }
 

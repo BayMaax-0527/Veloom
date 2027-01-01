@@ -257,7 +257,7 @@ test("Built desktop/UI bundles pass CheckBundleBudget and include deep E2E probe
   const { checkBundleBudget } = await import("./CheckBundleBudget.js");
   const bundleReport = checkBundleBudget(repoRoot);
   assert.deepEqual(bundleReport.violations, []);
-  assert.equal(bundleReport.desktopBundles.length, 10);
+  assert.equal(bundleReport.desktopBundles.length, 11);
   assert.ok(!bundleReport.desktopBundles.some((b) => b.file.includes("CoreWorker")));
   assert.ok(bundleReport.uiTotalBytes > 0);
 

@@ -65,7 +65,7 @@ For UI layout, Electron runtime, or multi-window changes, also run:
 
 ```bash
 npm run test:e2e           # Headless Electron E2E (IPC / SQLite / sandbox / 0 CSP violations)
-npm run visual:baseline    # Light & dark geometry/overflow visual baseline (52 captures)
+npm run visual:baseline    # Light & dark geometry/overflow visual baseline (34 scenes × 2 themes = 68 captures)
 ```
 
 ---

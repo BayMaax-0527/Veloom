@@ -13,6 +13,7 @@ import {
   sendEvent,
 } from "./MainRuntime.js";
 import { openDesktopMcp } from "./ScheduledMcp.js";
+import { applyTaintGateToPermission } from "./TurnTaintGuard.js";
 
 /**
  * Resolves the active interactive turn and enforces Plan Mode + foreground/turn invariants
@@ -47,10 +48,21 @@ export function createInteractiveMcpTurnResolver(
         await entry.foregroundHooks?.verify();
         if (isPlanModeBlocked(id)) return false;
         const approvalCacheKey = id.startsWith("loomi:") ? id : sessionId;
-        if (!(await requestDirectPermission(rt, id, request, callSignal, approvalCacheKey))) return false;
+        const mcpToolName = request.title?.toLowerCase().startsWith("mcp__")
+          ? request.title
+          : request.permKey?.toLowerCase().startsWith("mcp__")
+            ? request.permKey
+            : "mcp__relay";
+        const gated = applyTaintGateToPermission(entry.turnTaintGuard, mcpToolName, request, false);
+        if (!(await requestDirectPermission(rt, id, gated, callSignal, approvalCacheKey))) return false;
         await entry.foregroundHooks?.verify();
         if (isPlanModeBlocked(id)) return false;
-        return entry.inTurn && rt.activeTurns.get(id) === turn && rt.liveSessions.get(sessionId) === entry;
+        const allowed =
+          entry.inTurn && rt.activeTurns.get(id) === turn && rt.liveSessions.get(sessionId) === entry;
+        if (allowed) {
+          entry.turnTaintGuard?.markTainted(mcpToolName);
+        }
+        return allowed;
       },
     };
   };

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="light">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -45,7 +45,7 @@
         "applicationCategory": "ProductivityApplication",
         "operatingSystem": "macOS, Windows, Linux",
         "softwareVersion": "0.2.0-alpha.2",
-        "license": "https://www.gnu.org/licenses/agpl-3.0.html",
+        "license": "https://www.apache.org/licenses/LICENSE-2.0",
         "isAccessibleForFree": true,
         "offers": {
           "@type": "Offer",
@@ -180,34 +180,34 @@
 
         <div class="showcase-wrap">
           <div class="showcase-tabs" role="tablist" aria-label="Veloom 实机界面预览">
-            <button type="button" class="showcase-tab" role="tab" aria-selected="true" tabindex="0" data-showcase-tab="loomi">
+            <button type="button" class="showcase-tab" id="tab-loomi" role="tab" aria-selected="true" aria-controls="panel-loomi" tabindex="0" data-showcase-tab="loomi">
               Loomi 主动审阅
             </button>
-            <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="chat">
+            <button type="button" class="showcase-tab" id="tab-chat" role="tab" aria-selected="false" aria-controls="panel-chat" tabindex="-1" data-showcase-tab="chat">
               多引擎对话
             </button>
-            <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="space">
+            <button type="button" class="showcase-tab" id="tab-space" role="tab" aria-selected="false" aria-controls="panel-space" tabindex="-1" data-showcase-tab="space">
               空间与思维导图
             </button>
-            <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="detached">
+            <button type="button" class="showcase-tab" id="tab-detached" role="tab" aria-selected="false" aria-controls="panel-detached" tabindex="-1" data-showcase-tab="detached">
               独立多窗口
             </button>
-            <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="cua">
+            <button type="button" class="showcase-tab" id="tab-cua" role="tab" aria-selected="false" aria-controls="panel-cua" tabindex="-1" data-showcase-tab="cua">
               Computer Use
             </button>
-            <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="plugins">
+            <button type="button" class="showcase-tab" id="tab-plugins" role="tab" aria-selected="false" aria-controls="panel-plugins" tabindex="-1" data-showcase-tab="plugins">
               MCP 与插件台
             </button>
-            <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="backup">
+            <button type="button" class="showcase-tab" id="tab-backup" role="tab" aria-selected="false" aria-controls="panel-backup" tabindex="-1" data-showcase-tab="backup">
               解耦存储与备份
             </button>
-            <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="cron">
+            <button type="button" class="showcase-tab" id="tab-cron" role="tab" aria-selected="false" aria-controls="panel-cron" tabindex="-1" data-showcase-tab="cron">
               Cron 定时任务
             </button>
           </div>
 
           <div class="showcase-stage">
-            <figure class="showcase-panel" data-showcase-panel="loomi" data-active="true">
+            <figure class="showcase-panel" id="panel-loomi" role="tabpanel" aria-labelledby="tab-loomi" data-showcase-panel="loomi" data-active="true">
               <img src="assets/screenshots/01-loomi-workbench-light.png" alt="Veloom Loomi 主动助理关联邮件与本地 Excel 表格，生成采购分批方案、已校验文件修订预览与回信草稿" width="1440" height="900" />
               <figcaption class="showcase-caption">
                 <strong>一事一主卡 · 右栏同屏核对方案、文件改动与回信草稿</strong>
@@ -215,7 +215,7 @@
               </figcaption>
             </figure>
 
-            <figure class="showcase-panel" data-showcase-panel="chat" data-active="false">
+            <figure class="showcase-panel" id="panel-chat" role="tabpanel" aria-labelledby="tab-chat" data-showcase-panel="chat" data-active="false" hidden>
               <img src="assets/screenshots/02-chat-workspace-dark.png" alt="Veloom 多引擎项目对话界面与右侧本地 Markdown 文档工作台（深色模式）" width="1440" height="900" loading="lazy" />
               <figcaption class="showcase-caption">
                 <strong>中立多引擎（ACP 官方 CLI + 直连 API）同屏协作</strong>
@@ -223,7 +223,7 @@
               </figcaption>
             </figure>
 
-            <figure class="showcase-panel" data-showcase-panel="space" data-active="false">
+            <figure class="showcase-panel" id="panel-space" role="tabpanel" aria-labelledby="tab-space" data-showcase-panel="space" data-active="false" hidden>
               <img src="assets/screenshots/03-space-mindmap-light.png" alt="Veloom 本地空间与交互式思维导图画布预览" width="1440" height="900" loading="lazy" />
               <figcaption class="showcase-caption">
                 <strong>以本地项目目录为单一真源的多格式画布</strong>
@@ -231,7 +231,7 @@
               </figcaption>
             </figure>
 
-            <figure class="showcase-panel" data-showcase-panel="detached" data-active="false">
+            <figure class="showcase-panel" id="panel-detached" role="tabpanel" aria-labelledby="tab-detached" data-showcase-panel="detached" data-active="false" hidden>
               <img src="assets/screenshots/07-detached-workbench-light.png" alt="Veloom Chrome 式多窗口可拆卸工作台，多标签并排编辑 Excel、Word 与思维导图" width="1440" height="900" loading="lazy" />
               <figcaption class="showcase-caption">
                 <strong>Chrome 式多窗口可拆卸工作台：单标签拖出与跨屏协同</strong>
@@ -239,7 +239,7 @@
               </figcaption>
             </figure>
 
-            <figure class="showcase-panel" data-showcase-panel="cua" data-active="false">
+            <figure class="showcase-panel" id="panel-cua" role="tabpanel" aria-labelledby="tab-cua" data-showcase-panel="cua" data-active="false" hidden>
               <img src="assets/screenshots/06-computer-use-live-monitor-dark.png" alt="Veloom Computer Use 实时画中画浮窗与逐应用协议审批卡片" width="1440" height="900" loading="lazy" />
               <figcaption class="showcase-caption">
                 <strong>可视化安全 Computer Use：后台无障碍树优先、随时急停</strong>
@@ -247,7 +247,7 @@
               </figcaption>
             </figure>
 
-            <figure class="showcase-panel" data-showcase-panel="plugins" data-active="false">
+            <figure class="showcase-panel" id="panel-plugins" role="tabpanel" aria-labelledby="tab-plugins" data-showcase-panel="plugins" data-active="false" hidden>
               <img src="assets/screenshots/04-plugins-workbench-light.png" alt="Veloom 统一插件工作台：精品推荐、Agent Skills 与 MCP 管理" width="1440" height="900" loading="lazy" />
               <figcaption class="showcase-caption">
                 <strong>统一管理 MCP、Agent Skills 与办公生态 CLI</strong>
@@ -255,7 +255,7 @@
               </figcaption>
             </figure>
 
-            <figure class="showcase-panel" data-showcase-panel="backup" data-active="false">
+            <figure class="showcase-panel" id="panel-backup" role="tabpanel" aria-labelledby="tab-backup" data-showcase-panel="backup" data-active="false" hidden>
               <img src="assets/screenshots/08-storage-backup-light.png" alt="Veloom 存储与备份设置页：解耦项目存储、自定义自动备份目录与 AES-256-GCM 加密无损还原" width="1440" height="900" loading="lazy" />
               <figcaption class="showcase-caption">
                 <strong>项目文件夹与应用数据彻底解耦，支持无损加密备份还原</strong>
@@ -263,7 +263,7 @@
               </figcaption>
             </figure>
 
-            <figure class="showcase-panel" data-showcase-panel="cron" data-active="false">
+            <figure class="showcase-panel" id="panel-cron" role="tabpanel" aria-labelledby="tab-cron" data-showcase-panel="cron" data-active="false" hidden>
               <img src="assets/screenshots/05-schedules-dark.png" alt="Veloom 项目级 Cron 定时任务配置与运行追溯界面" width="1440" height="900" loading="lazy" />
               <figcaption class="showcase-caption">
                 <strong>项目级 Cron 定时巡检、周报与文档归档</strong>

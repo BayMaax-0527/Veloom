@@ -187,14 +187,23 @@ export function renderDistributionChartBody(
       1e-9,
       items.reduce((s, it) => s + Math.max(0, it.val), 0)
     );
+    const secondField = secondY ? fields.get(secondY.field) : undefined;
+    const secondIsPct = secondField?.type === "percentage";
+    const explicitCums = items.map((it) => it.explicitCum).filter((v): v is number => v !== null);
+    const allHaveExplicitCum = explicitCums.length === items.length && items.length > 0;
+    const explicitCumIsMonotonic =
+      allHaveExplicitCum && explicitCums.every((v, i) => i === 0 || v >= explicitCums[i - 1]! - 1e-9);
+    const explicitCumIsFraction =
+      secondIsPct ||
+      (explicitCums.length > 0 && Math.max(...explicitCums) <= 1.0001 && Math.min(...explicitCums) >= 0);
     const threshold = definition.threshold ?? 80;
     let running = 0;
     let crossedPrev = false;
     const enriched = items.map((it) => {
       running += Math.max(0, it.val);
       const rawCum =
-        it.explicitCum !== null
-          ? it.explicitCum <= 1.0001 && it.explicitCum >= 0
+        explicitCumIsMonotonic && it.explicitCum !== null
+          ? explicitCumIsFraction
             ? it.explicitCum * 100
             : it.explicitCum
           : (running / total) * 100;

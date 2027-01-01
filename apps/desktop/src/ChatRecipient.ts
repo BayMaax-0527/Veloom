@@ -186,11 +186,12 @@ export function resolveCompactionTarget(params: {
   }
 
   // Dedicated Summary Model in Settings:
-  // - For verified API sessions, honor a lighter summaryModelId on the SAME confirmed provider (never silently divert to an alternate unconfirmed provider).
+  // - For verified API sessions, honor a lighter summaryModelId on the same provider OR an explicit,
+  //   enabled, credential-available alternate API summary provider configured by the user (never
+  //   sending local_only material to a cloud alternate provider).
   // - For verified ACP sessions, honor an explicit configured API summary provider if set.
   if (prefs.summaryProviderId) {
-    if (!cli) {
-      if (prefs.summaryProviderId !== session.providerId || !currentProfile) return null;
+    if (!cli && prefs.summaryProviderId === session.providerId && currentProfile) {
       const summaryModelId =
         prefs.summaryModelId || session.modelId || currentProfile.defaultModel || currentProfile.models[0];
       if (!summaryModelId) return null;
@@ -207,6 +208,9 @@ export function resolveCompactionTarget(params: {
     const explicit = resolveExplicitSummaryApiTarget(rt, profiles);
     if (!explicit) return null;
     const isLocal = isLocalOnlyModelEndpoint(explicit.profile.baseUrl);
+    if (hasLocalOnlyMaterial && !isLocal) {
+      return { kind: "extractive_only" };
+    }
     return {
       kind: "api",
       providerId: explicit.providerId,

@@ -1,28 +1,28 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { mkdtemp, realpath, writeFile, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import ExcelJS from "exceljs";
-import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import { test } from "node:test";
 import { documentIdentity } from "@veloom/shared/DocumentIdentity.js";
+import { officeEditPreview } from "@veloom/shared/OfficeEditPreview.js";
 import {
   editXlsxBuffer,
-  replaceTextInWordXml,
   replaceTextInDrawingXml,
+  replaceTextInWordXml,
 } from "@veloom/shared/OfficeInPlaceEditor.js";
-import { officeEditPreview } from "@veloom/shared/OfficeEditPreview.js";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { extractLegacySummaryFromBlocks, summaryBlocks } from "@veloom/shared/Timeline.js";
 import type { TimelineBlock } from "@veloom/shared/Types.js";
+import ExcelJS from "exceljs";
+import { DEFAULT_IPC_ARGS_SCHEMAS } from "../apps/desktop/src/IpcSchemas.js";
+import { chatPanelExport } from "../apps/desktop/src/LoomiBriefContent.js";
+import { EXTRA_WORKSPACE_TOOLS, executeExtraWorkspaceTool } from "../apps/desktop/src/WorkspaceToolsExtra.js";
 import { fetchApiModels } from "../packages/acp-gateway/src/ApiClient.js";
 import { sanitizeSchemaForGemini } from "../packages/acp-gateway/src/ApiClientStream.js";
 import {
   openOfficeWriteApproval,
   requestOfficeWriteApproval,
 } from "../packages/workspace-mcp/src/OfficeWriteApproval.js";
-import { chatPanelExport } from "../apps/desktop/src/LoomiBriefContent.js";
-import { DEFAULT_IPC_ARGS_SCHEMAS } from "../apps/desktop/src/IpcSchemas.js";
-import { executeExtraWorkspaceTool, EXTRA_WORKSPACE_TOOLS } from "../apps/desktop/src/WorkspaceToolsExtra.js";
 
 async function original() {
   const book = new ExcelJS.Workbook();
@@ -253,7 +253,7 @@ test("Office 预览与执行别名优先级一致、前序行变更不误报旧�
   ]);
   assert.match(preview, /工作表 订单 → 排期/);
   assert.match(preview, /新建工作表 汇总/);
-  assert.match(preview, /排期!B2　受前序行变更影响，原值未预览 → 数值 9/);
+  assert.match(preview, /排期!B2　受前序行列?变更影响，原值未预览 → 数值 9/);
 
   await assert.rejects(
     () => editXlsxBuffer(bytes, [{ op: "set_cell", sheet: "订单", cell: "B2", formula: "=" }]),

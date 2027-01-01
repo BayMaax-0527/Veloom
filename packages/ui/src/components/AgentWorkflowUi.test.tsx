@@ -292,13 +292,16 @@ describe("Phase 2B DSH 5-Surface V3 UI", () => {
       expect(screen.queryByRole("group", { name: "运行中发送方式" })).toBeNull();
       const textarea = screen.getByRole("textbox");
       expect(textarea.getAttribute("placeholder")).toBe(
-        "输入完成后，按 Enter 进入排队发送，按 Shift+Enter 立即发送"
+        "输入完成后，按 Enter 进入排队发送，按 Cmd/Ctrl+Enter 立即发送"
       );
 
       rerenderComposer(<Composer {...baseComposerProps} value="Next task" />);
       fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
       expect(onQueueSend).toHaveBeenLastCalledWith("queue");
+      onQueueSend.mockClear();
       fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter", shiftKey: true });
+      expect(onQueueSend).not.toHaveBeenCalled();
+      fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter", metaKey: true });
       expect(onQueueSend).toHaveBeenLastCalledWith("steer");
 
       // Steer default mode: no queue placeholder hint, Enter steers directly

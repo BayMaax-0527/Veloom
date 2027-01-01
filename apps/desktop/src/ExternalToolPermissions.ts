@@ -1,6 +1,6 @@
+import type { ApiToolExecResult, ExternalMcpBridge } from "@veloom/acp-gateway";
 import { sanitizeApprovalText, sanitizeJsonForApprovalDisplay } from "./ApprovalTextSanitizer.js";
-import { checkChartFiles, type ChartWorkspace } from "./ChartWorkspace.js";
-import type { ExternalMcpBridge, ApiToolExecResult } from "@veloom/acp-gateway";
+import { type ChartWorkspace, checkChartFiles } from "./ChartWorkspace.js";
 
 export interface ToolPermission {
   kind: string;
@@ -73,7 +73,8 @@ export async function callExternalTool(
   }
   options.signal?.throwIfAborted();
   // Veloom's managed Computer Use proxy enforces un-bypassable protocol-level MCP elicitation
-  // approval (per-app + self-block + high-risk guard + Kill Switch) inside ComputerUseApprovalBridge.
+  // approval (per-app + self-block + high-risk guard + ActiveTaintRegistry taint gate + Kill Switch)
+  // inside ComputerUseApprovalBridge.
   const managedCuaProxy =
     options.managedComputerUse &&
     !options.scheduled &&

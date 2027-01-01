@@ -21,9 +21,23 @@ export interface RegexBaselineReport {
  * apps/ and packages/ production source files.
  * Goal: monotonically ratchet this number downward as structured prompts/models replace regex heuristics.
  */
-export const MAX_CJK_REGEX_BASELINE = 60;
+export const MAX_CJK_REGEX_BASELINE = 55;
 
 const CJK_RE = /[\u4e00-\u9fff]/;
+const SOURCE_EXTS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"]);
+
+function decodeUnicodeEscapes(raw: string): string {
+  return raw
+    .replace(/\\u\{([0-9a-fA-F]+)\}/g, (_m, hex: string) => {
+      const cp = Number.parseInt(hex, 16);
+      return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : _m;
+    })
+    .replace(/\\u([0-9a-fA-F]{4})/g, (_m, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
+}
+
+function hasCjk(raw: string): boolean {
+  return CJK_RE.test(raw) || CJK_RE.test(decodeUnicodeEscapes(raw));
+}
 
 function walkSourceFiles(dir: string, out: string[] = []): string[] {
   if (!existsSync(dir)) return out;
@@ -43,11 +57,7 @@ function walkSourceFiles(dir: string, out: string[] = []): string[] {
       walkSourceFiles(full, out);
     } else {
       const ext = extname(entry.name);
-      if (
-        (ext === ".ts" || ext === ".tsx") &&
-        !entry.name.endsWith(".test.ts") &&
-        !entry.name.endsWith(".test.tsx")
-      ) {
+      if (SOURCE_EXTS.has(ext) && !entry.name.endsWith(".test.ts") && !entry.name.endsWith(".test.tsx")) {
         out.push(full);
       }
     }
@@ -55,33 +65,59 @@ function walkSourceFiles(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-function containsCjkStringExpr(node: ts.Expression): boolean {
+function containsCjkStringExpr(node: ts.Expression, constAliases: ReadonlySet<string>): boolean {
+  if (ts.isIdentifier(node)) {
+    return constAliases.has(node.text);
+  }
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
-    return CJK_RE.test(node.text);
+    return hasCjk(node.text);
   }
   if (ts.isTemplateExpression(node)) {
-    if (CJK_RE.test(node.head.text)) return true;
+    if (hasCjk(node.head.text)) return true;
     return node.templateSpans.some(
-      (span) => CJK_RE.test(span.literal.text) || containsCjkStringExpr(span.expression)
+      (span) => hasCjk(span.literal.text) || containsCjkStringExpr(span.expression, constAliases)
     );
   }
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-    return containsCjkStringExpr(node.left) || containsCjkStringExpr(node.right);
+    return containsCjkStringExpr(node.left, constAliases) || containsCjkStringExpr(node.right, constAliases);
   }
   if (ts.isParenthesizedExpression(node)) {
-    return containsCjkStringExpr(node.expression);
+    return containsCjkStringExpr(node.expression, constAliases);
+  }
+  if (
+    ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.name.text === "join" &&
+    ts.isArrayLiteralExpression(node.expression.expression)
+  ) {
+    return node.expression.expression.elements.some(
+      (el) => ts.isExpression(el) && containsCjkStringExpr(el, constAliases)
+    );
   }
   return false;
 }
 
 function countCjkRegexesInFile(fileName: string, content: string): number {
-  const kind = fileName.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const kind = fileName.endsWith(".tsx") || fileName.endsWith(".jsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
   const sf = ts.createSourceFile(fileName, content, ts.ScriptTarget.ES2023, false, kind);
-  let count = 0;
+  const cjkConstAliases = new Set<string>();
+  const collectAliases = (node: ts.Node): void => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer &&
+      containsCjkStringExpr(node.initializer, cjkConstAliases)
+    ) {
+      cjkConstAliases.add(node.name.text);
+    }
+    ts.forEachChild(node, collectAliases);
+  };
+  collectAliases(sf);
 
+  let count = 0;
   const visit = (node: ts.Node): void => {
     if (ts.isRegularExpressionLiteral(node)) {
-      if (CJK_RE.test(node.text)) count += 1;
+      if (hasCjk(node.text)) count += 1;
       return;
     }
     if (
@@ -91,7 +127,7 @@ function countCjkRegexesInFile(fileName: string, content: string): number {
       node.arguments &&
       node.arguments.length >= 1
     ) {
-      if (containsCjkStringExpr(node.arguments[0]!)) {
+      if (containsCjkStringExpr(node.arguments[0]!, cjkConstAliases)) {
         count += 1;
       }
     }
@@ -106,7 +142,11 @@ export function checkRegexBaseline(
   repoRoot: string,
   ceiling: number = MAX_CJK_REGEX_BASELINE
 ): RegexBaselineReport {
-  const files = [...walkSourceFiles(join(repoRoot, "apps")), ...walkSourceFiles(join(repoRoot, "packages"))];
+  const files = [
+    ...walkSourceFiles(join(repoRoot, "apps")),
+    ...walkSourceFiles(join(repoRoot, "packages")),
+    ...walkSourceFiles(join(repoRoot, "plugins")),
+  ];
   let total = 0;
   const perFile: RegexFileCount[] = [];
 

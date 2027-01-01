@@ -1,21 +1,24 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
-import type { BrowserWindow, Session } from "electron";
+import type { McpAuthBinding, McpOAuthGrant } from "@veloom/config-store";
 import {
   DEFAULT_STATIC_OAUTH_CALLBACK_PORT,
   type PluginAuthProbeResult,
   type PluginAuthWindowOpenInput,
 } from "@veloom/shared";
-import type { McpAuthBinding, McpOAuthGrant } from "@veloom/config-store";
+import type { BrowserWindow, Session } from "electron";
+import { isBlockedBrowserResponseIp, resolveBrowserProxyHostsForUrl } from "./BrowserBridgePolicy.js";
 import {
   discoverRemoteMcpOAuth,
   exchangeMcpAuthorization,
   isLoopbackOAuthHost,
-  oauthUrl,
   type OAuthDnsLookup,
+  oauthUrl,
   registerMcpClient,
   resolveSafeOAuthTarget,
 } from "./PluginOAuth.js";
+import { isBenchmarkAddress, webTunnelSource } from "./PublicWebTunnel.js";
+
 export {
   discoverRemoteMcpOAuth,
   findMissingStdioEnvKeys,
@@ -361,27 +364,116 @@ export class PluginAuthWindowManager {
     const allowLoopbackResourceOrigin =
       originResource && isLoopbackOAuthHost(originResource.hostname) ? originResource.origin : null;
     const callbackUrl = redirectUri ? new URL(redirectUri) : null;
+    const authDnsCache = new Map<string, number>();
+    const preApprovedAuthUrls = new Map<string, number>();
+    const isAllowedLocalAuthUrl = (parsed: URL): boolean =>
+      Boolean(
+        (callbackUrl && parsed.origin === callbackUrl.origin && parsed.pathname === callbackUrl.pathname) ||
+          (allowLoopbackResourceOrigin && parsed.origin === allowLoopbackResourceOrigin)
+      );
+    const abortForSsrf = (reason: string) => {
+      if (!signal.aborted) flow.abort(new Error(reason));
+    };
+    const checkAuthResponseIp = (rawUrl: string, rawIp: string | undefined) => {
+      if (!rawIp) return;
+      try {
+        const parsed = new URL(rawUrl);
+        if (isAllowedLocalAuthUrl(parsed)) return;
+      } catch {
+        abortForSsrf("安全拦截：无效的登录响应地址。");
+        return;
+      }
+      const cleanIp = rawIp
+        .trim()
+        .toLowerCase()
+        .replace(/^\[|\]$/g, "");
+      void resolveBrowserProxyHostsForUrl(rawUrl)
+        .then(async (proxyInfo) => {
+          let tunnelVerified = false;
+          if (isBenchmarkAddress(cleanIp) && !proxyInfo.proxyActive) {
+            tunnelVerified = Boolean(
+              await webTunnelSource(cleanIp, AbortSignal.timeout(1500)).catch(() => undefined)
+            );
+          }
+          const verdict = isBlockedBrowserResponseIp({
+            url: rawUrl,
+            ip: cleanIp,
+            proxyActive: proxyInfo.proxyActive,
+            proxyHosts: proxyInfo.proxyHosts,
+            tunnelVerified,
+          });
+          if (verdict.blocked) {
+            abortForSsrf(verdict.reason ?? `安全拦截：登录响应来源 IP（${cleanIp}）违规。`);
+          }
+        })
+        .catch(() => {
+          abortForSsrf("安全拦截：无法核验登录响应来源 IP。");
+        });
+    };
     authSession.webRequest.onBeforeRequest((details, callback) => {
       const reqUrl = details.url;
       if (reqUrl === "about:blank" || reqUrl.startsWith("data:") || reqUrl.startsWith("blob:")) {
         callback({ cancel: false });
         return;
       }
+      let parsed: URL;
       try {
-        const parsed = new URL(reqUrl);
-        if (callbackUrl && parsed.origin === callbackUrl.origin && parsed.pathname === callbackUrl.pathname) {
-          callback({ cancel: false });
-          return;
-        }
-        if (allowLoopbackResourceOrigin && parsed.origin === allowLoopbackResourceOrigin) {
+        parsed = new URL(reqUrl);
+        if (isAllowedLocalAuthUrl(parsed)) {
           callback({ cancel: false });
           return;
         }
         browserAuthUrl(reqUrl, policyOrigin);
-        callback({ cancel: false });
       } catch {
         callback({ cancel: true });
+        return;
       }
+      const isFrame = details.resourceType === "mainFrame" || details.resourceType === "subFrame";
+      const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+      const cachedUntil = authDnsCache.get(host);
+      if (!isFrame && cachedUntil !== undefined && cachedUntil > Date.now()) {
+        callback({ cancel: false });
+        return;
+      }
+      void resolveSafeOAuthTarget(reqUrl, {
+        resource: policyOrigin,
+        signal,
+        lookupImpl: this.deps.lookupImpl,
+        allowUnresolvableTestTld: isMockFetch,
+      })
+        .then(() => {
+          if (authDnsCache.size >= 256) {
+            const oldest = authDnsCache.keys().next().value;
+            if (oldest !== undefined) authDnsCache.delete(oldest);
+          }
+          authDnsCache.set(host, Date.now() + 15_000);
+          callback({ cancel: false });
+        })
+        .catch((err) => {
+          if (isFrame) {
+            abortForSsrf(
+              err instanceof Error ? err.message : `安全拦截：登录目标域名「${host}」DNS 校验失败。`
+            );
+          }
+          callback({ cancel: true });
+        });
+    });
+    authSession.webRequest.onBeforeRedirect?.((details) => {
+      if (details.redirectURL) {
+        try {
+          const nextUrl = new URL(details.redirectURL);
+          if (!isAllowedLocalAuthUrl(nextUrl)) {
+            browserAuthUrl(details.redirectURL, policyOrigin);
+          }
+        } catch {
+          abortForSsrf("安全拦截：登录重定向目标不安全，已中止授权流程。");
+          return;
+        }
+      }
+      checkAuthResponseIp(details.url, details.ip);
+    });
+    authSession.webRequest.onResponseStarted?.((details) => {
+      checkAuthResponseIp(details.url, (details as { ip?: string }).ip);
     });
     const prefs = {
       partition,
@@ -419,6 +511,7 @@ export class PluginAuthWindowManager {
         return false;
       }
     }
+    const lookupImpl = this.deps.lookupImpl;
     function secure(window: BrowserWindow) {
       windows.add(window);
       window.once("closed", () => windows.delete(window));
@@ -427,7 +520,39 @@ export class PluginAuthWindowManager {
         if (!allowed(e.url)) e.preventDefault();
       });
       window.webContents.on("will-redirect", (e) => {
-        if (!allowed(e.url)) e.preventDefault();
+        if (!allowed(e.url)) {
+          e.preventDefault();
+          return;
+        }
+        const preApproved = preApprovedAuthUrls.get(e.url);
+        if (preApproved !== undefined) {
+          preApprovedAuthUrls.delete(e.url);
+          if (preApproved > Date.now()) return;
+        }
+        try {
+          const parsed = new URL(e.url);
+          if (isAllowedLocalAuthUrl(parsed)) return;
+        } catch {
+          e.preventDefault();
+          return;
+        }
+        e.preventDefault();
+        void resolveSafeOAuthTarget(e.url, {
+          resource: policyOrigin,
+          signal,
+          lookupImpl,
+          allowUnresolvableTestTld: isMockFetch,
+        })
+          .then((target) => {
+            if (signal.aborted || window.isDestroyed()) return;
+            preApprovedAuthUrls.set(target.url.href, Date.now() + 5_000);
+            void window.webContents.loadURL(target.url.href).catch(() => {});
+          })
+          .catch((err) => {
+            abortForSsrf(
+              err instanceof Error ? err.message : "安全拦截：登录重定向 DNS 校验失败，已中止授权流程。"
+            );
+          });
       });
       window.webContents.setWindowOpenHandler(({ url }) =>
         allowed(url)

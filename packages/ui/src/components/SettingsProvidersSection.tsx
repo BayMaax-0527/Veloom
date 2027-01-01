@@ -362,97 +362,104 @@ export function SettingsProvidersSection({
       </div>
 
       {subTab === "usage" && (
-        <LightUsageSection
-          project={project}
-          providers={providers}
-          preferences={preferences}
-          onUpdatePreferences={onUpdatePreferences}
-        />
+        <div data-setting-id="providers-usage">
+          <LightUsageSection
+            project={project}
+            providers={providers}
+            preferences={preferences}
+            onUpdatePreferences={onUpdatePreferences}
+          />
+        </div>
       )}
 
       {subTab === "acp" && (
-        <SettingsAcpProvidersList
-          visibleAcpProviders={visibleAcpProviders}
-          hiddenAcpProviders={hiddenAcpProviders}
-          targetProviderId={targetProviderId}
-          preferences={preferences}
-          preferencesRef={preferencesRef}
-          expandedCliIds={expandedCliIds}
-          activeAuthCliId={activeAuthCliId}
-          installingAdapterId={installingAdapterId}
-          cliPathDrafts={cliPathDrafts}
-          testingAcpCliIds={testingAcpCliIds}
-          acpCliTestResults={acpCliTestResults}
-          onToggleExpanded={(id) => setExpandedCliIds((prev) => ({ ...prev, [id]: !prev[id] }))}
-          onSetActiveAuthCliId={setActiveAuthCliId}
-          onCliPathDraftChange={(id, value) => setCliPathDrafts((prev) => ({ ...prev, [id]: value }))}
-          onSaveCliPathOverride={handleSaveCliPathOverride}
-          onTestAcpCli={handleTestAcpCli}
-          onHideCliProvider={handleHideCliProvider}
-          onInstallCliAdapter={handleInstallCliAdapter}
-          onSetDefaultProvider={handleSetDefaultProvider}
-          onOpenHiddenDialog={() => {
-            setCliAddInitialTab("hidden");
-            setCliAddOpen(true);
-          }}
-          onRefreshProviders={onRefreshProviders}
-          onUpdatePreferences={onUpdatePreferences}
-          runSafe={runSafe}
-        />
+        <div data-setting-id="providers-acp">
+          <SettingsAcpProvidersList
+            visibleAcpProviders={visibleAcpProviders}
+            hiddenAcpProviders={hiddenAcpProviders}
+            targetProviderId={targetProviderId}
+            preferences={preferences}
+            preferencesRef={preferencesRef}
+            expandedCliIds={expandedCliIds}
+            activeAuthCliId={activeAuthCliId}
+            installingAdapterId={installingAdapterId}
+            cliPathDrafts={cliPathDrafts}
+            testingAcpCliIds={testingAcpCliIds}
+            acpCliTestResults={acpCliTestResults}
+            onToggleExpanded={(id) => setExpandedCliIds((prev) => ({ ...prev, [id]: !prev[id] }))}
+            onSetActiveAuthCliId={setActiveAuthCliId}
+            onCliPathDraftChange={(id, value) => setCliPathDrafts((prev) => ({ ...prev, [id]: value }))}
+            onSaveCliPathOverride={handleSaveCliPathOverride}
+            onTestAcpCli={handleTestAcpCli}
+            onHideCliProvider={handleHideCliProvider}
+            onInstallCliAdapter={handleInstallCliAdapter}
+            onSetDefaultProvider={handleSetDefaultProvider}
+            onOpenHiddenDialog={() => {
+              setCliAddInitialTab("hidden");
+              setCliAddOpen(true);
+            }}
+            onRefreshProviders={onRefreshProviders}
+            onUpdatePreferences={onUpdatePreferences}
+            runSafe={runSafe}
+          />
+        </div>
       )}
 
-      {subTab === "api" &&
-        (apiFormOpen ? (
-          <SettingsApiProfileForm
-            key={formSessionKey}
-            initialProfile={editingProfile}
-            initialPreset={selectedQuickPreset}
-            keychainEncrypted={keychainEncrypted}
-            suggestSetAsDefault={!targetProviderId}
-            onCancel={closeApiForm}
-            onNotice={onNotice}
-            onSaved={async (updated, savedName, savedProfile, setAsDefault) => {
-              setApiProfiles(updated);
-              if (setAsDefault && savedProfile.enabled) {
-                await onUpdatePreferences({
-                  defaultProviderId: `api:${savedProfile.id}`,
-                  defaultModelId: savedProfile.defaultModel || savedProfile.models[0] || null,
-                  defaultThoughtLevel: null,
-                });
-              }
-              await onRefreshProviders();
-              if (
-                savedProfile.id === repairProfileId &&
-                updated.some((p) => p.id === repairProfileId && !p.credentialsUnavailable)
-              ) {
-                onCredentialsSaved?.();
-                return;
-              }
-              onNotice(
-                setAsDefault && savedProfile.enabled
-                  ? t("sp.providers.savedAndDefaultNotice", { name: savedName })
-                  : t("sp.providers.savedApiNotice", { name: savedName })
-              );
-              closeApiForm();
-            }}
-          />
-        ) : (
-          <SettingsApiProfilesList
-            apiProfiles={apiProfiles}
-            providers={providers}
-            targetProviderId={targetProviderId}
-            expandedApiIds={expandedApiIds}
-            testingApiIds={testingApiIds}
-            apiTestResults={apiTestResults}
-            onOpenNewApiForm={openNewApiForm}
-            onEditApiProfile={startEditApiProfile}
-            onToggleExpanded={(id) => setExpandedApiIds((prev) => ({ ...prev, [id]: !prev[id] }))}
-            onSetDefaultProvider={handleSetDefaultProvider}
-            onTestSavedApi={handleTestSavedApi}
-            onToggleApiProfile={handleToggleApiProfile}
-            onDeleteApiProfile={handleDeleteApiProfile}
-          />
-        ))}
+      {subTab === "api" && (
+        <div data-setting-id="providers-api">
+          {apiFormOpen ? (
+            <SettingsApiProfileForm
+              key={formSessionKey}
+              initialProfile={editingProfile}
+              initialPreset={selectedQuickPreset}
+              keychainEncrypted={keychainEncrypted}
+              suggestSetAsDefault={!targetProviderId}
+              onCancel={closeApiForm}
+              onNotice={onNotice}
+              onSaved={async (updated, savedName, savedProfile, setAsDefault) => {
+                setApiProfiles(updated);
+                if (setAsDefault && savedProfile.enabled) {
+                  await onUpdatePreferences({
+                    defaultProviderId: `api:${savedProfile.id}`,
+                    defaultModelId: savedProfile.defaultModel || savedProfile.models[0] || null,
+                    defaultThoughtLevel: null,
+                  });
+                }
+                await onRefreshProviders();
+                if (
+                  savedProfile.id === repairProfileId &&
+                  updated.some((p) => p.id === repairProfileId && !p.credentialsUnavailable)
+                ) {
+                  onCredentialsSaved?.();
+                  return;
+                }
+                onNotice(
+                  setAsDefault && savedProfile.enabled
+                    ? t("sp.providers.savedAndDefaultNotice", { name: savedName })
+                    : t("sp.providers.savedApiNotice", { name: savedName })
+                );
+                closeApiForm();
+              }}
+            />
+          ) : (
+            <SettingsApiProfilesList
+              apiProfiles={apiProfiles}
+              providers={providers}
+              targetProviderId={targetProviderId}
+              expandedApiIds={expandedApiIds}
+              testingApiIds={testingApiIds}
+              apiTestResults={apiTestResults}
+              onOpenNewApiForm={openNewApiForm}
+              onEditApiProfile={startEditApiProfile}
+              onToggleExpanded={(id) => setExpandedApiIds((prev) => ({ ...prev, [id]: !prev[id] }))}
+              onSetDefaultProvider={handleSetDefaultProvider}
+              onTestSavedApi={handleTestSavedApi}
+              onToggleApiProfile={handleToggleApiProfile}
+              onDeleteApiProfile={handleDeleteApiProfile}
+            />
+          )}
+        </div>
+      )}
 
       <SettingsCliAddDialog
         open={cliAddOpen}

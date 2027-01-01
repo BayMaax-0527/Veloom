@@ -1,20 +1,39 @@
-import { cp, mkdir } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { cp, mkdir, readdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
 import { buildCodexAdapter } from "./BuildCodexAdapter.js";
 import { buildWorkspaceMcp } from "./BuildWorkspaceMcp.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
+async function syncVeloomOfficeDir(srcDir: string, dstDir: string): Promise<void> {
+  await mkdir(dstDir, { recursive: true });
+  const srcEntries = await readdir(srcDir, { withFileTypes: true });
+  const expectedPy = new Set(
+    srcEntries.filter((e) => e.isFile() && e.name.endsWith(".py")).map((e) => e.name)
+  );
+  if (existsSync(dstDir)) {
+    const dstEntries = await readdir(dstDir, { withFileTypes: true });
+    for (const entry of dstEntries) {
+      if (entry.name.endsWith(".py") && !expectedPy.has(entry.name)) {
+        await moveToSystemTrash(join(dstDir, entry.name));
+      }
+    }
+  }
+  await cp(srcDir, dstDir, {
+    recursive: true,
+    filter: (path) => path === srcDir || path.endsWith(".py"),
+  });
+}
+
 await mkdir(join(root, "dist", "desktop"), { recursive: true });
 await mkdir(join(root, "dist", "workspace-mcp"), { recursive: true });
 
 await Promise.all([
-  cp(join(root, "apps/desktop/src/VeloomOffice"), join(root, "dist/desktop/VeloomOffice"), {
-    recursive: true,
-    filter: (path) => path.endsWith("VeloomOffice") || path.endsWith(".py"),
-  }),
+  syncVeloomOfficeDir(join(root, "apps/desktop/src/VeloomOffice"), join(root, "dist/desktop/VeloomOffice")),
   buildCodexAdapter(root),
   build({
     entryPoints: ["SheetWorker", "BackupWorker"].map((name) => join(root, "apps/desktop/src", name + ".ts")),

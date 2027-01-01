@@ -2,9 +2,6 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { join, relative } from "node:path";
 import { createInterface } from "node:readline";
-import { resolveMacPluginHelperExecutable, toUnpackedAsarPath } from "@veloom/shared/AsarPath.js";
-import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
-import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type {
   ApiProviderProfile,
   SpeechDownloadSource,
@@ -20,13 +17,18 @@ import type {
   SpeechStopSessionResult,
   SpeechTranscribeFileResult,
 } from "@veloom/shared";
+import { resolveMacPluginHelperExecutable, toUnpackedAsarPath } from "@veloom/shared/AsarPath.js";
+import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import {
   type CloudTranscribeRequest,
   IncrementalWavRecorder,
   joinTranscriptParts,
   transcribeWithCloudApi,
 } from "./SpeechAudioFile.js";
+
 export { type CloudTranscribeRequest, transcribeWithCloudApi };
+
 import {
   buildSpeechWorkerEnv,
   executeAudioFileTranscription,
@@ -256,7 +258,10 @@ export class SpeechService {
     profiles: ApiProviderProfile[],
     preferredId: string | null
   ): ApiProviderProfile | null {
-    return (preferredId ? profiles.find((p) => p.id === preferredId) : null) ?? profiles[0] ?? null;
+    if (preferredId) {
+      return profiles.find((p) => p.id === preferredId) ?? null;
+    }
+    return profiles[0] ?? null;
   }
 
   private async cleanupSessionWav(
@@ -285,7 +290,12 @@ export class SpeechService {
       const timer = setTimeout(() => {
         this.pendingRpcs.delete(id);
         reject(new Error("本地语音推理响应超时"));
+        if (this.worker === child) {
+          this.supervisor.reportCrash("本地语音推理响应超时");
+          this.disposeWorker();
+        }
       }, timeoutMs);
+      timer.unref?.();
       this.pendingRpcs.set(id, {
         resolve: (value) => {
           clearTimeout(timer);
@@ -415,15 +425,15 @@ export class SpeechService {
 
       const failWorker = (reason: string) => {
         if (this.worker !== child) return;
-        const wasReady = this.workerReady;
         this.resetWorkerFields(`本地语音引擎异常退出（${reason}）`);
         const interruptedSession =
           this.activeSession?.engine === "local_sensevoice" && !this.activeSession.finishing
             ? this.activeSession
             : null;
-        if (wasReady) {
-          this.supervisor.reportCrash(reason);
-        }
+        // Report unexpected crashes during BOTH init and ready phases so corrupted/OOMing models
+        // trip the WorkerSupervisor circuit breaker. Intentional disposeWorker() clears `this.worker`
+        // before killing, so it never enters this branch.
+        this.supervisor.reportCrash(reason);
         if (interruptedSession && this.activeSession === interruptedSession) {
           this.activeSession = null;
           void this.cleanupSessionWav(
@@ -621,8 +631,9 @@ export class SpeechService {
     if (!chosen) {
       return {
         ok: false,
-        error:
-          "未找到可用的 OpenAI 或 Gemini 直连 API 配置，请先在「设置 → 模型与用量」配置，或改用本地离线语音。",
+        error: prefs.cloudProfileId
+          ? "所选云端语音 API 配置不可用、已禁用或缺少凭证，已拒绝自动切换至其他供应商；请检查「设置 → 语音」或改用本地离线语音。"
+          : "未找到可用的 OpenAI 或 Gemini 直连 API 配置，请先在「设置 → 模型与用量」配置，或改用本地离线语音。",
       };
     }
 

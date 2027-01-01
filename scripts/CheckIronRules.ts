@@ -34,11 +34,11 @@ const WINDOWS_PERMANENT_DELETE_CMD_RE =
   /(?:^|[;&|\r\n]\s*|\bcmd(?:\.exe)?\s+\/[ck]\s+["']?|\s-(?:command|c)\s+["']?)(?:del|erase|rd|rmdir|remove-item|ri)(?:\.exe)?(?:\s|$)/i;
 const DIRECT_DELETE_BIN_RE =
   /^(?:(?:\/(?:usr\/(?:local\/)?)?bin\/)?(?:rm|unlink|rmdir|shred)|(?:del|erase|rd|rmdir|remove-item|ri)(?:\.exe)?)$/i;
-const ALLOW_ATOMIC_TEMP_COMMENT = /iron-rule-3-allow:\s*(?:atomic-temp|hardlink-move)/;
+const ALLOW_ATOMIC_TEMP_COMMENT = /iron-rule-3-allow:\s*(?:atomic-temp|hardlink-move|secret-wipe)/;
 
 /**
  * Audited allowlist of production files permitted to use inline `// iron-rule-3-allow:`
- * strictly for internal atomic temp staging or POSIX hardlink-move cleanup.
+ * strictly for internal atomic temp staging, POSIX hardlink-move cleanup, or secret key wiping.
  * Arbitrary files cannot self-exempt without an explicit audited allowlist update.
  */
 export const AUDITED_IRON_RULE_3_EXEMPT_FILES: ReadonlySet<string> = new Set([
@@ -46,7 +46,6 @@ export const AUDITED_IRON_RULE_3_EXEMPT_FILES: ReadonlySet<string> = new Set([
   "apps/desktop/src/OfficeDocumentTools.ts",
   "apps/desktop/src/OfficePreview.ts",
   "apps/desktop/src/OfficeProcessRunner.ts",
-  "apps/desktop/src/PdfLibHelpers.ts",
   "apps/desktop/src/PluginIconCache.ts",
   "apps/desktop/src/PortableRuntimeInstaller.ts",
   "apps/desktop/src/PortableRuntimeService.ts",
@@ -61,6 +60,7 @@ export const AUDITED_IRON_RULE_3_EXEMPT_FILES: ReadonlySet<string> = new Set([
   "packages/shared/src/ProjectFiles.ts",
   "packages/shared/src/StateFiles.ts",
   "packages/workspace-mcp/src/OfficeWriteApproval.ts",
+  "scripts/PackageSigningHelpers.ts",
 ]);
 
 function hasLineExemptionComment(lines: string[], zeroBasedLine: number): boolean {
@@ -92,6 +92,21 @@ function isModuleLoadCall(expr: ts.Expression, specRe: RegExp): boolean {
   if (!ts.isStringLiteralLike(arg) || !specRe.test(arg.text)) return false;
   if (cur.expression.kind === ts.SyntaxKind.ImportKeyword) return true;
   if (ts.isIdentifier(cur.expression) && cur.expression.text === "require") return true;
+  if (
+    ts.isCallExpression(cur.expression) &&
+    ts.isIdentifier(cur.expression.expression) &&
+    cur.expression.expression.text === "createRequire"
+  ) {
+    return true;
+  }
+  if (
+    ts.isPropertyAccessExpression(cur.expression) &&
+    ts.isIdentifier(cur.expression.expression) &&
+    cur.expression.expression.text === "process" &&
+    cur.expression.name.text === "getBuiltinModule"
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -383,6 +398,24 @@ export function findPermanentDeleteViolations(
         recordViolation(callNode, `child_process:${trimmedFirst}:-delete`);
         return;
       }
+      // Also inspect `options.input` strings on shell `execFileSync`/`spawnSync` calls
+      for (const candidate of [callNode.arguments[1], callNode.arguments[2]]) {
+        if (!candidate || !ts.isObjectLiteralExpression(candidate)) continue;
+        for (const prop of candidate.properties) {
+          if (!ts.isPropertyAssignment(prop)) continue;
+          const propName = ts.isIdentifier(prop.name)
+            ? prop.name.text
+            : ts.isStringLiteral(prop.name)
+              ? prop.name.text
+              : "";
+          if (propName !== "input") continue;
+          const inputText = extractStaticText(prop.initializer);
+          if (inputText && isShellDeleteText(inputText)) {
+            recordViolation(callNode, `child_process:stdin:${inputText.trim().slice(0, 24)}`);
+            return;
+          }
+        }
+      }
       // Also inspect `spawn("bash"|"sh"|"zsh"|"cmd"|"powershell"|"pwsh", ["-c"|"/c"|"-Command", "..."])`
       if (/(?:^|[/\\])(?:bash|sh|zsh|dash|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh)$/i.test(trimmedFirst)) {
         for (const argText of staticArgs) {
@@ -397,7 +430,28 @@ export function findPermanentDeleteViolations(
           return;
         }
       }
+    } else if (firstText !== null && second && ts.isObjectLiteralExpression(second)) {
+      for (const prop of second.properties) {
+        if (!ts.isPropertyAssignment(prop)) continue;
+        const propName = ts.isIdentifier(prop.name)
+          ? prop.name.text
+          : ts.isStringLiteral(prop.name)
+            ? prop.name.text
+            : "";
+        if (propName !== "input") continue;
+        const inputText = extractStaticText(prop.initializer);
+        if (inputText && isShellDeleteText(inputText)) {
+          recordViolation(callNode, `child_process:stdin:${inputText.trim().slice(0, 24)}`);
+          return;
+        }
+      }
     }
+  };
+
+  const isPermanentDeleteRef = (expr: ts.Expression): string | null => {
+    const cur = unwrapExpression(expr);
+    if (ts.isIdentifier(cur)) return bannedDirectBindings.get(cur.text) ?? null;
+    return extractFsDeleteMember(cur);
   };
 
   const visit = (node: ts.Node): void => {
@@ -407,12 +461,22 @@ export function findPermanentDeleteViolations(
         const mapped = bannedDirectBindings.get(expr.text);
         if (mapped) {
           recordViolation(node, expr.text === mapped ? mapped : `${expr.text}->${mapped}`);
+        } else if (expr.text === "promisify" && node.arguments.length >= 1) {
+          const ref = isPermanentDeleteRef(node.arguments[0]!);
+          if (ref) recordViolation(node, `promisify(${ref})`);
         } else if (directChildProcessFns.has(expr.text)) {
           inspectStringArgForShellDelete(node);
         }
       } else if (ts.isPropertyAccessExpression(expr)) {
         const prop = expr.name.text;
-        if (PERMANENT_DELETE_FN_NAMES.has(prop)) {
+        if (prop === "apply" && ts.isIdentifier(expr.expression) && expr.expression.text === "Reflect") {
+          const target = node.arguments[0];
+          const ref = target ? isPermanentDeleteRef(target) : null;
+          if (ref) recordViolation(node, `Reflect.apply(${ref})`);
+        } else if (prop === "call" || prop === "apply") {
+          const ref = isPermanentDeleteRef(expr.expression);
+          if (ref) recordViolation(node, `${ref}.${prop}`);
+        } else if (PERMANENT_DELETE_FN_NAMES.has(prop)) {
           const recv = ts.isIdentifier(expr.expression) ? expr.expression.text : "";
           if (isFsModuleExpr(expr.expression) || (recv && recv.toLowerCase().includes("fs"))) {
             recordViolation(node, recv ? `${recv}.${prop}` : `fs.${prop}`);
@@ -485,6 +549,8 @@ export function checkIronRules(
   let maxLinesSeen = 0;
   let maxLinesFile = "";
 
+  const activeExemptFiles = new Set<string>();
+
   function walk(currentDir: string): void {
     const entries = readdirSync(currentDir, { withFileTypes: true }).sort((a, b) =>
       a.name.localeCompare(b.name)
@@ -501,6 +567,9 @@ export function checkIronRules(
       totalFiles++;
       const relPath = relative(repoRoot, fullPath).replaceAll("\\", "/");
       const content = readFileSync(fullPath, "utf8");
+      if (allowedExemptFiles.has(relPath) && ALLOW_ATOMIC_TEMP_COMMENT.test(content)) {
+        activeExemptFiles.add(relPath);
+      }
       const lines = countCodeFileLines(content);
       if (lines > maxLinesSeen) {
         maxLinesSeen = lines;
@@ -526,6 +595,18 @@ export function checkIronRules(
   }
 
   walk(repoRoot);
+  if (totalFiles >= 50) {
+    for (const exemptFile of allowedExemptFiles) {
+      if (!activeExemptFiles.has(exemptFile)) {
+        violations.push({
+          file: exemptFile,
+          rule: "no-permanent-delete",
+          detail:
+            "AUDITED_IRON_RULE_3_EXEMPT_FILES 中的豁免条目已失效（未包含有效 iron-rule-3-allow 注释），请移除以单向收紧基线",
+        });
+      }
+    }
+  }
   return { totalFiles, maxLinesSeen, maxLinesFile, violations };
 }
 

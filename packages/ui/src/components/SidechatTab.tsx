@@ -3,11 +3,12 @@ import { ArrowUp, Check, Copy, CornerDownLeft, MessagesSquare, Quote, Square } f
 import type React from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { resolveProviderDisplayLabel, useWorkbenchComposerContext } from "../app/AppTypes.js";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import { MarkdownView } from "./MarkdownView.js";
-import { copyRichMarkdownToClipboard } from "./markdown/RichClipboardCopy.js";
 import { formatMessageCompactTimestamp, ThoughtBlockView } from "./MessageTimelineItems.js";
+import { copyRichMarkdownToClipboard } from "./markdown/RichClipboardCopy.js";
 import styles from "./SidechatTab.module.css";
 import { SpeechInlineOverlays, SpeechMicButton, SpeechVoiceCapsule } from "./SpeechVoiceBar.js";
 import { useSpeechRecorder } from "./UseSpeechRecorder.js";
@@ -174,7 +175,7 @@ export function SidechatTab({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (isImeComposing(e)) return;
     if (e.key === "Enter") {
       const shouldSend =
         effectiveEnterKeyMode === "cmd_enter" ? e.metaKey || e.ctrlKey : !e.shiftKey && !e.altKey;

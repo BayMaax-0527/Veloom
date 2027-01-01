@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { summarizeLaunchBudget } from "./BudgetCalc.js";
+import { summarizeLaunchBudget } from "./BudgetCalc.ts";
 
 test("summarizeLaunchBudget calculates Yunfan 3.0 budget totals accurately", () => {
   const res = summarizeLaunchBudget([

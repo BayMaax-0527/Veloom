@@ -25,14 +25,14 @@ import {
   type WorkbenchWindowId,
   type WorkbenchWindowSummary,
 } from "@veloom/shared/WorkbenchWindowTypes.js";
-import * as electron from "electron";
 import type { BrowserWindow } from "electron";
+import * as electron from "electron";
 import { loadNativeAppIcon, resolveSystemAppearance } from "./AppIcons.js";
 import { attachWorkbenchCrashGuard, type WorkbenchCrashCleanupReason } from "./CrashGuard.js";
 import { resolveTrustedDevUrl } from "./CrashGuardPolicy.js";
 import type { MainRuntime } from "./MainRuntime.js";
-import { platformAdapter } from "./PlatformAdapter.js";
 import { releaseWindowFileWatchers } from "./MainRuntimeWorkspace.js";
+import { platformAdapter } from "./PlatformAdapter.js";
 import { installHostWindowSecurity } from "./WebviewHostGuard.js";
 import {
   type DisplayWorkAreaResolver,
@@ -431,7 +431,7 @@ export function createDetachedWorkbenchWindow(
 
   installHostWindowSecurity(params.rt, win, {
     onOpenBrowserUrl: (url) => {
-      params.pushToWindow(win, "veloom:event", { type: "browser_open_url", url });
+      params.pushToWindow(win, "veloom:event", { type: "browser_open_url", url, source: "webview" });
     },
   });
 
@@ -495,10 +495,9 @@ export function createDetachedWorkbenchWindow(
   win.on("resize", scheduleBoundsChanged);
   win.on("resized", scheduleBoundsChanged);
   win.on("close", (event) => {
-    if (params.rt.isQuitting || params.rt.shutdown || params.shouldAllowDestroy()) {
-      return;
-    }
+    if (params.rt.isQuitting || params.shouldAllowDestroy()) return;
     event.preventDefault();
+    if (params.rt.quittingPromptActive) return;
     params.onUserCloseAttempt();
   });
   win.on("closed", () => {

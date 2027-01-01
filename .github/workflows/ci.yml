@@ -104,44 +104,6 @@ jobs:
       - name: Full audit regression suite (Linux)
         if: runner.os != 'Windows'
         run: npm run test:audit
-      - name: Cross-platform core & audit remediation regression suite (Windows)
+      - name: Full audit regression suite (Windows)
         if: runner.os == 'Windows'
-        run: >-
-          node --import tsx --import ./scripts/NodeCssStub.ts --test
-          scripts/Wave5HardeningRegression.test.ts
-          scripts/Wave6BackendHardeningRegression.test.ts
-          scripts/Wave6GuardrailsAndPerfRegression.test.ts
-          scripts/PackageDesktopRegression.test.ts
-          scripts/FullProjectAuditRemediationRegression.test.ts
-          scripts/ComputerUseLiveMonitorRegression.test.ts
-          scripts/AuditSearchRegression.test.ts
-          scripts/SelectionQuoteRegression.test.ts
-          scripts/LoomBriefExportRegression.test.ts
-          scripts/LoomExportOriginsRegression.test.ts
-          scripts/PromptTemplatesRegression.test.ts
-          scripts/UserJourneyAuditBatch1Regression.test.ts
-          scripts/UserJourneyAuditBatch2Regression.test.ts
-          scripts/UserJourneyAuditBatch3Regression.test.ts
-          scripts/UserJourneyAuditBatch4Regression.test.ts
-          scripts/UserJourneyAuditBatch5Regression.test.ts
-          scripts/UserJourneyAuditBatch6Regression.test.ts
-          scripts/CliDistributionRegression.test.ts
-          scripts/ProviderCatalogRegression.test.ts
-          scripts/JourneyRepairsRegression.test.ts
-          scripts/ScheduledCalendarRegression.test.ts
-          scripts/Batch4CrossPlatformRegression.test.ts
-          scripts/AcpRelayRegression.test.ts
-          scripts/AcpSecurityAndMediaIsolationRegression.test.ts
-          scripts/BackupRestoreRegression.test.ts
-          scripts/ShowcaseStarterRegression.test.ts
-          scripts/Wave1ReleaseHardeningRegression.test.ts
-          scripts/WaveDPortableRuntimeRegression.test.ts
-          scripts/LiteCrossSliceGlueV2Regression.test.ts
-          scripts/LiteForegroundPrivacyV2Regression.test.ts
-          scripts/LiteInterruptibilityV2Regression.test.ts
-          scripts/LiteMemoryCoreV2Regression.test.ts
-          scripts/LiteOutputsPrepV2Regression.test.ts
-          scripts/LiteResearchRegression.test.ts
-          scripts/LiteAuditPrivacyResearchRegression.test.ts
-          scripts/LiteAuditMemoryCoreRegression.test.ts
-          scripts/LiteAuditVoIOperatorsRegression.test.ts
+        run: npm run test:audit

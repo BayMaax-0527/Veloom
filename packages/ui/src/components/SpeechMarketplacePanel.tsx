@@ -1,8 +1,8 @@
-import { ArrowRight, CheckCircle2, Download, Loader2, Mic, Settings2, Trash2, X } from "lucide-react";
 import type { SpeechInstallProgress, SpeechRuntimeStatus } from "@veloom/shared";
+import { ArrowRight, CheckCircle2, Download, Loader2, Mic, Settings2, Trash2, X } from "lucide-react";
 import { useT } from "../app/UseLocale.js";
-import { formatSpeechBytes } from "./SpeechVoiceBar.js";
 import styles from "./SpeechMarketplacePanel.module.css";
+import { formatSpeechBytes } from "./SpeechVoiceBar.js";
 
 export interface SpeechMarketplacePanelProps {
   status: SpeechRuntimeStatus | null;
@@ -103,7 +103,11 @@ export function SpeechMarketplacePanel({
           </div>
         )}
 
-        {status?.state === "error" && status.error && <div className={styles.errorText}>{status.error}</div>}
+        {status?.state === "error" && status.error && (
+          <div className={styles.errorText} role="alert">
+            {status.error}
+          </div>
+        )}
 
         <div className={styles.actionsRow}>
           {isInstalling ? (

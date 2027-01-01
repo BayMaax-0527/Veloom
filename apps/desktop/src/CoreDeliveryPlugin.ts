@@ -139,6 +139,7 @@ export function validateAndRenderDispatchArgv(
       ensure(typeof raw === "string" && !raw.includes("\0"), `参数 ${p.name} 必须是合法字符串`);
       if (p.maxLength != null) ensure(raw.length <= p.maxLength, `参数 ${p.name} 超出长度限制`);
       if (p.pattern) {
+        ensure(!raw.startsWith("-"), `参数 ${p.name} 不能以 '-' 开头`);
         const re = new RegExp(p.pattern);
         ensure(re.test(raw), `参数 ${p.name} 格式不符合插件声明`);
       }
@@ -148,13 +149,20 @@ export function validateAndRenderDispatchArgv(
   const argv: string[] = [];
   for (let i = 0; i < spec.argsTemplate.length; i += 1) {
     const token = spec.argsTemplate[i];
-    if (token.startsWith("-") && i + 1 < spec.argsTemplate.length) {
+    if (token.startsWith("-") && !token.includes("=") && i + 1 < spec.argsTemplate.length) {
       const nextMatch = SINGLE_PLACEHOLDER_TOKEN.exec(spec.argsTemplate[i + 1]);
       if (nextMatch) {
         const keyName = nextMatch[1];
         const pSpec = paramByName.get(keyName);
         const resolvedVal = effective[keyName] ?? (keyName === "draft" ? draftText : undefined);
         if (pSpec && !pSpec.required && (resolvedVal === undefined || resolvedVal === "")) {
+          i += 1;
+          continue;
+        }
+        // Prevent Markdown bullets or free text starting with '-' from being parsed as CLI options.
+        if (typeof resolvedVal === "string" && resolvedVal.startsWith("-") && token.startsWith("--")) {
+          ensure(!resolvedVal.includes("\0"), "插件执行参数包含非法空字符");
+          argv.push(`${token}=${resolvedVal}`);
           i += 1;
           continue;
         }

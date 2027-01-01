@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { isContainedPath } from "@veloom/shared/SecurityRules.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
-import { renameSyncWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
+import { isContainedPath } from "@veloom/shared/SecurityRules.js";
+import { renameSyncWithWinRetry, renameWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
 
 export const DEFAULT_IMAGE_EXTERNALIZE_BYTES = 256 * 1024; // 256 KiB
 export const DEFAULT_WAL_SIZE_LIMIT_BYTES = 64 * 1024 * 1024; // 64 MiB
@@ -44,6 +44,37 @@ function writeAtomicSync(targetPath: string, data: Buffer | string, mode = 0o600
   } catch (err) {
     void moveToSystemTrash(tempPath).catch(() => {});
     throw err;
+  }
+}
+
+/**
+ * Ensures an existing SQLite database created with `auto_vacuum = NONE` (0) is migrated
+ * to `INCREMENTAL` (2) via a one-time `VACUUM` so `incremental_vacuum` actually reclaims space.
+ */
+export function ensureIncrementalAutoVacuum(
+  db: DatabaseSync,
+  options?: { maxPages?: number; minFreelistPages?: number }
+): boolean {
+  if (db.isTransaction) return false;
+  try {
+    const modeRow = db.prepare("PRAGMA auto_vacuum;").get() as { auto_vacuum?: number } | undefined;
+    if (Number(modeRow?.auto_vacuum ?? 0) !== 0) return false;
+    const pageCountRow = db.prepare("PRAGMA page_count;").get() as { page_count?: number } | undefined;
+    const freelistRow = db.prepare("PRAGMA freelist_count;").get() as { freelist_count?: number } | undefined;
+    const pageCount = Number(pageCountRow?.page_count ?? 0);
+    const freelistCount = Number(freelistRow?.freelist_count ?? 0);
+    const withinMaxPages = options?.maxPages === undefined ? true : pageCount <= options.maxPages;
+    const enoughFreelist =
+      options?.minFreelistPages === undefined ? true : freelistCount >= options.minFreelistPages;
+    if (!withinMaxPages && !enoughFreelist) return false;
+    if (pageCount === 0) {
+      db.exec("PRAGMA auto_vacuum = INCREMENTAL;");
+      return true;
+    }
+    db.exec("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;");
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -209,6 +240,159 @@ export function hydrateImagePayloads(
   return rawJson;
 }
 
+async function writeAtomicAsync(targetPath: string, data: Buffer | string, mode = 0o600): Promise<void> {
+  await mkdir(dirname(targetPath), { recursive: true });
+  const tempPath = `${targetPath}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(tempPath, data, { mode });
+    await renameWithWinRetry(tempPath, targetPath);
+  } catch (err) {
+    void moveToSystemTrash(tempPath).catch(() => {});
+    throw err;
+  }
+}
+
+/**
+ * Async variant of `externalizeLargeImagePayloads` that performs disk I/O off the sync
+ * SQLite transaction path via `fs/promises`.
+ */
+export async function externalizeLargeImagePayloadsAsync(
+  dataDir: string | null | undefined,
+  rawJson: string | null,
+  thresholdBytes = DEFAULT_IMAGE_EXTERNALIZE_BYTES
+): Promise<string | null> {
+  if (!dataDir || !rawJson || rawJson.length < thresholdBytes) return rawJson;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return rawJson;
+  }
+  const mediaDir = join(dataDir, "chat-media");
+  let changed = false;
+
+  const persistB64 = async (
+    rawB64: string,
+    mimeType?: string
+  ): Promise<{ externalMediaPath: string; externalMediaSha256: string } | null> => {
+    const estBytes = Math.floor((rawB64.length * 3) / 4);
+    if (estBytes <= thresholdBytes) return null;
+    const bytes = Buffer.from(rawB64, "base64");
+    if (bytes.length <= thresholdBytes) return null;
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const ext = extForMime(mimeType, rawB64);
+    const relPath = `chat-media/${sha256}${ext}`;
+    const absPath = join(mediaDir, `${sha256}${ext}`);
+    const existing = await stat(absPath).catch(() => null);
+    if (!existing) {
+      await writeAtomicAsync(absPath, bytes);
+    }
+    return { externalMediaPath: relPath, externalMediaSha256: sha256 };
+  };
+
+  if (Array.isArray(parsed)) {
+    const updated = await Promise.all(
+      parsed.map(async (item) => {
+        if (!item || typeof item !== "object") return item;
+        const rec = item as Record<string, unknown>;
+        const rawB64 = typeof rec.dataBase64 === "string" ? rec.dataBase64 : "";
+        if (!rawB64 || rec.externalMediaPath) return item;
+        const ref = await persistB64(rawB64, typeof rec.mimeType === "string" ? rec.mimeType : undefined);
+        if (!ref) return item;
+        changed = true;
+        const copy: ExternalizedImageRef = { ...rec, ...ref };
+        delete copy.dataBase64;
+        return copy;
+      })
+    );
+    return changed ? JSON.stringify(updated) : rawJson;
+  }
+
+  if (parsed && typeof parsed === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === "string") {
+        const ref = await persistB64(v);
+        if (ref) {
+          changed = true;
+          out[k] = ref;
+          continue;
+        }
+      }
+      out[k] = v;
+    }
+    return changed ? JSON.stringify(out) : rawJson;
+  }
+  return rawJson;
+}
+
+/**
+ * Async variant of `hydrateImagePayloads` that reads externalized chat media via `fs/promises`.
+ */
+export async function hydrateImagePayloadsAsync(
+  dataDir: string | null | undefined,
+  rawJson: string | null
+): Promise<string | null> {
+  if (!dataDir || !rawJson || !rawJson.includes("externalMediaPath")) return rawJson;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return rawJson;
+  }
+  const mediaRoot = resolve(dataDir, "chat-media");
+  let changed = false;
+
+  const readRef = async (ref: Record<string, unknown>): Promise<string | null> => {
+    const rel = typeof ref.externalMediaPath === "string" ? ref.externalMediaPath : "";
+    if (!rel) return null;
+    const absPath = resolve(dataDir, rel);
+    if (!isContainedPath(absPath, mediaRoot)) return null;
+    try {
+      const bytes = await readFile(absPath);
+      const expectedSha = typeof ref.externalMediaSha256 === "string" ? ref.externalMediaSha256 : "";
+      if (expectedSha && createHash("sha256").update(bytes).digest("hex") !== expectedSha) {
+        return null;
+      }
+      return bytes.toString("base64");
+    } catch {
+      return null;
+    }
+  };
+
+  if (Array.isArray(parsed)) {
+    const updated = await Promise.all(
+      parsed.map(async (item) => {
+        if (!item || typeof item !== "object") return item;
+        const rec = item as Record<string, unknown>;
+        if (typeof rec.dataBase64 === "string") return item;
+        const b64 = await readRef(rec);
+        if (!b64) return item;
+        changed = true;
+        return { ...rec, dataBase64: b64 };
+      })
+    );
+    return changed ? JSON.stringify(updated) : rawJson;
+  }
+
+  if (parsed && typeof parsed === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (v && typeof v === "object" && "externalMediaPath" in (v as object)) {
+        const b64 = await readRef(v as Record<string, unknown>);
+        if (b64) {
+          changed = true;
+          out[k] = b64;
+          continue;
+        }
+      }
+      out[k] = v;
+    }
+    return changed ? JSON.stringify(out) : rawJson;
+  }
+  return rawJson;
+}
+
 function getPidManifestPath(dataDir: string): string {
   return join(dataDir, "runtime-pids.json");
 }
@@ -342,9 +526,12 @@ export interface StorageSweepReport {
   trashedTempDirs: number;
   trashedCanvasRuns: number;
   trashedCorruptedBackups: number;
+  trashedUpdates: number;
   trashedLoomiProducts: number;
+  trashedStaleLocks: number;
   prunedUsageRows: number;
   prunedScheduleRows: number;
+  prunedAuxRows: number;
   prunedStalePids: number;
 }
 
@@ -380,13 +567,50 @@ export async function sweepLongTermStorage(params: {
     30 * day,
     nowMs
   );
+  const updatesDir = join(params.dataDir, "updates");
+  let trashedUpdates = 0;
+  if (existsSync(updatesDir)) {
+    const versionNames = await readdir(updatesDir).catch(() => []);
+    const versionStats: Array<{ path: string; mtimeMs: number }> = [];
+    for (const vName of versionNames) {
+      const vDir = join(updatesDir, vName);
+      trashedUpdates += await trashEntriesOlderThan(vDir, day, nowMs, (n) => n.endsWith(".tmp"));
+      const info = await stat(vDir).catch(() => null);
+      if (info?.isDirectory()) versionStats.push({ path: vDir, mtimeMs: info.mtimeMs });
+    }
+    versionStats.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    for (const older of versionStats.slice(1)) {
+      if (nowMs - older.mtimeMs > 14 * day) {
+        await moveToSystemTrash(older.path).catch(() => {});
+        trashedUpdates += 1;
+      }
+    }
+  }
   const trashedLoomiProducts = await capDirectorySizeWithTrash(
     join(params.dataDir, "loomi-products"),
     params.loomiProductsCapBytes ?? DEFAULT_LOOMI_PRODUCTS_CAP_BYTES
   );
+  const lockDirCandidates = new Set<string>();
+  const explicitLockDir = process.env.VELOOM_LOCK_DIR?.trim();
+  if (explicitLockDir) lockDirCandidates.add(explicitLockDir);
+  try {
+    const osHome = userInfo().homedir;
+    if (osHome) lockDirCandidates.add(join(osHome, ".veloom", "locks"));
+  } catch {
+    // ignore user lookup errors
+  }
+  const envHome = process.env.HOME || homedir();
+  if (envHome) lockDirCandidates.add(join(envHome, ".veloom", "locks"));
+  let trashedStaleLocks = 0;
+  for (const lockDir of lockDirCandidates) {
+    trashedStaleLocks += await trashEntriesOlderThan(lockDir, 30 * day, nowMs, (name) =>
+      /^[a-f0-9]+\.sqlite(?:-wal|-shm)?$/i.test(name)
+    );
+  }
 
   let prunedUsageRows = 0;
   let prunedScheduleRows = 0;
+  let prunedAuxRows = 0;
   const rawDb = params.db?.getRawDatabase?.();
   if (rawDb) {
     try {
@@ -396,13 +620,65 @@ export async function sweepLongTermStorage(params: {
     } catch {
       // ignore if table missing
     }
+    const cutoff90 = new Date(nowMs - 90 * day).toISOString();
+    const cutoff180 = new Date(nowMs - 180 * day).toISOString();
+    for (const [sql, args] of [
+      [
+        "DELETE FROM turn_checkpoints WHERE created_at < ? OR session_id NOT IN (SELECT id FROM sessions)",
+        [cutoff90],
+      ],
+      [
+        "DELETE FROM turn_effect_receipts WHERE created_at < ? OR session_id NOT IN (SELECT id FROM sessions)",
+        [cutoff90],
+      ],
+      [
+        "DELETE FROM egress_ledger WHERE created_at < ? OR (session_id IS NOT NULL AND session_id NOT IN (SELECT id FROM sessions))",
+        [cutoff180],
+      ],
+      [
+        "DELETE FROM artifact_lineage WHERE created_at < ? OR (session_id IS NOT NULL AND session_id NOT IN (SELECT id FROM sessions))",
+        [cutoff180],
+      ],
+    ] as const) {
+      try {
+        const res = rawDb.prepare(sql).run(...args);
+        prunedAuxRows += Number(res.changes ?? 0);
+      } catch {
+        // ignore if table missing on older schema
+      }
+    }
+    try {
+      const blobRows = rawDb
+        .prepare(
+          "SELECT id, pre_blob_sha256 FROM turn_checkpoints WHERE existed_before = 1 AND pre_blob_sha256 IS NOT NULL LIMIT 2000"
+        )
+        .all() as Array<{ id?: string; pre_blob_sha256?: string }>;
+      const delStmt = rawDb.prepare("DELETE FROM turn_checkpoints WHERE id = ?");
+      const blobsRoot = join(params.dataDir, "file-snapshots", "blobs");
+      for (const row of blobRows) {
+        const sha = typeof row.pre_blob_sha256 === "string" ? row.pre_blob_sha256 : "";
+        if (!row.id || !/^[a-f0-9]{64}$/.test(sha)) continue;
+        const blobPath = join(blobsRoot, sha.slice(0, 2), `${sha}.blob`);
+        if (!existsSync(blobPath)) {
+          const res = delStmt.run(row.id);
+          prunedAuxRows += Number(res.changes ?? 0);
+        }
+      }
+    } catch {
+      // ignore if table missing
+    }
     try {
       const mediaDir = join(params.dataDir, "chat-media");
       if (existsSync(mediaDir)) {
         const referenced = new Set<string>();
+        const hasExtCol = Boolean(
+          rawDb.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'has_external_media'").get()
+        );
         const rows = rawDb
           .prepare(
-            "SELECT image_payloads_json FROM messages WHERE image_payloads_json LIKE '%externalMediaPath%'"
+            hasExtCol
+              ? "SELECT image_payloads_json FROM messages WHERE has_external_media = 1"
+              : "SELECT image_payloads_json FROM messages WHERE image_payloads_json LIKE '%externalMediaPath%'"
           )
           .all() as Array<{ image_payloads_json?: string | null }>;
         for (const row of rows) {
@@ -416,6 +692,7 @@ export async function sweepLongTermStorage(params: {
     } catch {
       // non-fatal chat-media GC
     }
+    ensureIncrementalAutoVacuum(rawDb, { maxPages: 32_768, minFreelistPages: 128 });
     applySqliteWalHygiene(rawDb, "PASSIVE");
   }
   if (params.db?.pruneOldScheduledRuns) {
@@ -431,9 +708,12 @@ export async function sweepLongTermStorage(params: {
     trashedTempDirs,
     trashedCanvasRuns,
     trashedCorruptedBackups,
+    trashedUpdates,
     trashedLoomiProducts,
+    trashedStaleLocks,
     prunedUsageRows,
     prunedScheduleRows,
+    prunedAuxRows,
     prunedStalePids: pids.pruned,
   };
 }

@@ -1,5 +1,5 @@
-import type React from "react";
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { $createHeadingNode, $createQuoteNode, type HeadingTagType } from "@lexical/rich-text";
+import { $patchStyleText } from "@lexical/selection";
 import {
   activeEditor$,
   applyFormat$,
@@ -22,40 +22,41 @@ import {
   $createParagraphNode,
   $getSelection,
   $isRangeSelection,
+  type ElementFormatType,
   FORMAT_ELEMENT_COMMAND,
+  getNearestEditorFromDOMNode,
   HISTORY_PUSH_TAG,
   IS_HIGHLIGHT,
   REDO_COMMAND,
-  UNDO_COMMAND,
-  getNearestEditorFromDOMNode,
-  type ElementFormatType,
   type TextFormatType,
+  UNDO_COMMAND,
 } from "lexical";
-import { $createHeadingNode, $createQuoteNode, type HeadingTagType } from "@lexical/rich-text";
-import { $patchStyleText } from "@lexical/selection";
 import { ChevronDown, ChevronUp, Replace, X } from "lucide-react";
+import type React from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { isImeComposing } from "../../app/ImeGuard.js";
 import { useT } from "../../app/UseLocale.js";
+import { BlockActionsOverlay } from "./BlockActionsOverlay.js";
 import {
+  applyInlineFormat,
+  type InlineFormatState,
   MD_ALIGNMENTS,
   MD_HIGHLIGHT_COLORS,
   MD_TEXT_COLORS,
-  applyInlineFormat,
   readInlineFormat,
   readSelectionAppearance,
-  type InlineFormatState,
 } from "./RichFormatting.js";
-import { BlockActionsOverlay } from "./BlockActionsOverlay.js";
 import {
-  PARAGRAPH_OPTIONS,
-  SurfaceBridgeContext,
-  getEditableFromNode,
   type EmptyLineCaret,
   type FloatDropdown,
+  getEditableFromNode,
   type OpenDropdown,
+  PARAGRAPH_OPTIONS,
   type SelectionSnapshot,
+  SurfaceBridgeContext,
 } from "./RichMarkdownConfig.js";
-import { RichMarkdownTopToolbar } from "./RichMarkdownTopToolbar.js";
 import { RichMarkdownSelectionOverlay } from "./RichMarkdownSelectionOverlay.js";
+import { RichMarkdownTopToolbar } from "./RichMarkdownTopToolbar.js";
 
 function VisualSearchBar({ onClose }: { onClose: () => void }) {
   const { t } = useT();
@@ -101,7 +102,7 @@ function VisualSearchBar({ onClose }: { onClose: () => void }) {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+            if (e.key === "Enter" && !isImeComposing(e)) {
               e.preventDefault();
               if (synced && total > 0) (e.shiftKey ? search.prev : search.next)();
             }
@@ -118,6 +119,7 @@ function VisualSearchBar({ onClose }: { onClose: () => void }) {
           disabled={!synced || total === 0}
           onClick={() => search.prev()}
           title={t("mr.common.prev")}
+          aria-label={t("mr.common.prev")}
         >
           <ChevronUp size={13} />
         </button>
@@ -127,6 +129,7 @@ function VisualSearchBar({ onClose }: { onClose: () => void }) {
           disabled={!synced || total === 0}
           onClick={() => search.next()}
           title={t("mr.common.next")}
+          aria-label={t("mr.common.next")}
         >
           <ChevronDown size={13} />
         </button>
@@ -141,7 +144,13 @@ function VisualSearchBar({ onClose }: { onClose: () => void }) {
         >
           <Replace size={13} />
         </button>
-        <button type="button" className="icon-btn-sm" onClick={onClose} title={t("mr.find.closeFind")}>
+        <button
+          type="button"
+          className="icon-btn-sm"
+          onClick={onClose}
+          title={t("mr.find.closeFind")}
+          aria-label={t("mr.find.closeFind")}
+        >
           <X size={13} />
         </button>
       </div>
@@ -154,7 +163,7 @@ function VisualSearchBar({ onClose }: { onClose: () => void }) {
             value={replacement}
             onChange={(e) => setReplacement(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing && synced && total > 0) {
+              if (e.key === "Enter" && !isImeComposing(e) && synced && total > 0) {
                 e.preventDefault();
                 search.replace(replacement);
               }
@@ -483,7 +492,7 @@ export function RichEditorChrome() {
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (
-        e.isComposing ||
+        isImeComposing(e) ||
         !(e.target instanceof Node) ||
         !bridge.containerRef.current?.getClientRects().length
       ) {

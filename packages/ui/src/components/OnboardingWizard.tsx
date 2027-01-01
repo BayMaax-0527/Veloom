@@ -15,12 +15,25 @@ import { ArrowRight, Check, Globe, Sparkles, UserCheck } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { syncDocumentLocale, useT } from "../app/UseLocale.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import { formatAcceleratorLabel } from "./LoomiShortcut.js";
 import { OnboardingEngineStep } from "./OnboardingEngineStep.js";
 import { OnboardingLoomiStep } from "./OnboardingLoomiStep.js";
 import { OnboardingWorkspaceStep } from "./OnboardingWorkspaceStep.js";
+
+const POPOVER_PORTAL_SELECTOR = '.vl-picker-popover, [data-vl-popover-portal="true"]';
+
+function isPopoverPortalEvent(event: Event): boolean {
+  const candidates: EventTarget[] = [];
+  if (event.target) candidates.push(event.target);
+  const original = (event as CustomEvent<{ originalEvent?: Event }>).detail?.originalEvent;
+  if (original?.target) candidates.push(original.target);
+  return candidates.some(
+    (target) => target instanceof Element && Boolean(target.closest(POPOVER_PORTAL_SELECTOR))
+  );
+}
 
 interface OnboardingWizardProps {
   open: boolean;
@@ -81,7 +94,9 @@ export function OnboardingWizard({
   );
 
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [error, setError] = useState("");
+  const [overviewFailed, setOverviewFailed] = useState(false);
   const generation = useRef(0);
   const wasOpenRef = useRef(false);
   const workspaceTouchedForProjectRef = useRef<string | null>(null);
@@ -149,6 +164,8 @@ export function OnboardingWizard({
     setDigestTime("09:00");
     setIncludeWorkspaceInLoom(false);
     setError("");
+    setOverviewFailed(false);
+    savingRef.current = false;
     setSaving(false);
     void veloom.loom2.core
       .overview()
@@ -157,6 +174,7 @@ export function OnboardingWizard({
         const s = options.selection;
         const pid = activeProjectIdRef.current;
         const touched = touchedFieldsRef.current;
+        setOverviewFailed(false);
         setLoaded(options);
         if (!touched.ownerName) setOwnerName(s.name ?? "");
         if (!touched.enableLoom) setEnableLoom(Boolean(options.enabled));
@@ -174,9 +192,48 @@ export function OnboardingWizard({
         }
       })
       .catch((err) => {
-        if (current === generation.current) setError(formatIpcError(err));
+        if (current === generation.current) {
+          setOverviewFailed(true);
+          setError(formatIpcError(err));
+        }
       });
   }, [open, initialStep, veloom]);
+
+  function retryLoadOverview() {
+    const current = ++generation.current;
+    setError("");
+    setOverviewFailed(false);
+    void veloom.loom2.core
+      .overview()
+      .then(({ options }) => {
+        if (current !== generation.current) return;
+        const s = options.selection;
+        const pid = activeProjectIdRef.current;
+        const touched = touchedFieldsRef.current;
+        setOverviewFailed(false);
+        setLoaded(options);
+        if (!touched.ownerName) setOwnerName(s.name ?? "");
+        if (!touched.enableLoom) setEnableLoom(Boolean(options.enabled));
+        if (!touched.reminderMode && !touched.digestTime) {
+          if (s.automation?.digestTime) {
+            setReminderMode("digest");
+            setDigestTime(s.automation.digestTime);
+          } else if (options.enabled) {
+            setReminderMode("instant");
+          }
+        }
+        if (workspaceTouchedForProjectRef.current !== pid) {
+          setIncludeWorkspaceInLoom(Boolean(options.enabled) && Boolean(pid) && s.projectIds.includes(pid!));
+          setWorkspaceDomain(pid && s.personalProjectIds?.includes(pid) ? "personal" : "work");
+        }
+      })
+      .catch((err) => {
+        if (current === generation.current) {
+          setOverviewFailed(true);
+          setError(formatIpcError(err));
+        }
+      });
+  }
 
   useEffect(() => {
     if (!open || !loaded) return;
@@ -196,6 +253,8 @@ export function OnboardingWizard({
   }
 
   async function handleFinish(opts?: { skip?: boolean; openLoomiAfter?: boolean }) {
+    if (savingRef.current) return;
+    savingRef.current = true;
     const skip = Boolean(opts?.skip);
     const openLoomiAfter = Boolean(opts?.openLoomiAfter);
     const current = generation.current;
@@ -292,6 +351,7 @@ export function OnboardingWizard({
     } catch (err) {
       if (current === generation.current) setError(formatIpcError(err));
     } finally {
+      savingRef.current = false;
       if (current === generation.current) setSaving(false);
     }
   }
@@ -325,13 +385,22 @@ export function OnboardingWizard({
         <Dialog.Content
           className="vl-dialog-content vl-onboarding-modal"
           aria-describedby={undefined}
+          onEscapeKeyDown={(e) => {
+            if (isImeComposing(e)) {
+              e.preventDefault();
+              return;
+            }
+            if (document.querySelector(POPOVER_PORTAL_SELECTOR)) {
+              e.preventDefault();
+            }
+          }}
           onPointerDownOutside={(e) => {
-            if ((e.target as HTMLElement | null)?.closest(".vl-picker-popover")) {
+            if (isPopoverPortalEvent(e)) {
               e.preventDefault();
             }
           }}
           onInteractOutside={(e) => {
-            if ((e.target as HTMLElement | null)?.closest(".vl-picker-popover")) {
+            if (isPopoverPortalEvent(e)) {
               e.preventDefault();
             }
           }}
@@ -490,7 +559,17 @@ export function OnboardingWizard({
 
           {error && (
             <div role="alert" className="error-banner">
-              {error}
+              <span>{error}</span>
+              {overviewFailed && (
+                <button
+                  type="button"
+                  className="vl-modal-pill-btn"
+                  disabled={saving}
+                  onClick={retryLoadOverview}
+                >
+                  {t("pc.common.retry")}
+                </button>
+              )}
             </div>
           )}
 
@@ -530,6 +609,7 @@ export function OnboardingWizard({
                 <button
                   type="button"
                   className="vl-modal-pill-btn is-primary vl-onboarding-nav-btn"
+                  disabled={saving}
                   onClick={() => setStep(3)}
                 >
                   <span>

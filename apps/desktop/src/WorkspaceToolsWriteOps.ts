@@ -1,5 +1,6 @@
 import { mkdir } from "node:fs/promises";
-import { dirname, relative } from "node:path";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ApiToolExecResult } from "@veloom/acp-gateway";
 import { makeCanvasDraft, readActiveCanvas, writeCanvasDraft } from "@veloom/shared/CanvasState.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
@@ -10,14 +11,72 @@ import {
   readEditableText,
   saveEditableText,
 } from "@veloom/shared/ProjectFiles.js";
+import {
+  canonicalizeHostPath,
+  isBlockedSensitiveHostPath,
+  isContainedPath,
+} from "@veloom/shared/SensitivePathRules.js";
 import type { TaskAccess } from "@veloom/shared/TaskAccess.js";
 import type { PermissionPolicy } from "@veloom/shared/Types.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
-import { isProtectedSensitiveFile } from "./SecurityRules.js";
+
+export function computeAllowedDataSubdirs(projectRoot: string, dataDir?: string | null): string[] {
+  if (!dataDir) return [];
+  const realRoot = canonicalizeHostPath(projectRoot);
+  const realData = canonicalizeHostPath(dataDir);
+  return realRoot !== realData && isContainedPath(realRoot, realData) ? [realRoot] : [];
+}
+
+export function checkBlockedProjectTarget(params: {
+  targetPath: string;
+  projectRoot: string;
+  dataDir?: string | null;
+  protectedFilePatterns?: string[];
+}): { blocked: boolean; reason?: string } {
+  const absTarget = isAbsolute(params.targetPath)
+    ? params.targetPath
+    : resolve(params.projectRoot, params.targetPath);
+  return isBlockedSensitiveHostPath({
+    realTargetPath: absTarget,
+    dataDir: params.dataDir,
+    allowedDataSubdirs: computeAllowedDataSubdirs(params.projectRoot, params.dataDir),
+    protectedFilePatterns: params.protectedFilePatterns,
+  });
+}
+
+export function isPrunedSensitiveDir(dirPath: string, projectRoot: string, dataDir?: string | null): boolean {
+  const target = canonicalizeHostPath(dirPath);
+  const home = homedir();
+  const sensitiveDirs = [
+    join(home, ".ssh"),
+    join(home, ".aws"),
+    join(home, ".gnupg"),
+    join(home, ".kube"),
+    join(home, ".config", "gh"),
+    join(home, "Library", "Keychains"),
+  ];
+  for (const dir of sensitiveDirs) {
+    if (isContainedPath(target, canonicalizeHostPath(dir))) return true;
+  }
+  if (dataDir) {
+    const realData = canonicalizeHostPath(dataDir);
+    const realRoot = canonicalizeHostPath(projectRoot);
+    const allowed = computeAllowedDataSubdirs(projectRoot, dataDir);
+    if (
+      isContainedPath(target, realData) &&
+      !isContainedPath(realRoot, target) &&
+      !allowed.some((sub) => isContainedPath(target, sub))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export async function executeWriteProjectFileTool(params: {
   args: Record<string, unknown>;
   projectRoot: string;
+  dataDir?: string | null;
   permissionPolicy?: PermissionPolicy;
   signal?: AbortSignal;
   resolveProjectTarget: (path: string, allowMissing?: boolean) => Promise<string>;
@@ -29,6 +88,7 @@ export async function executeWriteProjectFileTool(params: {
   const {
     args,
     projectRoot,
+    dataDir,
     permissionPolicy,
     signal,
     resolveProjectTarget,
@@ -41,15 +101,25 @@ export async function executeWriteProjectFileTool(params: {
   if (!rawP || typeof args.content !== "string") {
     return { outputText: "请提供文件路径和完整文本", isError: true };
   }
-  const prot = isProtectedSensitiveFile(rawP, permissionPolicy?.protectedFilePatterns);
-  if (prot.protected) {
-    return { outputText: `拒绝写入受保护敏感文件（命中规则「${prot.matchedRule}」）`, isError: true };
+  const prot = checkBlockedProjectTarget({
+    targetPath: rawP,
+    projectRoot,
+    dataDir,
+    protectedFilePatterns: permissionPolicy?.protectedFilePatterns,
+  });
+  if (prot.blocked) {
+    return { outputText: `拒绝写入受保护敏感文件（${prot.reason}）`, isError: true };
   }
   const path = await resolveProjectTarget(rawP, true);
-  const resolvedCheck = isProtectedSensitiveFile(path, permissionPolicy?.protectedFilePatterns);
-  if (resolvedCheck.protected) {
+  const resolvedCheck = checkBlockedProjectTarget({
+    targetPath: path,
+    projectRoot,
+    dataDir,
+    protectedFilePatterns: permissionPolicy?.protectedFilePatterns,
+  });
+  if (resolvedCheck.blocked) {
     return {
-      outputText: `拒绝写入受保护敏感文件（命中规则「${resolvedCheck.matchedRule}」）`,
+      outputText: `拒绝写入受保护敏感文件（${resolvedCheck.reason}）`,
       isError: true,
     };
   }
@@ -107,6 +177,7 @@ export async function executeProposeCanvasEditTool(params: {
   name: "veloom_propose_edit" | "veloom_propose_mindmap_edit";
   args: Record<string, unknown>;
   projectRoot: string;
+  dataDir?: string | null;
   canvasFile?: string;
   draftsDir: string;
   permissionPolicy?: PermissionPolicy;
@@ -119,6 +190,7 @@ export async function executeProposeCanvasEditTool(params: {
     name,
     args,
     projectRoot,
+    dataDir,
     canvasFile,
     draftsDir,
     permissionPolicy,
@@ -143,10 +215,15 @@ export async function executeProposeCanvasEditTool(params: {
         ? args.targetId.trim()
         : (active?.filePath ?? "");
   if (candidateFile) {
-    const prot = isProtectedSensitiveFile(candidateFile, permissionPolicy?.protectedFilePatterns);
-    if (prot.protected) {
+    const prot = checkBlockedProjectTarget({
+      targetPath: candidateFile,
+      projectRoot,
+      dataDir,
+      protectedFilePatterns: permissionPolicy?.protectedFilePatterns,
+    });
+    if (prot.blocked) {
       return {
-        outputText: `拒绝读取或提议修改受保护敏感文件（命中规则「${prot.matchedRule}」）`,
+        outputText: `拒绝读取或提议修改受保护敏感文件（${prot.reason}）`,
         isError: true,
       };
     }
@@ -161,7 +238,14 @@ export async function executeProposeCanvasEditTool(params: {
     rationale: typeof args.rationale === "string" ? args.rationale : "",
     kind: mindmap ? "mindmap" : "text",
   });
-  if (isProtectedSensitiveFile(draft.filePath, permissionPolicy?.protectedFilePatterns).protected) {
+  if (
+    checkBlockedProjectTarget({
+      targetPath: draft.filePath,
+      projectRoot,
+      dataDir,
+      protectedFilePatterns: permissionPolicy?.protectedFilePatterns,
+    }).blocked
+  ) {
     return { outputText: "拒绝提议修改受保护敏感文件", isError: true };
   }
   // The local proposal cannot change the original or reveal the selection.

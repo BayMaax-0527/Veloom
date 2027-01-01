@@ -464,7 +464,7 @@ export function renderPartAndFlowChartBody(
       const val = r.y ?? 0;
       const isTot = isWaterfallTotalRow(block, r.rowIndex);
       if (isTot) {
-        const endVal = val !== 0 || idx === 0 ? val : running;
+        const endVal = r.y !== null || idx === 0 ? val : running;
         wfBars.push({
           idx,
           label: r.xLabel,

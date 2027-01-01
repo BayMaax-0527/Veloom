@@ -490,8 +490,8 @@ test("SQLite v7 migration, SessionRecoveryManager crash-loop guard, permission p
   assert.deepEqual(tablesAfterV7, tablesBefore, "v7 migration must add zero shadow tables");
 
   const report = runDesktopMigrations(raw);
-  assert.deepEqual(report.appliedVersions, [8, 9, 10, 11]);
-  assert.equal(getDatabaseUserVersion(raw), 11);
+  assert.deepEqual(report.appliedVersions, [8, 9, 10, 11, 12]);
+  assert.equal(getDatabaseUserVersion(raw), 12);
   const tablesAfterLatest = new Set(
     (
       raw

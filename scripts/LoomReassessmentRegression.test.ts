@@ -44,13 +44,13 @@ const work = (op = {}, when = "never", notify = {}) => ({
     { workIndex: 0, notify: { when, reason: "请核对采购", ...notify }, prepare: { when: "never" } },
   ],
 });
-const fact = (amount: number, id = "O1") => ({
+const fact = (amount: number, id = "O1", quote = "policy") => ({
   factKind: "constraint",
   basisKind: "evidence",
   topicKey: "预算",
   narrative: "采购限额 " + amount,
   supersessionKey: "cap",
-  citations: cites(id),
+  citations: [{ originalId: id, quote }],
 });
 interface SeenMaterialItem {
   text?: string;
@@ -191,10 +191,16 @@ test("跨年生效，无新消息仍核对旧卡、当前记忆和历史", async
   const newYear = Date.parse("2027-01-01T00:00:00+08:00");
   await runLoom(
     s,
-    model(t0, { memoryOps: [fact(120)], ...work({ progressNote: "超过120万需补批" }, "now") }).io
+    model(t0, {
+      memoryOps: [fact(120, "O1", "旧限额120")],
+      ...work({ progressNote: "超过120万需补批" }, "now"),
+    }).io
   );
   add(s, "next", t0 + 1, "限额150，明年生效");
-  await runLoom(s, model(t0 + 1, { memoryOps: [{ ...fact(150), validFrom: iso(newYear) }] }).io);
+  await runLoom(
+    s,
+    model(t0 + 1, { memoryOps: [{ ...fact(150, "O1", "限额150"), validFrom: iso(newYear) }] }).io
+  );
   assert.equal(nextWake(s.db), newYear);
   const current = (at: number) =>
     searchLoom(s.db, "采购限额", { domain: "work", at, knownAt: at }).map((h) => h.text);
@@ -269,14 +275,16 @@ test("独立审视先看证据，再由原模型整合；重要判断可按期�
     t0,
     { challenge: "客户是否确认了延期", alert: "存在延期风险", citations: cites() },
     { assessment: "未见明确确认" },
-    { memoryOps: [{ ...fact(1), factKind: "hypothesis", verifyAt: iso(t0 + day) }] }
+    { memoryOps: [{ ...fact(1, "O1", "报价缺失"), factKind: "hypothesis", verifyAt: iso(t0 + day) }] }
   );
   assert.deepEqual(await runLoom(s, seq.io), { issues: [], published: 0 });
   assert.doesNotMatch(JSON.stringify(seq.seen[1]), /存在延期风险/);
   assert.equal(seq.seen[2].extra.independentAssessment, "未见明确确认");
   assert.equal(nextWake(s.db), t0 + day);
   const review = model(t0 + day, {
-    memoryOps: [{ ...fact(2), previousFactId: "F1", factKind: "hypothesis", outcome: "prevented" }],
+    memoryOps: [
+      { ...fact(2, "O1", "报价缺失"), previousFactId: "F1", factKind: "hypothesis", outcome: "prevented" },
+    ],
   });
   assert.deepEqual(await runLoom(s, review.io), { issues: [], published: 0 });
   assert.equal(review.seen.length, 1);
@@ -363,7 +371,7 @@ test("仅本机的条件复核不反复唤醒，保留本人独立闹钟，重�
 test("来源专用阅读模型的上下文不含其他来源的工作、记忆、缺口或目录", async (t) => {
   const s = seed(t);
   add(s, "private");
-  await runLoom(s, model(t0, { memoryOps: [fact(123)], ...work() }).io);
+  await runLoom(s, model(t0, { memoryOps: [fact(123, "O1", "private")], ...work() }).io);
   const reader = "reader";
   s.source({ source_id: reader, category: "workspace", collection_state: "active", access_tier: "full" });
   s.ingest({
@@ -528,7 +536,18 @@ test("撤回一条依据后交回其他独立原件；用户改过的标题和�
   const refs = [...cites(), ...cites("O2")];
   await runLoom(
     s,
-    model(t0, { memoryOps: [{ ...fact(120), citations: refs }], ...work({ citations: refs }) }).io
+    model(t0, {
+      memoryOps: [
+        {
+          ...fact(120),
+          citations: [
+            { originalId: "O1", quote: "a" },
+            { originalId: "O2", quote: "b" },
+          ],
+        },
+      ],
+      ...work({ citations: refs }),
+    }).io
   );
   const w = viewLoom(s.db, true).work[0];
   updateWork(
@@ -561,7 +580,7 @@ test("撤回一条依据后交回其他独立原件；用户改过的标题和�
 test("新证据推翻本人纠正必须告知，推断、同一原件和静默变更无法撤销", async (t) => {
   const s = seed(t);
   add(s, "r");
-  await runLoom(s, model(t0, { memoryOps: [fact(120)] }).io);
+  await runLoom(s, model(t0, { memoryOps: [fact(120, "O1", "r")] }).io);
   const row = s.db.prepare("SELECT fact_id FROM narrative_facts").get()!;
   const owner = s.correct(String(row.fact_id), "额度 125", t0, t0 + 1);
   await runLoom(s, model(t0 + 2).io);
@@ -747,7 +766,10 @@ test("复查先核对授权再分页，暂停来源的百条积压不进入正�
   const s = seed(t);
   const at = t0 + minute;
   add(s, "later", t0, "另一来源的决定");
-  await runLoom(s, model(t0, { memoryOps: [{ ...fact(1), verifyAt: iso(at + 1) }] }).io);
+  await runLoom(
+    s,
+    model(t0, { memoryOps: [{ ...fact(1, "O1", "另一来源的决定"), verifyAt: iso(at + 1) }] }).io
+  );
   s.source({ source_id: "paused", category: "mail", collection_state: "active", access_tier: "full" });
   const originalId = s.ingest({
     source_id: "paused",
@@ -803,7 +825,7 @@ test("复查先核对授权再分页，暂停来源的百条积压不进入正�
 test("模型复查期间来源暂停不结清旧时钟，恢复后可以继续", async (t) => {
   const s = seed(t);
   add(s, "fact");
-  await runLoom(s, model(t0, { memoryOps: [{ ...fact(1), verifyAt: iso(t0 + minute) }] }).io);
+  await runLoom(s, model(t0, { memoryOps: [{ ...fact(1, "O1", "fact"), verifyAt: iso(t0 + minute) }] }).io);
   const h = model(t0 + minute);
   h.io.infer = async () => {
     s.db.prepare("UPDATE sources_cursor SET collection_state='paused' WHERE source_id=?").run(source);

@@ -10,6 +10,7 @@
     "includes": [
       "apps/**",
       "packages/**",
+      "plugins/**",
       "scripts/**",
       "!**/dist",
       "!**/release",
@@ -102,6 +103,12 @@
     }
   },
   "overrides": [
+    {
+      "includes": ["plugins/**"],
+      "formatter": {
+        "enabled": false
+      }
+    },
     {
       "includes": ["scripts/**/*.test.ts", "scripts/fixtures/**"],
       "linter": {

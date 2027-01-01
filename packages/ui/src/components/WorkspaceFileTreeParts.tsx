@@ -1,4 +1,6 @@
-import type React from "react";
+import type { FileEntry } from "@veloom/shared";
+import { isChartFileName, isMindMapFileName } from "@veloom/shared/AttachmentTypes.js";
+import { ancestorDirsWithinRoot, dirnameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import {
   BarChart3,
   FileArchive,
@@ -12,8 +14,8 @@ import {
   Presentation,
   X,
 } from "lucide-react";
-import { isChartFileName, isMindMapFileName } from "@veloom/shared/AttachmentTypes.js";
-import type { FileEntry } from "@veloom/shared";
+import type React from "react";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 
 const IMAGE_EXTS = new Set([
@@ -58,24 +60,11 @@ export function sortEntries(entries: FileEntry[]): FileEntry[] {
 }
 
 export function getParentDir(targetPath: string): string {
-  const normalized = targetPath.replace(/\/+$/, "");
-  const idx = normalized.lastIndexOf("/");
-  return idx > 0 ? normalized.slice(0, idx) : normalized;
+  return dirnameWorkspacePath(targetPath);
 }
 
 export function getAncestorDirs(filePath: string, rootPath: string): string[] {
-  const normRoot = rootPath.replace(/\/+$/, "");
-  if (!filePath.startsWith(`${normRoot}/`)) return [];
-  const rel = filePath.slice(normRoot.length + 1);
-  const parts = rel.split("/");
-  if (parts.length <= 1) return [];
-  const dirs: string[] = [];
-  let cur = normRoot;
-  for (let i = 0; i < parts.length - 1; i++) {
-    cur = `${cur}/${parts[i]}`;
-    dirs.push(cur);
-  }
-  return dirs;
+  return ancestorDirsWithinRoot(filePath, rootPath);
 }
 
 export function FileTreeIcon({ entry, expanded }: { entry: FileEntry; expanded?: boolean }) {
@@ -171,7 +160,8 @@ export function FileTreeCreateBox({
           value={newItemName}
           onChange={(e) => onNameChange(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.nativeEvent.isComposing) onSubmit();
+            if (isImeComposing(e)) return;
+            if (e.key === "Enter") onSubmit();
             if (e.key === "Escape") onCancel();
           }}
           autoFocus

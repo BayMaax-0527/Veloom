@@ -15,7 +15,7 @@ import {
   Search,
   Terminal,
 } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import { type AgentController, type AgentFilter, unfinished } from "../app/UseProactiveAgent.js";
@@ -48,8 +48,14 @@ function hasCardAdvice(card?: LiteCardView): boolean {
  * Collects user-actionable Matter Cards (待办 / 草稿 / 方案 / 建议).
  * Loomi's internal tracking (standing_watch & passive awaiting_other without deliverables/decisions) stays hidden.
  */
+export const MATTERS_PAGE_SIZE = 60;
+
 export function collectLoomiMatters(view?: LiteView): LoomiMatterItem[] {
   if (!view) return [];
+  const workById = new Map<string, LiteWorkView>();
+  for (const w of view.work) {
+    workById.set(w.id, w);
+  }
   const activeCards = view.cards
     .filter((c) => c.state === "open" || c.state === "prepared")
     .sort((a, b) => b.updatedAt - a.updatedAt);
@@ -86,7 +92,7 @@ export function collectLoomiMatters(view?: LiteView): LoomiMatterItem[] {
   for (const c of activeCards) {
     if (coveredCardIds.has(c.id)) continue;
     if (c.workId && seenWorkIds.has(c.workId)) continue;
-    const linkedWork = c.workId ? view.work.find((w) => w.id === c.workId) : undefined;
+    const linkedWork = c.workId ? workById.get(c.workId) : undefined;
     if (linkedWork && (!unfinished(linkedWork) || linkedWork.kind === "standing_watch")) continue;
     // A user-requested deliverable with no continuing responsibility belongs to its conversation.
     if (!c.workId && (c.facets.memoryInspect || c.facets.execution)) continue;
@@ -171,6 +177,23 @@ function DeliveryAlertRow({
   );
 }
 
+export function collectLoomiWaitingItems(view?: LiteView): LoomiMatterItem[] {
+  if (!view) return [];
+  const items: LoomiMatterItem[] = [];
+  for (const w of view.work) {
+    if (!unfinished(w) || (w.kind !== "awaiting_other" && w.kind !== "standing_watch")) continue;
+    items.push({
+      key: `waiting:${w.id}`,
+      work: w,
+      isTodo: false,
+      hasAdvice: false,
+      deliverables: [],
+      updatedAt: w.updatedAt,
+    });
+  }
+  return items.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
 export interface LoomiMattersPanelProps {
   agent: AgentController;
   refreshSignal: number;
@@ -198,7 +221,8 @@ export function LoomiMattersPanel({
   const client = useVeloomClient();
   const { view, filter, setFilter, pending, run } = agent;
   const { records, reload } = useDeliveryHistory(active ? refreshSignal : -1, agent.refresh);
-  const allItems = collectLoomiMatters(view);
+  const allItems = useMemo(() => collectLoomiMatters(view), [view]);
+  const waitingItems = useMemo(() => collectLoomiWaitingItems(view), [view]);
 
   const hasDeliverable = (item: LoomiMatterItem) =>
     Boolean(
@@ -209,17 +233,31 @@ export function LoomiMattersPanel({
     owner_todo: allItems.filter((i) => i.isTodo).length,
     deliverables: allItems.filter(hasDeliverable).length,
     advice: allItems.filter((i) => i.hasAdvice).length,
+    awaiting_other: waitingItems.length,
   };
 
   const activeFilter: AgentFilter =
-    filter === "owner_todo" || filter === "deliverables" || filter === "advice" ? filter : "all";
+    filter === "owner_todo" || filter === "deliverables" || filter === "advice" || filter === "awaiting_other"
+      ? filter
+      : "all";
 
-  const filtered = allItems.filter((item) => {
-    if (activeFilter === "owner_todo") return item.isTodo;
-    if (activeFilter === "deliverables") return hasDeliverable(item);
-    if (activeFilter === "advice") return item.hasAdvice;
-    return true;
+  const [pagination, setPagination] = useState<{ filter: AgentFilter; count: number }>({
+    filter: activeFilter,
+    count: MATTERS_PAGE_SIZE,
   });
+  const visibleCount = pagination.filter === activeFilter ? pagination.count : MATTERS_PAGE_SIZE;
+
+  const filtered =
+    activeFilter === "awaiting_other"
+      ? waitingItems
+      : allItems.filter((item) => {
+          if (activeFilter === "owner_todo") return item.isTodo;
+          if (activeFilter === "deliverables") return hasDeliverable(item);
+          if (activeFilter === "advice") return item.hasAdvice;
+          return true;
+        });
+  const visibleFiltered = filtered.slice(0, visibleCount);
+  const remainingCount = filtered.length - visibleFiltered.length;
 
   const attentionReceipts = (records ?? []).filter((r) => needsAttention(r));
   const settledReceipts = (records ?? []).filter((r) => !needsAttention(r)).slice(0, 6);
@@ -266,6 +304,7 @@ export function LoomiMattersPanel({
               ["owner_todo", t("nav.todo"), counts.owner_todo],
               ["deliverables", t("lc.mat.deliverablesFilter"), counts.deliverables],
               ["advice", t("lc.advice"), counts.advice],
+              ["awaiting_other", t("lc.mat.waitingFilter"), counts.awaiting_other],
             ] as const
           ).map(([id, label, num]) => (
             <button
@@ -332,12 +371,14 @@ export function LoomiMattersPanel({
                   ? t("lc.mat.emptyDeliverables")
                   : activeFilter === "advice"
                     ? t("lc.mat.emptyAdvice")
-                    : t("lc.mat.emptyAll")}
+                    : activeFilter === "awaiting_other"
+                      ? t("lc.mat.emptyWaiting")
+                      : t("lc.mat.emptyAll")}
             </strong>
             <span>{t("lc.mat.emptyDesc", { loomiName })}</span>
           </div>
         ) : (
-          filtered.map((item) => {
+          visibleFiltered.map((item) => {
             const { work, card, deliverables, isTodo, hasAdvice } = item;
             const title = card?.title || work?.title || t("lc.mat.untitled");
             const due =
@@ -447,6 +488,18 @@ export function LoomiMattersPanel({
                           {inProgress ? t("lc.inProgress") : t("nav.todo")}
                         </span>
                       )}
+                      {!isTodo && work?.kind === "awaiting_other" && (
+                        <span className={styles.tag} data-kind="warn">
+                          <span className={styles.statusDot} />
+                          {t("lc.mat.awaitingReplyTag")}
+                        </span>
+                      )}
+                      {!isTodo && work?.kind === "standing_watch" && (
+                        <span className={styles.tag} data-kind="plan">
+                          <span className={styles.statusDot} />
+                          {t("lc.mat.watchingTag")}
+                        </span>
+                      )}
                       {work?.waitingLabel && (
                         <span
                           className={styles.tag}
@@ -491,6 +544,23 @@ export function LoomiMattersPanel({
                       <Risk compact risk={risk} />
                     </span>
                   </button>
+                  {activeFilter === "awaiting_other" && work && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={Boolean(pending)}
+                      onClick={() =>
+                        void run({
+                          op: "update",
+                          workId: work.id,
+                          revision: work.revision,
+                          progress: "cancelled",
+                        })
+                      }
+                    >
+                      {t("lc.mat.cancelTracking")}
+                    </Button>
+                  )}
                 </div>
 
                 {card && deliverables.length > 0 && (
@@ -529,6 +599,23 @@ export function LoomiMattersPanel({
               </article>
             );
           })
+        )}
+
+        {remainingCount > 0 && (
+          <div className={styles.deliveryRow}>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() =>
+                setPagination((prev) => ({
+                  filter: activeFilter,
+                  count: (prev.filter === activeFilter ? prev.count : MATTERS_PAGE_SIZE) + MATTERS_PAGE_SIZE,
+                }))
+              }
+            >
+              {t("lc.mat.loadMore", { count: remainingCount })}
+            </Button>
+          </div>
         )}
 
         {settledReceipts.length > 0 && (

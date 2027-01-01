@@ -5,6 +5,7 @@ import {
   type PromptTemplateItem,
 } from "@veloom/shared/PromptTemplates.js";
 import type { ReplayItem } from "@veloom/shared/Replication.js";
+import { toPosixSlashes } from "@veloom/shared/WorkspacePath.js";
 import { FileText, Sparkles } from "lucide-react";
 import { useT } from "../app/UseLocale.js";
 import { normalizeSlashCommandKey } from "./ComposerHelpers.js";
@@ -40,15 +41,21 @@ export function buildLoomiComposerMenuItems(params: {
   if (atTrigger) {
     const q = atTrigger.query.trim().toLowerCase();
     return projectFiles
-      .filter((f) => !q || f.name.toLowerCase().includes(q) || f.relativePath.toLowerCase().includes(q))
+      .filter((f) => {
+        const rel = toPosixSlashes(f.relativePath);
+        return !q || f.name.toLowerCase().includes(q) || rel.toLowerCase().includes(q);
+      })
       .slice(0, 8)
-      .map((f) => ({
-        id: `file:${f.relativePath}`,
-        kind: "file",
-        label: f.name,
-        subtitle: f.relativePath,
-        insertText: `@${f.relativePath} `,
-      }));
+      .map((f) => {
+        const rel = toPosixSlashes(f.relativePath);
+        return {
+          id: `file:${rel}`,
+          kind: "file",
+          label: f.name,
+          subtitle: rel,
+          insertText: `@${rel} `,
+        };
+      });
   }
   if (!slashTrigger) return [];
   const q = slashTrigger.query.trim().toLowerCase();

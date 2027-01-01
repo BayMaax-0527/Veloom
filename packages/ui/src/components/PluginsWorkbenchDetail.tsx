@@ -721,6 +721,7 @@ export function PluginsWorkbenchDetail({
                       type="button"
                       className="vl-mp-card-icon-btn"
                       title={t("pc.detail.revealInFinder")}
+                      aria-label={t("pc.detail.revealInFinder")}
                       onClick={() => void getVeloomClient().extensions.revealExtensionPath(sk.path!)}
                     >
                       <FolderOpen size={14} />

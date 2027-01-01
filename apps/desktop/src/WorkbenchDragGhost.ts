@@ -1,6 +1,6 @@
 import type { WorkbenchScreenPoint } from "@veloom/shared/WorkbenchWindowTypes.js";
-import * as electron from "electron";
 import type { BrowserWindow } from "electron";
+import * as electron from "electron";
 import { veloomLogger } from "./VeloomLogger.js";
 
 const GHOST_WIN_WIDTH = 280;
@@ -223,7 +223,9 @@ export class ElectronDragGhostOverlay implements WorkbenchDragGhostController {
           javascript: false,
         },
       });
-      win.setIgnoreMouseEvents(true, { forward: true });
+      if (!(process.platform === "linux" && process.env.XDG_SESSION_TYPE === "wayland")) {
+        win.setIgnoreMouseEvents(true, { forward: true });
+      }
       win.setAlwaysOnTop(true, "screen-saver");
       win.once("closed", () => {
         if (this.win === win) {

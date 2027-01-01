@@ -1,30 +1,33 @@
-import { activeEvidence, nextVisibleFactReview, reviewable } from "./LoomFactReview.js";
 import type { DatabaseSync } from "node:sqlite";
-import { key } from "../core/Contracts.js";
 import type { LiteCitation, LiteDomain } from "@veloom/shared/LoomLite.js";
+import { key } from "../core/Contracts.js";
+import { activeEvidence, nextVisibleFactReview, reviewable } from "./LoomFactReview.js";
 import {
   activeBusyMeetingDeferUntil,
   isTodayPriorityWork,
   nextMorningReleaseMs,
   nextQuietEndMs,
 } from "./LoomInterruptibility.js";
+import type { LoomLiteDb } from "./LoomLiteDb.js";
+import { surfaceOverdueFollowUpDrafts } from "./LoomOutboundFollowUp.js";
+import { buildPreMeetingBrief } from "./LoomPreMeetingBrief.js";
+import { hasBriefableSignal } from "./LoomPreMeetingSurface.js";
+import { prepareWork, saveCard } from "./LoomPrepare.js";
 import {
+  type Card,
   currentCard,
   dayStart,
   getWork,
   insertTurn,
+  type LiteIO,
   permitted,
-  refsOf,
   refreshUnread,
+  refsOf,
   saveSteps,
   steps,
-  type Card,
-  type LiteIO,
   type Work,
 } from "./LoomWork.js";
-import { saveCard, prepareWork } from "./LoomPrepare.js";
 import { consumeBlockedWorkSchedule, isWaitingBlocked } from "./LoomWorkWaiting.js";
-import type { LoomLiteDb } from "./LoomLiteDb.js";
 
 const minute = 60000,
   day = 1440 * minute;
@@ -111,7 +114,12 @@ export function dueWork(db: DatabaseSync, now: number, digestTime?: string) {
   }
   return result;
 }
-export function nextWake(db: DatabaseSync, digestTime?: string, localAlarmClock = false) {
+export function nextWake(
+  db: DatabaseSync,
+  digestTime?: string,
+  localAlarmClock = false,
+  preMeetingExternal = false
+) {
   let when = localAlarmClock ? Infinity : nextAlarm(db);
   for (const { w, at } of scheduled(db, digestTime)) {
     when = Math.min(when, at);
@@ -128,31 +136,72 @@ export function nextWake(db: DatabaseSync, digestTime?: string, localAlarmClock 
       break;
     }
   }
+  // Surface overdue outbound follow-ups on their expectedBy clock even when next_check_at is populated.
   const awaitingRow = db
     .prepare(
-      "SELECT MIN(CAST(json_extract(next_steps_json,'$.checkAt') AS INTEGER)) AS due FROM work_items WHERE progress_state IN ('open','acknowledged','in_progress') AND muted=0 AND item_kind='awaiting_other' AND next_check_at IS NULL AND json_extract(next_steps_json,'$.checkAt') IS NOT NULL"
+      `SELECT MIN(CAST(json_extract(next_steps_json,'$.outboundFollowUp.expectedBy') AS INTEGER)) AS due
+       FROM work_items
+       WHERE progress_state IN ('open','acknowledged','in_progress')
+         AND muted=0
+         AND item_kind='awaiting_other'
+         AND json_extract(next_steps_json,'$.outboundFollowUp.expectedBy') IS NOT NULL
+         AND json_extract(next_steps_json,'$.outboundFollowUp.resolvedOriginalId') IS NULL
+         AND json_extract(next_steps_json,'$.outboundFollowUp.overdueCardId') IS NULL`
     )
     .get() as { due?: number | null } | undefined;
   if (typeof awaitingRow?.due === "number" && Number.isFinite(awaitingRow.due)) {
     when = Math.min(when, awaitingRow.due);
   }
+  const legacyAwaitingRow = db
+    .prepare(
+      "SELECT MIN(CAST(json_extract(next_steps_json,'$.checkAt') AS INTEGER)) AS due FROM work_items WHERE progress_state IN ('open','acknowledged','in_progress') AND muted=0 AND item_kind='awaiting_other' AND next_check_at IS NULL AND json_extract(next_steps_json,'$.checkAt') IS NOT NULL"
+    )
+    .get() as { due?: number | null } | undefined;
+  if (typeof legacyAwaitingRow?.due === "number" && Number.isFinite(legacyAwaitingRow.due)) {
+    when = Math.min(when, legacyAwaitingRow.due);
+  }
   const now = Date.now();
+  // Match listUpcomingMeetings eligibility filters & $.calendar.start timestamp so real calendars
+  // wake 30m before meetings and non-briefable / cancelled / all-day / private meetings never spin at 30s.
+  const startExpr =
+    "coalesce(CASE WHEN json_valid(o.metadata_json) THEN unixepoch(json_extract(o.metadata_json,'$.calendar.start'),'subsec') * 1000 END, o.occurred_at)";
   const upcomingEvents = db
     .prepare(
-      "SELECT o.original_id, o.domain, o.occurred_at FROM originals o JOIN sources_cursor s USING(source_id) WHERE o.active=1 AND s.category='calendar' AND s.collection_state='active' AND o.occurred_at > ? AND o.occurred_at <= ? ORDER BY o.occurred_at LIMIT 16"
+      `SELECT o.original_id, o.domain, ${startExpr} AS start_at
+       FROM originals o JOIN sources_cursor s USING(source_id)
+       WHERE o.domain=s.domain AND o.active=1
+         AND s.category='calendar' AND s.collection_state='active'
+         AND (?=0 OR s.access_tier='full')
+         AND o.title<>'忙碌'
+         AND coalesce(CASE WHEN json_valid(o.metadata_json) THEN json_extract(o.metadata_json,'$.calendar.cancelled') END, 0)=0
+         AND coalesce(CASE WHEN json_valid(o.metadata_json) THEN json_extract(o.metadata_json,'$.calendar.allDay') END, 0)=0
+         AND ${startExpr} > ? AND ${startExpr} <= ?
+       ORDER BY start_at ASC
+       LIMIT 32`
     )
-    .all(now, now + 24 * 60 * minute) as Array<{
+    .all(preMeetingExternal ? 1 : 0, now - 5 * minute, now + 24 * 60 * minute) as Array<{
     original_id: string;
     domain: LiteDomain;
-    occurred_at: number;
+    start_at: number;
   }>;
   for (const ev of upcomingEvents) {
+    if (!Number.isFinite(ev.start_at)) continue;
     const dedupeKey = key("pre_meeting_brief", ev.domain, ev.original_id);
     const alreadyBriefed = db
       .prepare("SELECT 1 FROM work_cards WHERE dedupe_key=? AND domain=? AND turn_id IS NOT NULL LIMIT 1")
       .get(dedupeKey, ev.domain);
     if (alreadyBriefed) continue;
-    when = Math.min(when, Math.max(now, ev.occurred_at - 30 * minute));
+    if (
+      !hasBriefableSignal(
+        buildPreMeetingBrief(
+          { db },
+          { domain: ev.domain, meetingOriginalId: ev.original_id, external: preMeetingExternal, now }
+        )
+      )
+    ) {
+      continue;
+    }
+    when = Math.min(when, Math.max(now, ev.start_at - 30 * minute));
     break;
   }
   const review = nextVisibleFactReview(db);
@@ -182,10 +231,10 @@ export function reserveBanner(
       )
       .get(created, turnIds ? JSON.stringify(turnIds) : null, turnIds ? JSON.stringify(turnIds) : null);
     if (!turn) return;
-    if (!String(turn.turn_id).startsWith("alarm:")) {
+    if (!String(turn.turn_id).startsWith("alarm:") && !String(turn.turn_id).startsWith("pre_meeting:")) {
       const usage = db
         .prepare(
-          "SELECT count(*) n,max(desktop_at) last FROM agent_turns WHERE desktop_at>? AND turn_id NOT GLOB 'alarm:*'"
+          "SELECT count(*) n,max(desktop_at) last FROM agent_turns WHERE desktop_at>? AND turn_id NOT GLOB 'alarm:*' AND turn_id NOT GLOB 'pre_meeting:*'"
         )
         .get(now - day);
       if (
@@ -210,7 +259,7 @@ function slot(db: DatabaseSync, now: number, isTodayPriority = false, quietEnd?:
   const start = dayStart(now);
   const sent = db
     .prepare(
-      "SELECT count(*) n FROM agent_turns WHERE role='assistant_proactive' AND created_at>=? AND turn_id NOT GLOB 'alarm:*' AND turn_id NOT GLOB 'digest:*'"
+      "SELECT count(*) n FROM agent_turns WHERE role='assistant_proactive' AND created_at>=? AND turn_id NOT GLOB 'alarm:*' AND turn_id NOT GLOB 'digest:*' AND turn_id NOT GLOB 'pre_meeting:*'"
     )
     .get(start);
   const limit = isTodayPriority ? 4 : 2;
@@ -587,6 +636,11 @@ export async function runSchedule(store: LoomLiteDb, io: LiteIO, issues: string[
       current.retry = (current.retry ?? 0) + 1;
       saveSteps(db, live, current);
     }
+  }
+  const surfacedFollowUps = surfaceOverdueFollowUpDrafts(store, io.now);
+  if (surfacedFollowUps.length > 0) {
+    published += surfacedFollowUps.length;
+    io.onChange?.();
   }
   published += publish(store, io) + publishObservations(store, io);
   return published;

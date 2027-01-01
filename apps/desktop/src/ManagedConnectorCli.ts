@@ -1,9 +1,12 @@
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import type { MarketplaceInstallSpec, PluginManifest } from "@veloom/shared";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import { mergeProcessEnv, renameWithWinRetry, resolveSafeSpawnCommand } from "@veloom/shared/WinFsHelpers.js";
 import { CURATED_OPEN_MCP_CATALOG } from "./PluginMarketplaceCuratedData.js";
 import { CURATED_DOMESTIC_OFFICIAL_CATALOG } from "./PluginMarketplaceDomesticData.js";
 import { assertSafeArchiveDownloadUrl } from "./SafeArchiveExtract.js";
@@ -88,6 +91,36 @@ function managedBinary(dataDir: string, spec: (typeof npmConnectors)[number]) {
     .find((file) => existsSync(file));
 }
 
+function resolveWindowsNpmLaunch(
+  npm: string,
+  args: string[],
+  env: NodeJS.ProcessEnv
+): { command: string; args: string[]; env: NodeJS.ProcessEnv } {
+  const normalizedEnv = mergeProcessEnv(env, {});
+  if (process.platform === "win32" && /\.(?:cmd|bat)$/i.test(npm.trim())) {
+    const npmDir = dirname(npm);
+    const npmCliCandidates = [
+      join(npmDir, "node_modules", "npm", "bin", "npm-cli.js"),
+      join(npmDir, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js"),
+      join(npmDir, "npm-cli.js"),
+    ];
+    const npmCliJs = npmCliCandidates.find((candidate) => existsSync(candidate));
+    if (npmCliJs) {
+      const siblingNode = join(npmDir, "node.exe");
+      if (existsSync(siblingNode)) {
+        return { command: siblingNode, args: [npmCliJs, ...args], env: normalizedEnv };
+      }
+      return {
+        command: process.execPath,
+        args: [npmCliJs, ...args],
+        env: mergeProcessEnv(normalizedEnv, { ELECTRON_RUN_AS_NODE: "1" }),
+      };
+    }
+  }
+  const safe = resolveSafeSpawnCommand(npm, args, normalizedEnv);
+  return { command: safe.command, args: safe.args, env: normalizedEnv };
+}
+
 export function installManagedConnectorCli(
   npmPackage: string,
   dataDir: string,
@@ -96,26 +129,52 @@ export function installManagedConnectorCli(
 ): Promise<void> {
   const spec = npmConnectors.find((item) => item.npmPackage === npmPackage);
   if (!spec) return Promise.reject(new Error("未登记该官方 CLI 包"));
-  let args: string[];
+  const prefix = packagePrefix(dataDir, spec.templateName);
   try {
     assertSafeNpmRegistryEnv(env);
-    const prefix = packagePrefix(dataDir, spec.templateName);
-    args = buildManagedConnectorInstallArgs(prefix, npmPackage);
+    resolveManagedConnectorInstallSpec(npmPackage);
   } catch (err) {
     return Promise.reject(err instanceof Error ? err : new Error(String(err)));
   }
-  const prefix = packagePrefix(dataDir, spec.templateName);
   const active = pendingInstalls.get(prefix);
   if (active) return active;
   const install = (async () => {
-    await mkdir(prefix, { recursive: true });
-    await execute(npm, args, {
-      env,
-      timeout: 240_000,
-      maxBuffer: 8 * 1024 * 1024,
-      windowsHide: true,
-      ...(process.platform === "win32" && /\.(?:cmd|bat)$/i.test(npm) ? { shell: true } : {}),
-    });
+    const parentDir = dirname(prefix);
+    await mkdir(parentDir, { recursive: true });
+    const stageId = randomUUID().slice(0, 8);
+    const stagingDir = join(parentDir, `.staging-${spec.templateName}-${stageId}`);
+    const backupDir = join(parentDir, `.backup-${spec.templateName}-${stageId}`);
+    await mkdir(stagingDir, { recursive: true });
+    let swapped = false;
+    let backedUp = false;
+    try {
+      const stageArgs = buildManagedConnectorInstallArgs(stagingDir, npmPackage);
+      const launch = resolveWindowsNpmLaunch(npm, stageArgs, env);
+      await execute(launch.command, launch.args, {
+        env: launch.env,
+        timeout: 240_000,
+        maxBuffer: 8 * 1024 * 1024,
+        shell: false,
+        windowsHide: true,
+      });
+      if (existsSync(prefix)) {
+        await renameWithWinRetry(prefix, backupDir);
+        backedUp = true;
+      }
+      await renameWithWinRetry(stagingDir, prefix);
+      swapped = true;
+      if (backedUp) {
+        await moveToSystemTrash(backupDir).catch(() => {});
+      }
+    } catch (err) {
+      if (!swapped && backedUp && !existsSync(prefix) && existsSync(backupDir)) {
+        await renameWithWinRetry(backupDir, prefix).catch(() => {});
+      }
+      if (existsSync(stagingDir)) {
+        await moveToSystemTrash(stagingDir).catch(() => {});
+      }
+      throw err;
+    }
   })().finally(() => pendingInstalls.delete(prefix));
   pendingInstalls.set(prefix, install);
   return install;

@@ -382,6 +382,8 @@ export interface WorkbenchFindDetachedFileRequest {
   projectRoot?: string | null;
   filePath: string;
   focusIfFound?: boolean;
+  targetLine?: number;
+  location?: SearchLocation;
 }
 
 export interface WorkbenchFindDetachedFileResult {

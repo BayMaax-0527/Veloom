@@ -152,6 +152,8 @@
   }
   @container (max-width: 640px) {
     :global(.vl-shell[data-sidebar-collapsed="true"]) .bar:not([data-empty]) {
+      height: auto;
+      min-height: var(--vl-titlebar-height);
       padding-top: var(--vl-titlebar-height);
     }
   }

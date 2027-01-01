@@ -209,7 +209,7 @@ export async function editPdfFromUi(
           return {
             ok: true,
             savedPath: targetPath,
-            relativePath: relative(ctx.safeProjectRoot, targetPath),
+            relativePath: relative(ctx.safeProjectRoot, targetPath).replaceAll("\\", "/"),
             pageCount: pages.length,
             revision: computeBufferSha256(outBytes),
           };
@@ -246,7 +246,7 @@ export async function editPdfFromUi(
           return {
             ok: true,
             savedPath: targetPath,
-            relativePath: relative(ctx.safeProjectRoot, targetPath),
+            relativePath: relative(ctx.safeProjectRoot, targetPath).replaceAll("\\", "/"),
             pageCount: pages.length,
             revision: computeBufferSha256(outBytes),
           };
@@ -261,7 +261,7 @@ export async function editPdfFromUi(
           return {
             ok: true,
             savedPath: targetPath,
-            relativePath: relative(ctx.safeProjectRoot, targetPath),
+            relativePath: relative(ctx.safeProjectRoot, targetPath).replaceAll("\\", "/"),
             pageCount: doc.getPageCount(),
             revision: computeBufferSha256(outBytes),
           };
@@ -300,7 +300,7 @@ export async function editPdfFromUi(
           return {
             ok: true,
             savedPath: targetPath,
-            relativePath: relative(ctx.safeProjectRoot, targetPath),
+            relativePath: relative(ctx.safeProjectRoot, targetPath).replaceAll("\\", "/"),
             pageCount: finalOrder.length,
             revision: computeBufferSha256(outBytes),
           };
@@ -324,7 +324,7 @@ export async function editPdfFromUi(
           return {
             ok: true,
             savedPath: targetPath,
-            relativePath: relative(ctx.safeProjectRoot, targetPath),
+            relativePath: relative(ctx.safeProjectRoot, targetPath).replaceAll("\\", "/"),
             pageCount: nextDoc.getPageCount(),
             revision: computeBufferSha256(outBytes),
           };
@@ -366,7 +366,7 @@ export async function editPdfFromUi(
           return {
             ok: true,
             savedPath: targetPath,
-            relativePath: relative(ctx.safeProjectRoot, targetPath),
+            relativePath: relative(ctx.safeProjectRoot, targetPath).replaceAll("\\", "/"),
             pageCount: merged.getPageCount(),
             revision: computeBufferSha256(outBytes),
           };
@@ -384,7 +384,7 @@ export async function editPdfFromUi(
           return {
             ok: true,
             savedPath: targetPath,
-            relativePath: relative(ctx.safeProjectRoot, targetPath),
+            relativePath: relative(ctx.safeProjectRoot, targetPath).replaceAll("\\", "/"),
             pageCount: doc.getPageCount(),
             revision: computeBufferSha256(outBytes),
           };
@@ -402,7 +402,7 @@ export async function editPdfFromUi(
           return {
             ok: true,
             savedPath: targetPath,
-            relativePath: relative(ctx.safeProjectRoot, targetPath),
+            relativePath: relative(ctx.safeProjectRoot, targetPath).replaceAll("\\", "/"),
             pageCount: doc.getPageCount(),
             revision: computeBufferSha256(outBytes),
           };
@@ -418,7 +418,7 @@ export async function editPdfFromUi(
           return {
             ok: true,
             savedPath: targetPath,
-            relativePath: relative(ctx.safeProjectRoot, targetPath),
+            relativePath: relative(ctx.safeProjectRoot, targetPath).replaceAll("\\", "/"),
             pageCount: nextDoc.getPageCount(),
             revision: computeBufferSha256(outBytes),
           };
@@ -443,7 +443,7 @@ export async function editPdfFromUi(
         return {
           ok: true,
           savedPath: targetPath,
-          relativePath: relative(ctx.safeProjectRoot, targetPath),
+          relativePath: relative(ctx.safeProjectRoot, targetPath).replaceAll("\\", "/"),
           pageCount,
           revision: computeBufferSha256(outBytes),
         };

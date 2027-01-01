@@ -1,7 +1,8 @@
-import { scrollToRow } from "./UseTranscriptWindow.js";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ElicitationRequestPayload, MessageRecord, PermissionRequestPayload } from "@veloom/shared";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { AppNavTab, LiveTurnState } from "./AppTypes.js";
+import { useQuickTranscriptActive } from "./ChatSharedState.js";
+import { scrollToRow } from "./UseTranscriptWindow.js";
 import { loadSessionScrollOffset, saveSessionScrollOffset } from "./WorkspaceScenePersistence.js";
 
 export function useChatScroll(params: {
@@ -29,14 +30,35 @@ export function useChatScroll(params: {
     setMessageTarget,
   } = params;
 
+  const quickTranscriptActive = useQuickTranscriptActive();
+  const isTimelineActive = navTab === "chat" || quickTranscriptActive;
+  const surfaceMode = navTab === "chat" ? "main" : "quick";
+
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
   const hydratedSessionRef = useRef<string | null>(null);
+  const lastSurfaceModeRef = useRef<"main" | "quick">(surfaceMode);
+  const lastScrollTopRef = useRef(0);
+  const programmaticScrollRef = useRef(false);
+  const userDetachedRef = useRef(false);
   const [showJumpBottom, setShowJumpBottom] = useState(false);
 
+  const setScrollTopProgrammatic = useCallback((el: HTMLDivElement, top: number) => {
+    programmaticScrollRef.current = true;
+    el.scrollTop = top;
+    lastScrollTopRef.current = el.scrollTop;
+    queueMicrotask(() => {
+      programmaticScrollRef.current = false;
+    });
+  }, []);
+
   useLayoutEffect(() => {
-    if (navTab !== "chat" || !activeSessionId) {
+    if (lastSurfaceModeRef.current !== surfaceMode) {
+      lastSurfaceModeRef.current = surfaceMode;
+      hydratedSessionRef.current = null;
+    }
+    if (!isTimelineActive || !activeSessionId) {
       hydratedSessionRef.current = null;
       return;
     }
@@ -55,16 +77,17 @@ export function useChatScroll(params: {
       Boolean(activeLiveTurn);
 
     if (isInitialEntry) {
+      userDetachedRef.current = false;
       const savedOffset = !isStreaming ? loadSessionScrollOffset(activeSessionId) : 0;
       if (el && savedOffset > 0 && savedOffset < Math.max(0, el.scrollHeight - el.clientHeight - 40)) {
         stickToBottomRef.current = false;
         setShowJumpBottom(true);
-        el.scrollTop = savedOffset;
+        setScrollTopProgrammatic(el, savedOffset);
       } else {
         stickToBottomRef.current = true;
         setShowJumpBottom(false);
         if (el) {
-          el.scrollTop = el.scrollHeight;
+          setScrollTopProgrammatic(el, el.scrollHeight);
         } else {
           chatEndRef.current?.scrollIntoView({ behavior: "auto" });
         }
@@ -77,7 +100,7 @@ export function useChatScroll(params: {
 
     if (isStreaming) {
       if (el) {
-        el.scrollTop = el.scrollHeight;
+        setScrollTopProgrammatic(el, el.scrollHeight);
       } else {
         chatEndRef.current?.scrollIntoView({ behavior: "auto" });
       }
@@ -86,10 +109,18 @@ export function useChatScroll(params: {
 
     // For a nearby append keep native smooth tracking. A distant jump
     // must finish before virtual rows change the scrollable height.
-    if (el && el.scrollHeight - el.scrollTop > el.clientHeight * 2) el.scrollTop = el.scrollHeight;
-    else chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (el && el.scrollHeight - el.scrollTop > el.clientHeight * 2) {
+      setScrollTopProgrammatic(el, el.scrollHeight);
+    } else {
+      programmaticScrollRef.current = true;
+      chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+      window.setTimeout(() => {
+        programmaticScrollRef.current = false;
+      }, 360);
+    }
   }, [
-    navTab,
+    isTimelineActive,
+    surfaceMode,
     messages,
     activeLiveTurn,
     pendingPermission,
@@ -97,65 +128,104 @@ export function useChatScroll(params: {
     isStreaming,
     activeSessionId,
     messageTarget?.sessionId,
+    setScrollTopProgrammatic,
   ]);
 
   const hasTimeline = messages.length > 0 || isStreaming;
 
   // Keep viewport glued to bottom when post-mount assets (images, code blocks) expand content height
   useLayoutEffect(() => {
-    if (navTab !== "chat" || !hasTimeline) return;
+    if (!isTimelineActive || !hasTimeline) return;
     const el = chatScrollRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.deltaY < -2) {
+        userDetachedRef.current = true;
+        stickToBottomRef.current = false;
+      }
+    };
+    const onTouchStart = () => {
+      userDetachedRef.current = false;
+    };
+    el.addEventListener("wheel", onWheel, { passive: true });
+    el.addEventListener("touchstart", onTouchStart, { passive: true });
     let rafId = 0;
     const observer = new ResizeObserver(() => {
       if (rafId) return;
       rafId = requestAnimationFrame(() => {
         rafId = 0;
-        if (!stickToBottomRef.current || messageTarget?.sessionId === activeSessionId) return;
+        if (
+          !stickToBottomRef.current ||
+          userDetachedRef.current ||
+          messageTarget?.sessionId === activeSessionId
+        ) {
+          return;
+        }
         if (document.activeElement?.closest(".elicit-card")) return;
-        el.scrollTop = el.scrollHeight;
+        setScrollTopProgrammatic(el, el.scrollHeight);
       });
     });
     observer.observe(el);
     if (el.firstElementChild) observer.observe(el.firstElementChild);
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("touchstart", onTouchStart);
       observer.disconnect();
     };
-  }, [navTab, activeSessionId, messageTarget?.sessionId, hasTimeline]);
+  }, [isTimelineActive, activeSessionId, messageTarget?.sessionId, hasTimeline, setScrollTopProgrammatic]);
 
   function handleChatScroll() {
     const el = chatScrollRef.current;
     if (!el) return;
     if (hydratedSessionRef.current !== activeSessionId) return;
-    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const nearBottom = distance < 88;
+    const prevTop = lastScrollTopRef.current;
+    const curTop = el.scrollTop;
+    lastScrollTopRef.current = curTop;
+    if (programmaticScrollRef.current) return;
+    const distance = el.scrollHeight - curTop - el.clientHeight;
+    const scrolledUp = curTop < prevTop - 4;
+    if (scrolledUp) {
+      userDetachedRef.current = true;
+      stickToBottomRef.current = false;
+    }
+    const nearBottom = distance < 24 || (!userDetachedRef.current && distance < 88);
+    if (nearBottom) {
+      userDetachedRef.current = false;
+    }
     stickToBottomRef.current = nearBottom;
     setShowJumpBottom(!nearBottom && (isStreaming || distance > 180));
     if (activeSessionId) {
-      saveSessionScrollOffset(activeSessionId, nearBottom ? 0 : el.scrollTop);
+      saveSessionScrollOffset(activeSessionId, nearBottom ? 0 : curTop);
     }
   }
 
   function scrollToBottomNow() {
+    userDetachedRef.current = false;
     stickToBottomRef.current = true;
     setShowJumpBottom(false);
     setMessageTarget(null);
     if (activeSessionId) saveSessionScrollOffset(activeSessionId, 0);
     const box = chatScrollRef.current;
-    if (box)
+    if (box) {
+      programmaticScrollRef.current = true;
       box.scrollTo({
         top: box.scrollHeight,
         behavior: box.scrollHeight - box.scrollTop > box.clientHeight * 2 ? "instant" : "smooth",
       });
+      window.setTimeout(() => {
+        programmaticScrollRef.current = false;
+      }, 360);
+    }
   }
 
   useEffect(() => {
-    if (!messageTarget || navTab !== "chat" || messageTarget.sessionId !== activeSessionId) return;
+    if (!messageTarget || !isTimelineActive || messageTarget.sessionId !== activeSessionId) return;
     const row = chatScrollRef.current?.querySelector<HTMLElement>(
       `[data-message-id="${CSS.escape(messageTarget.id)}"]`
     );
     if (!row) return;
+    userDetachedRef.current = true;
     stickToBottomRef.current = false;
     hydratedSessionRef.current = activeSessionId;
     let target = row;
@@ -180,7 +250,7 @@ export function useChatScroll(params: {
     return () => {
       CSS.highlights.delete("message-hit");
     };
-  }, [messageTarget, messages, activeSessionId, navTab]);
+  }, [messageTarget, messages, activeSessionId, isTimelineActive]);
 
   return {
     chatScrollRef,

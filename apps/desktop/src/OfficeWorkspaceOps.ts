@@ -63,7 +63,7 @@ export async function writeOfficeDeliverableToProject(
   const absPath = await createUniqueProjectFile(req.projectRoot, normalizedRel, buf);
   return {
     path: absPath,
-    relativePath: relative(req.projectRoot, absPath),
+    relativePath: relative(req.projectRoot, absPath).replaceAll("\\", "/"),
     bytes: buf.byteLength,
   };
 }

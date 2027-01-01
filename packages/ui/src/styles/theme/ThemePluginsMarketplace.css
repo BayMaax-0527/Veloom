@@ -87,7 +87,7 @@
 
 .vl-plugins-toast.is-error {
   border-color: color-mix(in srgb, var(--vl-danger) 28%, var(--vl-float-stroke));
-  color: var(--vl-danger);
+  color: var(--vl-danger-ink);
 }
 
 .vl-plugins-container {
@@ -321,7 +321,7 @@
   flex-direction: column;
   gap: 4px;
   flex: 1;
-  min-width: 240px;
+  min-width: min(100%, 240px);
 }
 
 .vl-mp-agy-banner-text strong {
@@ -338,11 +338,15 @@
 .vl-mp-agy-install-form {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
+  max-width: 100%;
 }
 
 .vl-mp-agy-install-form input {
-  width: 240px;
+  width: min(100%, 240px);
+  max-width: 100%;
+  min-width: 0;
   height: 34px;
   padding: 0 12px;
   border-radius: var(--vl-radius-pill);
@@ -352,6 +356,11 @@
   color: var(--vl-ink);
   font-size: var(--vl-text-sm);
   outline: none;
+}
+
+.vl-mp-agy-install-form input:focus-visible {
+  outline: 2px solid var(--vl-focus-ring);
+  outline-offset: 1px;
 }
 
 .vl-mp-section-heading {
@@ -436,6 +445,11 @@
 .vl-mp-card:hover,
 .vl-mp-card:focus-visible {
   background: var(--vl-subtle);
+}
+
+.vl-mp-card:focus-visible {
+  outline: 2px solid var(--vl-focus-ring);
+  outline-offset: 1px;
 }
 
 .vl-mp-card-body {

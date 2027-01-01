@@ -1,6 +1,6 @@
+import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
 import type React from "react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
 import { useT } from "../app/UseLocale.js";
 
 export type ToastTone = "info" | "success" | "error";
@@ -178,8 +178,6 @@ export function FloatingToastViewport({ scope }: { scope: ToastScope }) {
     };
   }, [scope]);
 
-  if (items.length === 0) return null;
-
   return (
     <div className={`vl-toast-viewport is-${scope}`} aria-live="polite" aria-relevant="additions text">
       {items.map((item) => (
@@ -193,6 +191,17 @@ export function FloatingToastViewport({ scope }: { scope: ToastScope }) {
             clearToastTimer(item.id);
           }}
           onMouseLeave={() => {
+            localHoveredRef.current.delete(item.id);
+            hoveredIds.delete(item.id);
+            scheduleDismiss(item.id, 1400);
+          }}
+          onFocus={() => {
+            localHoveredRef.current.add(item.id);
+            hoveredIds.add(item.id);
+            clearToastTimer(item.id);
+          }}
+          onBlur={(e) => {
+            if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
             localHoveredRef.current.delete(item.id);
             hoveredIds.delete(item.id);
             scheduleDismiss(item.id, 1400);

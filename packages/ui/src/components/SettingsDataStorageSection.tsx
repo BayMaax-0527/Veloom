@@ -176,7 +176,7 @@ export function SettingsDataStorageSection({
         <h2>{t("settings.section.data")}</h2>
       </header>
 
-      <section className="vl-settings-section">
+      <section className="vl-settings-section" data-setting-id="data-storage">
         <header>
           <div>
             <h3>{t("sc.data.storageHeading")}</h3>

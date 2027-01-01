@@ -21,7 +21,9 @@ import type React from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
+import { confirmAction } from "./ConfirmDialog.js";
 import { saveBeforeLoomScopeChange } from "./LoomEditorSaves.js";
+import { isMacPlatform } from "./LoomiShortcut.js";
 import styles from "./OfficeConnectors.module.css";
 
 const MASKED_SECRET = "••••••••";
@@ -287,14 +289,21 @@ export function CalendarConnectorSettings({
     }
   }
 
-  async function handleDeleteCalendar(id: string) {
-    if (busyFeedIds.has(id)) return;
+  async function handleDeleteCalendar(feed: CalendarFeedConfig) {
+    if (busyFeedIds.has(feed.id)) return;
+    const ok = await confirmAction({
+      title: t("pc.cal.deleteConfirmTitle", { name: feed.name }),
+      description: t("pc.cal.deleteConfirmDesc"),
+      confirmLabel: t("pc.common.delete"),
+      tone: "danger",
+    });
+    if (!ok) return;
     setCalActionError(null);
-    setBusyFeedIds((prev) => new Set(prev).add(id));
+    setBusyFeedIds((prev) => new Set(prev).add(feed.id));
     try {
       if (!(await saveBeforeLoomScopeChange())) return;
       const client = getVeloomClient();
-      await client.extensions.deleteCalendarFeed(id);
+      await client.extensions.deleteCalendarFeed(feed.id);
       await onReload();
       onChanged?.();
     } catch (err) {
@@ -302,7 +311,7 @@ export function CalendarConnectorSettings({
     } finally {
       setBusyFeedIds((prev) => {
         const next = new Set(prev);
-        next.delete(id);
+        next.delete(feed.id);
         return next;
       });
     }
@@ -377,7 +386,7 @@ export function CalendarConnectorSettings({
               >
                 <option value="ics_url">{t("pc.cal.kindIcsUrl")}</option>
                 <option value="ics_file">{t("pc.cal.kindIcsFile")}</option>
-                <option value="macos_calendar">{t("pc.cal.kindMacos")}</option>
+                {isMacPlatform() && <option value="macos_calendar">{t("pc.cal.kindMacos")}</option>}
               </select>
             </label>
             <label className="lv2-field">
@@ -457,7 +466,9 @@ export function CalendarConnectorSettings({
                   !macCalList.ok &&
                   !macCalList.permissionDenied &&
                   !macCalList.unsupportedPlatform && (
-                    <p className={styles.errorText}>{macCalList.error || t("pc.cal.listFailed")}</p>
+                    <p className={styles.errorText} role="alert">
+                      {macCalList.error || t("pc.cal.listFailed")}
+                    </p>
                   )}
 
                 <label className="lv2-field">
@@ -649,13 +660,17 @@ export function CalendarConnectorSettings({
                     disabled={busyFeedIds.has(feed.id)}
                     data-tooltip={t("pc.cal.deleteAria", { name: feed.name })}
                     aria-label={t("pc.cal.deleteAria", { name: feed.name })}
-                    onClick={() => void handleDeleteCalendar(feed.id)}
+                    onClick={() => void handleDeleteCalendar(feed)}
                   >
                     <Trash2 size={12} />
                   </button>
                 </div>
               </div>
-              {feed.lastError && <div className={styles.errorText}>{feed.lastError}</div>}
+              {feed.lastError && (
+                <div className={styles.errorText} role="alert">
+                  {feed.lastError}
+                </div>
+              )}
             </div>
           ))}
         </div>

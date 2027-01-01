@@ -335,11 +335,15 @@ export function MarkdownBlocks({ content, ...ctx }: MarkdownRenderContext & { co
   );
 }
 
-export function MarkdownView({ className = "", trailingCursor = false, ...props }: MarkdownViewProps) {
+export const MarkdownView = React.memo(function MarkdownView({
+  className = "",
+  trailingCursor = false,
+  ...props
+}: MarkdownViewProps) {
   return (
     <div className={`vl-markdown ${className}`}>
       <MarkdownBlocks {...props} isStreaming={props.isStreaming ?? trailingCursor} />
       {trailingCursor && <span className="stream-caret" aria-hidden="true" />}
     </div>
   );
-}
+});

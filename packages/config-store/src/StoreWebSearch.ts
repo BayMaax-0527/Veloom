@@ -10,13 +10,8 @@ import {
   type WebSearchPublicConfig,
   type WebSearchStoredConfig,
 } from "@veloom/shared/WebSearchTypes.js";
-import {
-  decryptSecret,
-  ENCRYPTED_PREFIX,
-  encryptSecret,
-  readJson,
-  type SecretCodec,
-} from "./StoreHelpers.js";
+import { decryptSecret, ENCRYPTED_PREFIX, encryptSecret, type SecretCodec } from "./StoreHelpers.js";
+import { readJsonOrQuarantine } from "./StoreQuarantine.js";
 
 const VALID_CHANNELS = new Set<WebSearchChannelPreference>(["auto", "native", "mcp", "host"]);
 const VALID_PROVIDERS = new Set<WebSearchProviderId>(WEB_SEARCH_PROVIDER_ORDER);
@@ -131,7 +126,9 @@ export async function readWebSearchConfigOp(
   filePath: string,
   codec: SecretCodec | undefined
 ): Promise<WebSearchStoredConfig> {
-  const raw = await readJson<unknown>(filePath);
+  const raw = await readJsonOrQuarantine<unknown>(filePath, {
+    label: "联网搜索配置",
+  });
   const normalized = normalizeStoredConfig(raw);
   const decodedProviders = { ...normalized.providers };
   let hasPlaintext = false;
@@ -157,7 +154,13 @@ export function updateWebSearchConfigOp(
   patch: WebSearchConfigPatch
 ): Promise<WebSearchPublicConfig> {
   return serialize(async () => {
-    const rawStored = normalizeStoredConfig(await readJson<unknown>(filePath));
+    const rawStored = normalizeStoredConfig(
+      await readJsonOrQuarantine<unknown>(filePath, {
+        quarantine: true,
+        throwOnCorrupt: true,
+        label: "联网搜索配置",
+      })
+    );
     const current = await readWebSearchConfigOp(filePath, codec);
     const next: WebSearchStoredConfig = {
       preferredChannel:

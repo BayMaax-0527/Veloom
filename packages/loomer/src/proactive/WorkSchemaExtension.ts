@@ -165,7 +165,12 @@ export function createWorkSchemaExtension(options: WorkSchemaExtensionOptions = 
       }
       return out;
     },
-    restoreTables(driver: SyncSqliteDriver, tables: Record<string, unknown[]>): void {
+    restoreTables(
+      driver: SyncSqliteDriver,
+      tables: Record<string, unknown[]>,
+      restoreOptions?: { merging?: boolean }
+    ): void {
+      const merging = Boolean(restoreOptions?.merging);
       const restoreOrder: readonly ProactiveTableName[] = [
         "work_items",
         "work_turns",
@@ -173,8 +178,10 @@ export function createWorkSchemaExtension(options: WorkSchemaExtensionOptions = 
         "conversations",
         "conversation_turns",
       ];
-      for (const table of [...restoreOrder].reverse()) {
-        driver.exec(`DELETE FROM ${table}`);
+      if (!merging) {
+        for (const table of [...restoreOrder].reverse()) {
+          driver.exec(`DELETE FROM ${table}`);
+        }
       }
       for (const table of restoreOrder) {
         const rows = tables[table];
@@ -183,11 +190,20 @@ export function createWorkSchemaExtension(options: WorkSchemaExtensionOptions = 
           name: string;
           type: string;
           notnull: number;
+          pk: number;
         }>();
         const colNames = columns.map((c) => String(c.name));
         const colSet = new Set(colNames);
+        const pkCols = columns.filter((c) => c.pk).map((c) => String(c.name));
+        const conflict = !merging
+          ? ""
+          : table === "work_cards"
+            ? " ON CONFLICT DO NOTHING"
+            : pkCols.length > 0
+              ? ` ON CONFLICT(${pkCols.join(",")}) DO NOTHING`
+              : " ON CONFLICT DO NOTHING";
         const stmt = driver.prepare(
-          `INSERT INTO ${table}(${colNames.join(",")}) VALUES(${colNames.map(() => "?").join(",")})`
+          `INSERT INTO ${table}(${colNames.join(",")}) VALUES(${colNames.map(() => "?").join(",")})${conflict}`
         );
         for (const raw of rows) {
           check(
@@ -210,6 +226,12 @@ export function createWorkSchemaExtension(options: WorkSchemaExtensionOptions = 
             );
           }
           const sanitized = sanitizeProactiveRow(table, rawObj);
+          if (merging && table === "work_cards" && sanitized.dedupe_key != null) {
+            const dup = driver
+              .prepare("SELECT 1 FROM work_cards WHERE dedupe_key=? LIMIT 1")
+              .get(String(sanitized.dedupe_key));
+            if (dup) continue;
+          }
           stmt.run(...colNames.map((col) => (sanitized[col] ?? null) as SqlValue));
         }
       }
@@ -225,6 +247,10 @@ export function createWorkSchemaExtension(options: WorkSchemaExtensionOptions = 
       event: OriginalMutationEvent,
       now: number
     ): void {
+      if (event === "retire" || event === "delete") {
+        this.onFactsInvalidated?.(driver, [], [originalId], now);
+        return;
+      }
       if (event !== "insert") return;
       const orig = driver
         .prepare(
@@ -271,6 +297,15 @@ export function createWorkSchemaExtension(options: WorkSchemaExtensionOptions = 
       if (factIds.length === 0 && originalIds.length === 0) return;
       const factSet = new Set(factIds);
       const origSet = new Set(originalIds);
+      const invalidatedTopics: Array<{ domain: string; topic_key: string }> = [];
+      if (factIds.length > 0) {
+        const factRows = driver
+          .prepare(
+            "SELECT domain, topic_key FROM narrative_facts WHERE fact_id IN (SELECT value FROM json_each(?)) AND topic_key<>''"
+          )
+          .all<{ domain: string; topic_key: string }>(JSON.stringify(factIds));
+        invalidatedTopics.push(...factRows);
+      }
       const candidates = driver
         .prepare("SELECT * FROM work_items WHERE progress_state IN ('open','acknowledged','in_progress')")
         .all<WorkItemRow>();
@@ -282,12 +317,16 @@ export function createWorkSchemaExtension(options: WorkSchemaExtensionOptions = 
         } catch {
           citations = [];
         }
-        const hit =
+        const directHit =
           (work.evidence_orig_id != null && origSet.has(work.evidence_orig_id)) ||
           citations.some(
             (c) => (c.factId && factSet.has(c.factId)) || (c.originalId && origSet.has(c.originalId))
           );
-        if (!hit) continue;
+        const topicHit =
+          work.origin !== "manual" &&
+          work.topic_key !== "" &&
+          invalidatedTopics.some((t) => t.domain === work.domain && t.topic_key === work.topic_key);
+        if (!directHit && !topicHit) continue;
         const prev = parseWorkSteps(work.next_steps_json);
         const keepAlarm = prev.alarmAt != null && prev.notifyAt === prev.alarmAt ? prev.alarmAt : undefined;
         const next: WorkSteps = {
@@ -308,6 +347,27 @@ export function createWorkSchemaExtension(options: WorkSchemaExtensionOptions = 
           )
           .run(now, work.work_id);
         invalidatedIds.push(work.work_id);
+      }
+
+      // Include done upstreams whose cited originals/facts were invalidated so waiting downstreams recheck.
+      const doneUpstreams = driver
+        .prepare(
+          "SELECT work_id, evidence_orig_id, citations_json FROM work_items WHERE progress_state='done'"
+        )
+        .all<{ work_id: string; evidence_orig_id: string | null; citations_json: string }>();
+      for (const dw of doneUpstreams) {
+        let citations: CitationRef[] = [];
+        try {
+          citations = JSON.parse(dw.citations_json) as CitationRef[];
+        } catch {
+          citations = [];
+        }
+        const hit =
+          (dw.evidence_orig_id != null && origSet.has(dw.evidence_orig_id)) ||
+          citations.some(
+            (c) => (c.factId && factSet.has(c.factId)) || (c.originalId && origSet.has(c.originalId))
+          );
+        if (hit && !invalidatedIds.includes(dw.work_id)) invalidatedIds.push(dw.work_id);
       }
 
       if (invalidatedIds.length > 0) {
@@ -339,6 +399,111 @@ export function createWorkSchemaExtension(options: WorkSchemaExtensionOptions = 
         }
       }
     },
+    onOriginalsCleared(
+      driver: SyncSqliteDriver,
+      originalIds: string[],
+      factIds: string[],
+      _now: number
+    ): void {
+      if (originalIds.length === 0 && factIds.length === 0) return;
+      const origSet = new Set(originalIds);
+      const factSet = new Set(factIds);
+      const matches = (citationsJson: string, evidenceOrigId?: string | null): boolean => {
+        if (evidenceOrigId && origSet.has(evidenceOrigId)) return true;
+        try {
+          const refs = JSON.parse(citationsJson) as CitationRef[];
+          return (
+            Array.isArray(refs) &&
+            refs.some(
+              (c) =>
+                Boolean(c?.originalId && origSet.has(c.originalId)) ||
+                Boolean(c?.factId && factSet.has(c.factId))
+            )
+          );
+        } catch {
+          return false;
+        }
+      };
+
+      const cardsToDelete = driver
+        .prepare("SELECT card_id, citations_json FROM work_cards")
+        .all<{ card_id: string; citations_json: string }>()
+        .filter((r) => matches(r.citations_json))
+        .map((r) => r.card_id);
+      if (cardsToDelete.length > 0) {
+        driver
+          .prepare("DELETE FROM work_cards WHERE card_id IN (SELECT value FROM json_each(?))")
+          .run(JSON.stringify(cardsToDelete));
+      }
+
+      const workTurnsToDelete = driver
+        .prepare("SELECT turn_id, citations_json FROM work_turns")
+        .all<{ turn_id: string; citations_json: string }>()
+        .filter((r) => matches(r.citations_json))
+        .map((r) => r.turn_id);
+      if (workTurnsToDelete.length > 0) {
+        driver
+          .prepare("DELETE FROM work_turns WHERE turn_id IN (SELECT value FROM json_each(?))")
+          .run(JSON.stringify(workTurnsToDelete));
+      }
+
+      const convTurnsToDelete = driver
+        .prepare("SELECT turn_id, citations_json FROM conversation_turns")
+        .all<{ turn_id: string; citations_json: string }>()
+        .filter((r) => matches(r.citations_json))
+        .map((r) => r.turn_id);
+      if (convTurnsToDelete.length > 0) {
+        driver
+          .prepare("DELETE FROM conversation_turns WHERE turn_id IN (SELECT value FROM json_each(?))")
+          .run(JSON.stringify(convTurnsToDelete));
+      }
+
+      const worksToDelete = driver
+        .prepare("SELECT work_id, citations_json, evidence_orig_id FROM work_items")
+        .all<{ work_id: string; citations_json: string; evidence_orig_id: string | null }>()
+        .filter((r) => matches(r.citations_json, r.evidence_orig_id))
+        .map((r) => r.work_id);
+      if (worksToDelete.length > 0) {
+        driver
+          .prepare("DELETE FROM work_cards WHERE work_id IN (SELECT value FROM json_each(?))")
+          .run(JSON.stringify(worksToDelete));
+        driver
+          .prepare("DELETE FROM work_items WHERE work_id IN (SELECT value FROM json_each(?))")
+          .run(JSON.stringify(worksToDelete));
+      }
+
+      for (const fts of PROACTIVE_FTS_TABLES) {
+        driver.exec(`INSERT INTO ${fts}(${fts}) VALUES('rebuild');`);
+      }
+    },
+    getProtectedOriginalIds(driver: SyncSqliteDriver): string[] {
+      const ids = new Set<string>();
+      const collect = (citationsJson: string): void => {
+        try {
+          const refs = JSON.parse(citationsJson) as CitationRef[];
+          if (!Array.isArray(refs)) return;
+          for (const ref of refs) {
+            if (typeof ref?.originalId === "string" && ref.originalId) ids.add(ref.originalId);
+          }
+        } catch {
+          // ignore malformed JSON
+        }
+      };
+      for (const row of driver
+        .prepare("SELECT citations_json, evidence_orig_id FROM work_items")
+        .all<{ citations_json: string; evidence_orig_id: string | null }>()) {
+        if (row.evidence_orig_id) ids.add(row.evidence_orig_id);
+        collect(row.citations_json);
+      }
+      for (const table of ["work_cards", "work_turns", "conversation_turns"] as const) {
+        for (const row of driver
+          .prepare(`SELECT citations_json FROM ${table}`)
+          .all<{ citations_json: string }>()) {
+          collect(row.citations_json);
+        }
+      }
+      return [...ids];
+    },
   };
 }
 
@@ -367,8 +532,12 @@ export function createWorkCardProjectionPlugin(
       }
       const ns = normalizeNamespace(event.namespace);
       const citationsJson = JSON.stringify(event.citations);
+      const workRow = driver
+        .prepare("SELECT origin FROM work_items WHERE work_id=? LIMIT 1")
+        .get<{ origin: string }>(event.workId);
+      const allowEmptyManual = event.citations.length === 0 && workRow?.origin === "manual";
       check(
-        isVisible(driver, citationsJson, { domain: ns, external: false }),
+        allowEmptyManual || isVisible(driver, citationsJson, { domain: ns, external: false }),
         "Cannot project work card with invisible or unauthorized citations"
       );
       const dedupeKey = key("card", ns, event.workId, event.revision);
@@ -438,13 +607,29 @@ export function createWorkCardProjectionPlugin(
         .run(state, now, workId);
       return Number(res.changes);
     },
-    getOpenCards(driver: SyncSqliteDriver, namespace: Namespace): WorkCardRow[] {
+    getOpenCards(
+      driver: SyncSqliteDriver,
+      namespace: Namespace,
+      options?: { external?: boolean }
+    ): WorkCardRow[] {
       const ns = normalizeNamespace(namespace);
+      const external = Boolean(options?.external);
       return driver
         .prepare(
           "SELECT * FROM work_cards WHERE domain=? AND card_state IN ('prepared','open') ORDER BY updated_at DESC"
         )
-        .all<WorkCardRow>(ns);
+        .all<WorkCardRow>(ns)
+        .filter((card) => {
+          if (card.citations_json === "[]") {
+            if (external) return false;
+            if (!card.work_id) return false;
+            const w = driver
+              .prepare("SELECT origin FROM work_items WHERE work_id=? LIMIT 1")
+              .get<{ origin: string }>(card.work_id);
+            return w?.origin === "manual";
+          }
+          return isVisible(driver, card.citations_json, { domain: ns, external });
+        });
     },
   };
 }
@@ -516,16 +701,40 @@ export function appendConversationTurn(
 export function listConversationTurns(
   driver: SyncSqliteDriver,
   conversationId: string,
-  limit = 40
+  limit = 40,
+  options?: { namespace?: Namespace; domain?: Namespace; externalModel?: boolean; external?: boolean }
 ): ConversationTurnRow[] {
-  return driver
+  const safeLimit = Math.max(1, limit);
+  const nsRaw = options?.namespace ?? options?.domain;
+  const ns = nsRaw !== undefined ? normalizeNamespace(nsRaw) : undefined;
+  const external = Boolean(options?.externalModel ?? options?.external);
+  const whereParts = ["conversation_id=?"];
+  const params: SqlValue[] = [conversationId];
+  if (ns !== undefined) {
+    whereParts.push("domain=?");
+    params.push(ns);
+  }
+  if (external) {
+    whereParts.push("tainted=0");
+  }
+  const rows = driver
     .prepare(
       `SELECT * FROM conversation_turns
-       WHERE conversation_id=?
-       ORDER BY created_at ASC, rowid ASC
+       WHERE ${whereParts.join(" AND ")}
+       ORDER BY created_at DESC, rowid DESC
        LIMIT ?`
     )
-    .all<ConversationTurnRow>(conversationId, Math.max(1, limit));
+    .all<ConversationTurnRow>(...params, safeLimit);
+  const filtered = external
+    ? rows.filter((t) => {
+        if (!t.citations_json || t.citations_json === "[]") return true;
+        return isVisible(driver, t.citations_json, {
+          domain: ns ?? t.domain,
+          external: true,
+        });
+      })
+    : rows;
+  return filtered.reverse();
 }
 
 export function recordWorkTurn(

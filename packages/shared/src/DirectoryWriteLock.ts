@@ -16,7 +16,10 @@ async function runWithLockFile<T>(lockPath: string, write: () => Promise<T>): Pr
         lock.exec("BEGIN IMMEDIATE");
         break;
       } catch (error) {
-        if ((error as { errcode?: number }).errcode !== 5) throw error;
+        const errcode = (error as { errcode?: number }).errcode;
+        const baseCode = typeof errcode === "number" ? errcode & 0xff : -1;
+        // Retry on SQLITE_BUSY (5, including extended codes) and SQLITE_LOCKED (6).
+        if (baseCode !== 5 && baseCode !== 6) throw error;
         if (Date.now() >= deadline) throw new Error("目录内有写入正在进行，请稍后重试", { cause: error });
         await delay(20);
       }

@@ -78,12 +78,18 @@ test("B-7b: ReversiblePiiShield masks, deduplicates, and unmasks split streaming
   assert.ok(!masked.text.includes("alice@example.com"));
   assert.equal(shield.getStats().distinctValues, 2);
 
+  const phoneTok = /\[\[VPII_[0-9a-f]{8}_PHONE_1\]\]/.exec(masked.text)?.[0];
+  const emailTok = /\[\[VPII_[0-9a-f]{8}_EMAIL_1\]\]/.exec(masked.text)?.[0];
+  assert.ok(phoneTok && emailTok, `expected nonce-tagged placeholders in: ${masked.text}`);
+  assert.ok(!masked.text.includes("{{PHONE_1}}") && !masked.text.includes("{{EMAIL_1}}"));
+
   // Restore exact placeholders even when split across arbitrary stream chunks.
   const unmasker = shield.createStreamUnmasker();
+  const splitIdx = Math.floor(phoneTok.length / 2);
   const out =
-    unmasker.push("已联系 {{PH") +
-    unmasker.push("ONE_1}} 以及 {{") +
-    unmasker.push("EMAIL_1}} 确认。") +
+    unmasker.push(`已联系 ${phoneTok.slice(0, splitIdx)}`) +
+    unmasker.push(`${phoneTok.slice(splitIdx)} 以及 ${emailTok.slice(0, 10)}`) +
+    unmasker.push(`${emailTok.slice(10)} 确认。`) +
     unmasker.flush();
   assert.equal(out, "已联系 13812345678 以及 alice@example.com 确认。");
 });
@@ -118,7 +124,7 @@ test("B-7b: EgressLedgerService persists non-local turn records and masks PII wh
     attachedPaths: [],
     outboundText: "邮箱：bob@example.com",
   });
-  assert.ok(ctx.maskedText.includes("{{EMAIL_1}}"));
+  assert.match(ctx.maskedText, /\[\[VPII_[0-9a-f]{8}_EMAIL_1\]\]/);
   assert.equal(ctx.shield?.unmask(ctx.maskedText), "邮箱：bob@example.com");
   assert.equal(listEgressLedger(db, { sessionId: "s1" }).length, 2);
   db.close();

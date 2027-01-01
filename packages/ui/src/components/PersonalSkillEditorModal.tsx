@@ -12,6 +12,7 @@ import {
 import { useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
+import { confirmAction } from "./ConfirmDialog.js";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../primitives/Dialog.js";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../primitives/Tabs.js";
 import styles from "./PersonalSkillEditorModal.module.css";
@@ -84,6 +85,27 @@ function SkillEditor({
   // Only move the tab. Keep the original shard order for edits and saves.
   if (parameterIndex > 0) sections.splice(1, 0, ...sections.splice(parameterIndex + 1, 1));
   const canSave = Boolean(name.trim() && description.trim() && body.trim()) && !saving;
+  const isDirty =
+    name !== (base?.name ?? "") ||
+    description !== (base?.description ?? "") ||
+    body !== original ||
+    shards.some((part, index) => part.contentMarkdown !== parts[index]?.contentMarkdown);
+
+  function requestClose() {
+    if (saving) return;
+    if (!isDirty) {
+      onClose();
+      return;
+    }
+    void confirmAction({
+      title: t("pc.skills.discardUnsavedTitle"),
+      description: t("pc.skills.discardUnsavedDesc"),
+      confirmLabel: t("sk.discardChanges"),
+      tone: "danger",
+    }).then((ok) => {
+      if (ok) onClose();
+    });
+  }
 
   async function handleSave() {
     if (!canSave) return;
@@ -173,7 +195,7 @@ function SkillEditor({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !saving) onClose();
+        if (!open) requestClose();
       }}
     >
       <DialogContent size={shards.length ? "lg" : "md"} className={styles.editor}>

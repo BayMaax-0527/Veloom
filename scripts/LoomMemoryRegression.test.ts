@@ -42,7 +42,7 @@ function model(now: number, ...responses: unknown[]) {
   };
   return io;
 }
-const fact = (amount: number, quote?: string) => ({
+const fact = (amount: number, quote = "采购限额") => ({
   factKind: "constraint",
   topicKey: "预算",
   narrative: "采购限额 " + amount,

@@ -43,7 +43,7 @@
     -webkit-app-region: no-drag;
   }
   :global(.vl-shell[data-sidebar-collapsed="true"][data-rightbar-fullscreen="true"]) .topBar {
-    padding-left: 224px;
+    padding-left: calc(var(--vl-traffic-light-inset) + 134px);
   }
   .topLeft {
     display: flex;

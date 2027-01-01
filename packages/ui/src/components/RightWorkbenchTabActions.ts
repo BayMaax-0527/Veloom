@@ -1,12 +1,3 @@
-import { t as translate } from "@veloom/shared/I18n.js";
-import { isPathEqualOrWithinRoot, sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
-import {
-  isChartFileName,
-  isMindMapFileName,
-  isOfficeDocExt,
-  isSpreadsheetExt,
-} from "@veloom/shared/AttachmentTypes.js";
-import { isAudioMediaExt, isImageMediaExt, isVideoMediaExt } from "@veloom/shared/MediaPortals.js";
 import type {
   CanvasDraftRecord,
   FileEntry,
@@ -14,12 +5,21 @@ import type {
   SidechatThread,
   SubagentSummary,
 } from "@veloom/shared";
+import {
+  isChartFileName,
+  isMindMapFileName,
+  isOfficeDocExt,
+  isSpreadsheetExt,
+} from "@veloom/shared/AttachmentTypes.js";
+import { t as translate } from "@veloom/shared/I18n.js";
+import { isAudioMediaExt, isImageMediaExt, isVideoMediaExt } from "@veloom/shared/MediaPortals.js";
+import { isPathEqualOrWithinRoot, sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import { movedPath, type ProjectPathChange } from "../app/ProjectPathChanges.js";
 import { canReviewDraftFile } from "./EditorDrafts.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import {
-  appendOrReplaceSoleGuideTab,
   type ArtifactPreviewRequest,
+  appendOrReplaceSoleGuideTab,
   buildFileEntryFromPath,
   createGuideTab,
   filterTabsForSession,
@@ -261,9 +261,19 @@ export function computeDraftStripState(
 ): DraftStripState {
   const activePreviewEntry = activeTab?.kind === "preview" ? activeTab.entry : null;
   const activePreviewPath = activePreviewEntry?.path ?? null;
+  const extLower = activePreviewEntry?.ext.toLowerCase() ?? "";
+  const isCsvOrTsv = extLower === ".csv" || extLower === ".tsv";
+  const isOfficeOrSheet = Boolean(
+    activePreviewEntry && (isOfficeDocExt(activePreviewEntry.ext) || isSpreadsheetExt(activePreviewEntry.ext))
+  );
+  const matchingDrafts = activePreviewPath
+    ? pendingDrafts.filter((d) => sameWorkspacePath(d.filePath, activePreviewPath))
+    : [];
   const activePreviewSupportsDraftUi = Boolean(
     activePreviewEntry &&
       (isMindMapFileName(activePreviewEntry.name) ||
+        isCsvOrTsv ||
+        (isOfficeOrSheet && matchingDrafts.some((d) => d.kind === "office")) ||
         (!isChartFileName(activePreviewEntry.name) &&
           !isOfficeDocExt(activePreviewEntry.ext) &&
           !isSpreadsheetExt(activePreviewEntry.ext) &&
@@ -275,7 +285,9 @@ export function computeDraftStripState(
   const activeTabHasOwnDrafts = Boolean(
     activePreviewPath &&
       activePreviewSupportsDraftUi &&
-      pendingDrafts.some((d) => sameWorkspacePath(d.filePath, activePreviewPath))
+      (isOfficeOrSheet && !isCsvOrTsv
+        ? matchingDrafts.some((d) => d.kind === "office")
+        : matchingDrafts.length > 0)
   );
   const externalDrafts = pendingDrafts.filter(
     (d) => !activePreviewPath || !sameWorkspacePath(d.filePath, activePreviewPath)

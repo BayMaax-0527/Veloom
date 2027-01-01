@@ -1,3 +1,5 @@
+import { BoundedLruMap } from "@veloom/shared/LlmResilience.js";
+
 export interface ApprovalSuggestionInput {
   kind: string;
   permKey: string;
@@ -13,9 +15,10 @@ export interface ApprovalRuleSuggestion {
 }
 
 const DEFAULT_APPROVAL_SUGGEST_THRESHOLD = 3;
+const MAX_APPROVAL_SUGGEST_SESSIONS = 200;
 
 export class ApprovalSuggestionTracker {
-  private readonly counts = new Map<string, Map<string, number>>();
+  private readonly counts = new BoundedLruMap<string, Map<string, number>>(MAX_APPROVAL_SUGGEST_SESSIONS);
   private readonly threshold: number;
 
   constructor(threshold = DEFAULT_APPROVAL_SUGGEST_THRESHOLD) {

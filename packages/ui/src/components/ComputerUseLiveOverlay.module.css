@@ -465,7 +465,7 @@
     margin-left: auto;
     font-family: var(--mono);
     font-size: var(--vl-text-2xs);
-    color: var(--vl-caption);
+    color: var(--vl-muted);
     flex: none;
   }
 
@@ -518,7 +518,7 @@
   .stepCount {
     font-family: var(--mono);
     font-size: var(--vl-text-2xs);
-    color: var(--vl-caption);
+    color: var(--vl-muted);
     flex: none;
   }
 
@@ -634,7 +634,7 @@
   }
 
   .miniExpand {
-    color: var(--vl-caption);
+    color: var(--vl-muted);
     font-size: var(--vl-text-2xs);
   }
 

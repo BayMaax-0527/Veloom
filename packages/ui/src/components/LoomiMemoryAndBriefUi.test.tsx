@@ -15,6 +15,7 @@ import {
   installMockVeloomClient,
   MOCK_DEFAULT_PREFERENCES,
 } from "../services/VeloomClient.js";
+import { ConfirmDialogHost } from "./ConfirmDialog.js";
 import { FloatingToastViewport } from "./FloatingToast.js";
 import { LoomiMattersPanel } from "./LoomiMattersPanel.js";
 import {
@@ -445,7 +446,12 @@ describe("Proactive Loomi Pre-Meeting Brief Surface Flow", () => {
 
 describe("LoomiMemoryPanel (single flat list, quick-add undo receipt, quiet disclosure)", () => {
   it("renders a single flat list without tabs/dropdowns/debug badges and supports forget ops", async () => {
-    render(<LoomiMemoryPanel domain="work" loomiName="Loomi" active />);
+    render(
+      <>
+        <LoomiMemoryPanel domain="work" loomiName="Loomi" active />
+        <ConfirmDialogHost />
+      </>
+    );
 
     await screen.findByText("给总监发汇报时先给三点结论。");
     expect(screen.getByText("发布窗口定在周五晚 20:00。")).toBeTruthy();
@@ -462,12 +468,15 @@ describe("LoomiMemoryPanel (single flat list, quick-add undo receipt, quiet disc
 
     const forgetButtons = screen.getAllByRole("button", { name: "忘掉" });
     fireEvent.click(forgetButtons[0]!);
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "忘掉" }));
     await waitFor(() => {
       expect(calls.some((c) => c.op === "stopPreference" && c.factId === "f-pref-1")).toBe(true);
     });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
     const nextForget = await screen.findByRole("button", { name: "忘掉" });
     fireEvent.click(nextForget);
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "忘掉" }));
     await waitFor(() => {
       expect(
         calls.some((c) => c.op === "withdrawFact" && c.factId === "f-fact-1" && c.domain === "work")

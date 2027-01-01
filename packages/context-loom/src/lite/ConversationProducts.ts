@@ -22,6 +22,7 @@ import {
   shownOriginalByRef,
   uniqueRefs,
 } from "./LoomDecisions.js";
+import { verifyDraftAmountsAgainstWorkbook } from "./LoomDraftAmountAudit.js";
 import type { LoomLiteDb } from "./LoomLiteDb.js";
 import { type Card, type LiteIO, type Original, parse, permitted, refsOf } from "./LoomWork.js";
 
@@ -200,14 +201,14 @@ export function verifyFocus(card: Card | undefined, r: ChatRequest) {
 export function collision(store: LoomLiteDb, domain: LiteDomain, start: number, end: number) {
   const entries = store.db
     .prepare(`SELECT o.metadata_json FROM originals o JOIN sources_cursor s USING(source_id)
- WHERE o.domain=? AND s.category='calendar' AND o.active=1 AND s.collection_state='active'
+ WHERE o.domain=? AND o.domain=s.domain AND o.external_object<>'' AND s.category='calendar' AND o.active=1 AND s.collection_state='active'
  AND json_type(o.metadata_json,'$.calendar')='object'`)
     .all(domain);
   for (const row of entries) {
     const c = JSON.parse(String(row.metadata_json)).calendar;
     const a = Date.parse(c.start),
       b = Date.parse(c.end);
-    if (!c.cancelled && !c.free && a < end && b > start)
+    if (!c.cancelled && !c.free && !c.allDay && !c.tentative && a < end && b > start)
       return {
         title: "已有安排",
         startAt: a,
@@ -576,6 +577,21 @@ export async function present(
   }
   if (data.advice) next.advice = data.advice;
   if (data.sensitive) next.sensitive = data.sensitive;
+  if (next.replyDrafts?.length && next.filePlans?.some((fp) => fp.verified && fp.workbook?.totals?.length)) {
+    const sourceTextsForAmountCheck = ctx.os.filter((o) => o.active).map((o) => o.raw_text);
+    for (const draft of next.replyDrafts) {
+      if (
+        !verifyDraftAmountsAgainstWorkbook(
+          draft.bodyText,
+          next.filePlans,
+          next.chosenOptionId,
+          sourceTextsForAmountCheck
+        )
+      ) {
+        draft.deliveryAvailable = false;
+      }
+    }
+  }
   const linked =
     previous && revised.size > 0 && !previous.work_id && previous.card_state === "open"
       ? previous

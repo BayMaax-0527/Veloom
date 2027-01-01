@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { isMissingFile, readEditableText, resolveProjectPath } from "./ProjectFiles.js";
 import { writeStateJson } from "./StateFiles.js";
 import { sharedLogger } from "./StructuredLogger.js";
 import type { ActiveCanvasState, CanvasDraftRecord } from "./Types.js";
+import { pathsEqual } from "./WinFsHelpers.js";
 
 export function projectCanvasFile(dataDir: string, projectRoot: string): string {
   const key = createHash("sha256").update(projectRoot).digest("hex");
@@ -87,11 +88,11 @@ export async function makeCanvasDraft(params: {
   const target = params.filePath || canvas?.filePath || params.targetId;
   if (!target) throw new Error("没有可修订的工作台文件，请指定项目内文件");
   const filePath = await resolveProjectPath(projectRoot, target);
-  const active = canvas?.filePath === filePath ? canvas : null;
+  const active = canvas && pathsEqual(canvas.filePath, filePath) ? canvas : null;
   const baseRevision = active?.revision ?? (await readEditableText(filePath)).revision;
   return {
     draftId: `draft-${randomUUID()}`,
-    targetId: active?.targetId || relative(projectRoot, filePath),
+    targetId: active?.targetId || relative(resolve(projectRoot), filePath),
     filePath,
     kind: params.kind,
     originalText: params.originalText ?? (params.kind === "mindmap" ? "" : (active?.selectedText ?? "")),

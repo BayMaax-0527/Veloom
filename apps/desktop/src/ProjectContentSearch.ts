@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, extname, join, relative, resolve, win32 as win32Path } from "node:path";
+import type { ApiToolExecResult } from "@veloom/acp-gateway";
 import type {
   ProjectContentSearchFileGroup,
   ProjectContentSearchOptions,
@@ -25,6 +26,7 @@ import {
 import { getLoginShellPathDirs } from "./LoginShellEnv.js";
 import { killProcessTree } from "./OfficeProcessRunner.js";
 import { findExecutable } from "./ProjectTerminalManager.js";
+import { checkBlockedProjectTarget, isPrunedSensitiveDir } from "./WorkspaceToolsWriteOps.js";
 
 const SKIP_DIRS = new Set([
   ".git",
@@ -91,7 +93,8 @@ export async function searchProjectContent(
   safeRoot: string,
   rawQuery: string,
   opts: ProjectContentSearchOptions = {},
-  scan?: ProjectScan
+  scan?: ProjectScan,
+  security?: { dataDir?: string | null; protectedFilePatterns?: string[] }
 ): Promise<ProjectContentSearchResult> {
   const query = rawQuery.trim();
   if (!query) {
@@ -119,14 +122,31 @@ export async function searchProjectContent(
         opts,
         maxMatches,
         effectiveRoot,
-        scan?.signal
+        scan?.signal,
+        security
       );
     } catch (err) {
       if (scan?.signal.aborted) throw err;
-      baseResult = await searchWithNodeFallback(safeRoot, query, opts, maxMatches, effectiveRoot, scan);
+      baseResult = await searchWithNodeFallback(
+        safeRoot,
+        query,
+        opts,
+        maxMatches,
+        effectiveRoot,
+        scan,
+        security
+      );
     }
   } else {
-    baseResult = await searchWithNodeFallback(safeRoot, query, opts, maxMatches, effectiveRoot, scan);
+    baseResult = await searchWithNodeFallback(
+      safeRoot,
+      query,
+      opts,
+      maxMatches,
+      effectiveRoot,
+      scan,
+      security
+    );
   }
   if (opts.filesOnly) {
     for (const group of baseResult.files) {
@@ -151,7 +171,17 @@ export async function searchProjectContent(
         ...(opts.filesOnly ? { maxHitsPerFile: 1 } : {}),
         ...(scopedFiles ? { files: scopedFiles } : {}),
       });
-      const visible = richHits.slice(0, remaining);
+      const visible = richHits
+        .filter(
+          (h) =>
+            !checkBlockedProjectTarget({
+              targetPath: h.filePath,
+              projectRoot: safeRoot,
+              dataDir: security?.dataDir,
+              protectedFilePatterns: security?.protectedFilePatterns,
+            }).blocked
+        )
+        .slice(0, remaining);
       baseResult.files.push(...groupRichHitsForProjectSearch(visible));
       baseResult.files.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
       baseResult.totalMatches += visible.length;
@@ -172,7 +202,8 @@ function searchWithRipgrep(
   opts: ProjectContentSearchOptions,
   maxMatches: number,
   searchTarget = safeRoot,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  security?: { dataDir?: string | null; protectedFilePatterns?: string[] }
 ): Promise<ProjectContentSearchResult> {
   return new Promise((resolveResult, rejectResult) => {
     const args: string[] = [
@@ -187,7 +218,25 @@ function searchWithRipgrep(
       "!node_modules",
       "--glob",
       "!dist",
+      "--glob",
+      "!.ssh/**",
+      "--glob",
+      "!.aws/**",
+      "--glob",
+      "!.gnupg/**",
+      "--glob",
+      "!.kube/**",
+      "--glob",
+      "!.config/gh/**",
+      "--glob",
+      "!Library/Keychains/**",
     ];
+    if (security?.dataDir) {
+      const relData = safeRelativeInsideRoot(safeRoot, security.dataDir);
+      if (relData && relData !== "." && !relData.startsWith("..")) {
+        args.push("--glob", `!${relData.replace(/\\/g, "/")}/**`);
+      }
+    }
     if (!opts.caseSensitive) args.push("--ignore-case");
     if (!opts.regex) args.push("--fixed-strings");
     const ctxLines =
@@ -269,6 +318,16 @@ function searchWithRipgrep(
 
       const lineText = lineTextRaw.replace(/\r?\n$/, "");
       if (truncated || isBinaryOfficeOrRichFile(basename(filePath), extname(filePath))) return;
+      if (
+        checkBlockedProjectTarget({
+          targetPath: filePath,
+          projectRoot: safeRoot,
+          dataDir: security?.dataDir,
+          protectedFilePatterns: security?.protectedFilePatterns,
+        }).blocked
+      ) {
+        return;
+      }
       if (parsed.type === "context") {
         let group = byFile.get(filePath);
         if (!group) {
@@ -349,7 +408,8 @@ async function searchWithNodeFallback(
   opts: ProjectContentSearchOptions,
   maxMatches: number,
   effectiveRoot = safeRoot,
-  scan?: ProjectScan
+  scan?: ProjectScan,
+  security?: { dataDir?: string | null; protectedFilePatterns?: string[] }
 ): Promise<ProjectContentSearchResult> {
   const files: ProjectContentSearchFileGroup[] = [];
   let totalMatches = 0;
@@ -373,6 +433,17 @@ async function searchWithNodeFallback(
         .some((part) => SKIP_DIRS.has(part))
     )
       continue;
+    if (isPrunedSensitiveDir(file.path, safeRoot, security?.dataDir)) continue;
+    if (
+      checkBlockedProjectTarget({
+        targetPath: file.path,
+        projectRoot: safeRoot,
+        dataDir: security?.dataDir,
+        protectedFilePatterns: security?.protectedFilePatterns,
+      }).blocked
+    ) {
+      continue;
+    }
     const info = await stat(file.path).catch(() => null);
     if (!info || info.size > 2 * 1024 * 1024) continue;
     const placeholder = await detectCloudPlaceholder(file.path, file.name).catch(() => ({
@@ -427,4 +498,60 @@ async function searchWithNodeFallback(
   }
   files.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
   return { query, files, totalMatches, truncated, engine: "node" };
+}
+
+export async function executeSearchProjectFilesTool(
+  projectRoot: string,
+  args: Record<string, unknown>,
+  security?: { dataDir?: string | null; protectedFilePatterns?: string[] }
+): Promise<ApiToolExecResult> {
+  const query = typeof args.query === "string" ? args.query.trim() : "";
+  if (!query) return { outputText: "请提供搜索关键词 query", isError: true };
+  const maxResults = Math.max(1, Math.min(100, Number(args.maxResults) || 40));
+  const res = await searchProjectContent(
+    projectRoot,
+    query,
+    {
+      regex: Boolean(args.regex),
+      caseSensitive: Boolean(args.caseSensitive),
+      ...(typeof args.glob === "string" && args.glob.trim() ? { glob: args.glob.trim() } : {}),
+      ...(typeof args.subdir === "string" && args.subdir.trim() ? { subdir: args.subdir.trim() } : {}),
+      ...(typeof args.contextLines === "number" ? { contextLines: args.contextLines } : {}),
+      ...(args.filesOnly === true ? { filesOnly: true } : {}),
+      maxMatches: maxResults + 20,
+    },
+    undefined,
+    security
+  );
+  const safeMatches: Array<{ path: string; line: number; preview: string; location?: unknown }> = [];
+  for (const file of res.files) {
+    if (
+      checkBlockedProjectTarget({
+        targetPath: file.filePath,
+        projectRoot,
+        dataDir: security?.dataDir,
+        protectedFilePatterns: security?.protectedFilePatterns,
+      }).blocked
+    ) {
+      continue;
+    }
+    for (const m of file.matches) {
+      safeMatches.push({ path: file.relativePath, line: m.line, preview: m.text, location: m.location });
+      if (safeMatches.length >= maxResults) break;
+    }
+    if (safeMatches.length >= maxResults) break;
+  }
+  return {
+    outputText: JSON.stringify(
+      {
+        query,
+        engine: res.engine,
+        totalReturned: safeMatches.length,
+        truncated: res.truncated || safeMatches.length >= maxResults,
+        matches: safeMatches,
+      },
+      null,
+      2
+    ),
+  };
 }

@@ -204,6 +204,7 @@ export async function assembleDirectWorkbenchSystemParts(
 export interface AcpPromptLeadResult {
   injectedLead: string;
   customPrefix: string;
+  customInstHash: string;
   workspacePrefix: string;
   workspaceInstHash: string;
   workbenchPrefix: string;
@@ -234,7 +235,7 @@ export async function assembleAcpPromptLead(input: {
   const isManagedWorkspace = project.id.startsWith("loomi:");
   const planPrompt =
     !nativeCommand && !isLoomiSession && rt.sessionWorkflows
-      ? buildPlanModeSystemPrompt(rt.sessionWorkflows.getPlanMode(sessionId), { hasExitPlanTool: false })
+      ? buildPlanModeSystemPrompt(rt.sessionWorkflows.getPlanMode(sessionId), { hasExitPlanTool: true })
       : "";
   const workspaceInstructions = isManagedWorkspace
     ? { prompt: "", sources: [] }
@@ -245,6 +246,12 @@ export async function assembleAcpPromptLead(input: {
   const workspaceInstHash = workspaceInstructions.prompt
     ? createHash("sha256").update(workspaceInstructions.prompt).digest("hex")
     : "";
+  const loomToolsEnabled = isLoomiSession
+    ? (rt.cachedPreferences as { loomEnabled?: boolean } | undefined)?.loomEnabled !== false
+    : Boolean(
+        rt.db?.getSession?.(sessionId)?.loomReferenceEnabled &&
+          (rt.cachedPreferences as { loomEnabled?: boolean } | undefined)?.loomEnabled !== false
+      );
   const workbenchGuide = nativeCommand
     ? ""
     : buildAcpWorkbenchGuide({
@@ -253,12 +260,16 @@ export async function assembleAcpPromptLead(input: {
         isLoomi: isLoomiSession,
         managed: isManagedWorkspace,
         replication: input.replication,
+        loomToolsEnabled,
         skills: skillContext?.skills ?? [],
       });
   const workbenchGuideHash = workbenchGuide ? createHash("sha256").update(workbenchGuide).digest("hex") : "";
   const customInstructions = rt.cachedPreferences.agent?.customInstructions?.trim();
+  const customInstHash = customInstructions
+    ? createHash("sha256").update(customInstructions).digest("hex")
+    : "";
   const customPrefix =
-    !nativeCommand && customInstructions && !entry.customInstructionsInjected
+    !nativeCommand && customInstHash && entry.customInstructionsHash !== customInstHash
       ? `<veloom_user_instructions>\n${customInstructions}\n</veloom_user_instructions>`
       : "";
   const workspacePrefix =
@@ -282,6 +293,7 @@ export async function assembleAcpPromptLead(input: {
   return {
     injectedLead,
     customPrefix,
+    customInstHash,
     workspacePrefix,
     workspaceInstHash,
     workbenchPrefix,
@@ -309,6 +321,7 @@ export async function listDirectMcpServersWithCua(input: {
     if (!noDesktop && cuaPlugin && !configured.some((s) => s.id === "plugin:veloom.tool.computer-use:cua")) {
       const { ensureComputerUseApprovalBridge } = await import("./ComputerUseApprovalBridge.js");
       const bridge = await ensureComputerUseApprovalBridge(rt);
+      const sessionTokens = bridge.issueSessionTokens(sessionKey);
       const visionEnabled = modelId ? modelSupportsVision(modelId) !== false : true;
       const customCliPath =
         typeof cuaPlugin.settings?.cliCommand === "string" ? cuaPlugin.settings.cliCommand : undefined;
@@ -317,8 +330,9 @@ export async function listDirectMcpServersWithCua(input: {
         sessionId: sessionKey,
         visionEnabled,
         bridgeEndpoint: bridge.endpoint,
-        bridgeToken: bridge.token,
-        observerToken: bridge.observerToken,
+        bridgeToken: sessionTokens.controlToken,
+        observerToken: sessionTokens.observerToken,
+        requireFallbackConfirm: Boolean(rt.cuaKillSwitchTrippedSessions?.has(sessionKey)),
         customCliPath,
       });
       if (cuaServer) return { servers: [...configured, cuaServer], managedComputerUse: true };

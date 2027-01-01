@@ -467,7 +467,9 @@ export class ApiMaterials {
     if (
       !imageLimit &&
       !isContextOverflowError(detail) &&
-      !/\(413\)|payload too large|request entity too large|context length exceeded/i.test(detail)
+      !/\(413\)|payload too large|payload size exceeds|exceeds the limit|request entity too large|context length exceeded/i.test(
+        detail
+      )
     )
       return false;
     // Drop previously delivered bytes first. Keep the original request, evidence locations and tool receipts.

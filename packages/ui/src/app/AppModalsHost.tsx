@@ -147,6 +147,10 @@ export function AppModalsHost({ app }: { app: AppState }) {
         group: quickGroup,
         badge: loomRefOn ? t("common.enabled") : t("common.disabled"),
         onRun: () => {
+          if (!loom.loomEnabled) {
+            pushFloatingToast(t("palette.act.loomRefOffSub", { loomiName }));
+            return;
+          }
           if (isStreaming) {
             pushFloatingToast(t("ah.modals.streamingToggleLoomRef", { loomiName }));
             return;

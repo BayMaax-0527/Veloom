@@ -192,7 +192,7 @@ export function resolveBriefExportBundle(
   };
   const domains = new Set<LiteDomain>();
   const cardsStmt = db.prepare(
-    "SELECT * FROM work_cards WHERE turn_id=? AND card_state NOT IN ('dismissed','prepared') ORDER BY created_at ASC, rowid ASC"
+    "SELECT * FROM work_cards WHERE turn_id=? AND (card_state NOT IN ('dismissed','prepared') OR dedupe_key LIKE 'pre_meeting_brief:%') ORDER BY created_at ASC, rowid ASC"
   );
 
   for (const turn of turnRows) {
@@ -740,6 +740,35 @@ export async function exportLoomiBriefInteractive(
       unverifiedItems: [],
       error: "内容或权限已发生变化，请刷新预览后重新导出。",
     };
+  }
+  if (resolved.bundle.sensitiveNotices.length > 0 && typeof dialog?.showMessageBox === "function") {
+    const confirmed = await dialog.showMessageBox(owner, {
+      type: "warning",
+      message: "确认导出包含敏感提示的内容？",
+      detail: [
+        "以下内容包含敏感或限制传播提示，请确认导出目标安全且符合授权要求：",
+        "",
+        ...resolved.bundle.sensitiveNotices.slice(0, 12).map((n) => `• ${n}`),
+        ...(resolved.bundle.sensitiveNotices.length > 12
+          ? [`• ……共 ${resolved.bundle.sensitiveNotices.length} 条提示`]
+          : []),
+      ].join("\n"),
+      buttons: ["取消", "确认继续导出"],
+      cancelId: 0,
+      defaultId: 0,
+      noLink: true,
+      normalizeAccessKeys: false,
+    });
+    if (confirmed.response !== 1 || owner.isDestroyed() || rt.isQuitting) {
+      return {
+        status: "canceled",
+        format: input.format,
+        isCompiledDaily: resolved.bundle.isCompiledDaily,
+        writtenFiles: [],
+        failedItems: [],
+        unverifiedItems: [],
+      };
+    }
   }
 
   const picked = await dialog.showOpenDialog(owner, {

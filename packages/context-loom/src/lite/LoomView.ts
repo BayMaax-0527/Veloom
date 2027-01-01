@@ -15,13 +15,12 @@ import { isPreferenceStopped, preferenceEvidenceCount } from "./LoomPreference.j
 import { listUpcomingMeetings } from "./LoomPreMeetingBrief.js";
 import {
   type Card,
+  createPermittedChecker,
   dueLabel,
   type Fact,
-  getWork,
   type Original,
-  original,
+  type PermittedChecker,
   parse,
-  permitted,
   refsOf,
   steps,
   type Work,
@@ -62,12 +61,18 @@ function resolveViewClock(db: DatabaseSync, explicitNow?: number): number {
   return wall;
 }
 
-export function visibleWork(db: DatabaseSync, enabled: boolean, now?: number) {
+export function visibleWork(
+  db: DatabaseSync,
+  enabled: boolean,
+  now?: number,
+  isPermitted?: PermittedChecker
+) {
   const effectiveNow = resolveViewClock(db, now);
+  const canSee = isPermitted ?? createPermittedChecker(db, false);
   const rows = db
     .prepare("SELECT * FROM work_items WHERE (? OR origin='manual') ORDER BY updated_at DESC,rowid DESC")
     .all(+enabled) as unknown as Work[];
-  return rows.filter((w) => !steps(w).interim && !isWorkSettling(w, effectiveNow) && permitted(db, w, false));
+  return rows.filter((w) => !steps(w).interim && !isWorkSettling(w, effectiveNow) && canSee(w));
 }
 // A single ordered pass per domain keeps the same per-card history limit.
 // Membership is keyed by both domain and ID. Do not expose wording samples
@@ -75,8 +80,24 @@ export function visibleWork(db: DatabaseSync, enabled: boolean, now?: number) {
 function evidenceRefs(card: Card) {
   return refsOf(card).filter((r) => !("use" in r && r.use === "voice"));
 }
-function factsForCards(db: DatabaseSync, cards: Card[]) {
+function loadWorksById(db: DatabaseSync, workIds: Iterable<string>): Map<string, Work> {
+  const ids = [...new Set([...workIds].filter(Boolean))];
+  const map = new Map<string, Work>();
+  if (!ids.length) return map;
+  const rows = db
+    .prepare("SELECT * FROM work_items WHERE work_id IN (SELECT value FROM json_each(?))")
+    .all(JSON.stringify(ids)) as unknown as Work[];
+  for (const row of rows) map.set(row.work_id, row);
+  return map;
+}
+function factsForCards(db: DatabaseSync, cards: Card[], workById?: ReadonlyMap<string, Work>) {
   const result = new Map<string, Fact[]>();
+  const works =
+    workById ??
+    loadWorksById(
+      db,
+      cards.map((c) => c.work_id).filter((id): id is string => Boolean(id))
+    );
   for (const domain of ["work", "personal"] as const) {
     const byFact = new Map<string, Set<string>>(),
       byOriginal = new Map<string, Set<string>>();
@@ -90,7 +111,7 @@ function factsForCards(db: DatabaseSync, cards: Card[]) {
       const { memoryInspect } = parse<LiteFacets>(c.facets_json);
       for (const id of memoryInspect ?? []) link(byFact, id, c.card_id);
       if (c.work_id) {
-        const linkedWork = getWork(db, c.work_id);
+        const linkedWork = works.get(c.work_id);
         const prefFactId = linkedWork ? steps(linkedWork).preference : undefined;
         if (prefFactId) link(byFact, prefFactId, c.card_id);
       }
@@ -141,6 +162,11 @@ export function hydrateLiteViewFromTurnRows(
   now?: number
 ): LiteView {
   const effectiveNow = resolveViewClock(db, now);
+  const canSee = createPermittedChecker(db, false);
+  const originalStmt = db.prepare(
+    "SELECT o.*,s.category,s.project_scope_id FROM originals o JOIN sources_cursor s USING(source_id) WHERE o.original_id=? AND o.external_object<>'' AND o.domain=? AND s.domain=o.domain AND s.collection_state!='removed'"
+  );
+  const originalCache = new Map<string, (Original & { project_scope_id?: string | null }) | null>();
   const cache = new Map<string, LiteCitation & { publicEvidence?: PublicEvidenceViewItem[] }>();
   const cite = (
     domain: LiteDomain,
@@ -150,7 +176,15 @@ export function hydrateLiteViewFromTurnRows(
     const cacheKey = JSON.stringify([domain, r.originalId, r.quote]);
     let match = cache.get(cacheKey);
     if (!match) {
-      const o = original(db, r.originalId, domain, false);
+      const origKey = `${domain}\0${r.originalId}`;
+      let o = originalCache.get(origKey);
+      if (o === undefined) {
+        o =
+          (originalStmt.get(r.originalId, domain) as unknown as
+            | (Original & { project_scope_id?: string | null })
+            | undefined) ?? null;
+        originalCache.set(origKey, o);
+      }
       if (o) {
         let isCompacted = false;
         try {
@@ -173,17 +207,14 @@ export function hydrateLiteViewFromTurnRows(
           ...(ev.scope ? { title: ev.scope } : {}),
           readAt: ev.readAt,
         }));
-        const srcMeta = db
-          .prepare("SELECT category, project_scope_id FROM sources_cursor WHERE source_id=?")
-          .get(o.source_id) as { category?: string; project_scope_id?: string | null } | undefined;
         match = {
           originalId: o.original_id,
           title: o.title,
           locator: o.locator,
           text,
           at: o.occurred_at,
-          ...(srcMeta?.project_scope_id ? { projectId: srcMeta.project_scope_id } : {}),
-          ...(srcMeta?.category ? { sourceCategory: srcMeta.category } : {}),
+          ...(o.project_scope_id ? { projectId: o.project_scope_id } : {}),
+          ...(o.category ? { sourceCategory: o.category } : {}),
           ...citationAudio(o, r.quote),
           ...(publicEvidence?.length ? { publicEvidence } : {}),
         };
@@ -194,7 +225,7 @@ export function hydrateLiteViewFromTurnRows(
     }
     return { ...match, quote: r.quote, factId: r.factId };
   };
-  const work = visibleWork(db, enabled, effectiveNow).map((w): LiteWorkView => {
+  const work = visibleWork(db, enabled, effectiveNow, canSee).map((w): LiteWorkView => {
     const wait = evaluateWorkWaiting(db, w, { external: false });
     return {
       id: w.work_id,
@@ -222,7 +253,7 @@ export function hydrateLiteViewFromTurnRows(
   });
   if (!enabled) return { work, turns: [], cards: [], gaps: [] };
   const turns = turnRows
-    .filter((t) => permitted(db, t, false))
+    .filter((t) => canSee(t))
     .map(({ citations_json: _, execution_json, ...t }) => {
       let run: { requestId?: string; attachments?: LiteTurn["attachments"] } | null = null;
       if (execution_json) {
@@ -253,21 +284,25 @@ export function hydrateLiteViewFromTurnRows(
   const current = new Map(
     rows.filter((c) => c.work_id && c.card_state === "open").map((c) => [c.work_id, c.turn_id])
   );
+  const cardWorkById = loadWorksById(
+    db,
+    rows.map((c) => c.work_id).filter((id): id is string => Boolean(id))
+  );
   const visible = rows.filter((c) => {
     if (c.work_id && c.card_state === "superseded" && current.get(c.work_id) === c.turn_id) return false;
     if (c.work_id && c.card_state === "prepared") {
-      const lw = getWork(db, c.work_id);
+      const lw = cardWorkById.get(c.work_id);
       if (lw && isWorkSettling(lw, effectiveNow)) return false;
     }
-    return permitted(db, c, false);
+    return canSee(c);
   });
-  const history = factsForCards(db, visible);
+  const history = factsForCards(db, visible, cardWorkById);
   const cards = visible.map((c): LiteCardView => {
     const facets = parse<LiteFacets>(c.facets_json);
     const refs = evidenceRefs(c);
     const values = history.get(c.card_id) ?? [];
     const facts = values
-      .filter((f) => permitted(db, f, false))
+      .filter((f) => canSee(f))
       .map(
         (f): LiteFactView => ({
           id: f.fact_id,

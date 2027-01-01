@@ -36,6 +36,8 @@ export interface ComputerUseStatusSnapshot {
   routePolicy: ComputerUseRoutePolicy;
   appRules: ComputerUseAppRule[];
   activeKillSwitch: boolean;
+  killShortcut?: string;
+  killShortcutRegistered?: boolean;
   officialDownloadUrl: string;
 }
 

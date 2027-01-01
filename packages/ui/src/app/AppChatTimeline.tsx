@@ -1,3 +1,4 @@
+import type { ComputerUseMonitorSnapshot } from "@veloom/shared/ComputerUseTypes.js";
 import { formatSessionTitle } from "@veloom/shared/I18n.js";
 import type { SelectionQuotePayload, SelectionQuoteSaveTarget } from "@veloom/shared/SelectionQuote.js";
 import {
@@ -20,6 +21,7 @@ import {
 import {
   AlertTriangle,
   ArrowDown,
+  Bot,
   Check,
   Copy,
   GitFork,
@@ -31,8 +33,6 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ComputerUseMonitorSnapshot } from "@veloom/shared/ComputerUseTypes.js";
-import { getRenderableBlocks } from "@veloom/shared/Timeline.js";
 import {
   AttachmentTypeGlyph,
   attachmentCategory,
@@ -51,40 +51,19 @@ import {
 import { ElicitationCard } from "../components/ElicitationCard.js";
 import { MarkdownNetworkPolicyContext } from "../components/MarkdownView.js";
 import { MessageTimeline } from "../components/MessageTimeline.js";
-import { BranchOriginBanner, ChildBranchesStrip, ModelRetryMenu } from "../components/ModelRetryMenu.js";
+import { BranchOriginBanner, ChildBranchesStrip } from "../components/ModelRetryMenu.js";
 import { PendingSteerBubbles } from "../components/PendingSteerBubbles.js";
 import type { PreviewArtifact } from "../components/RightWorkbenchTypes.js";
 import { SelectionActionPopover } from "../components/SelectionActionPopover.js";
 import { Badge } from "../primitives/Index.js";
 import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
 import { buildChatTurnRailItems, type LiveTurnState } from "./AppTypes.js";
+import { enterQuickTranscriptActive } from "./ChatSharedState.js";
+import { HistoricalAssistantRow } from "./HistoricalAssistantRow.js";
+import { isImeComposing } from "./ImeGuard.js";
+import { parseInternalProtocolMessage } from "./InternalProtocolMessage.js";
 import { useT } from "./UseLocale.js";
 import { useTranscriptWindow } from "./UseTranscriptWindow.js";
-
-function parseGoalRoundBanner(
-  content: string
-): { round: string; maxRounds: string; objective: string } | null {
-  const trimmed = content.trim();
-  if (!trimmed.startsWith("<goal_round ") || !trimmed.endsWith("</goal_round>")) return null;
-  const openEnd = trimmed.indexOf(">");
-  if (openEnd < 0) return null;
-  const header = trimmed.slice(0, openEnd + 1);
-  const roundMatch = /\bround="(\d+)"/.exec(header);
-  const maxMatch = /\bmax_rounds="(\d+)"/.exec(header);
-  if (!roundMatch || !maxMatch) return null;
-  const body = trimmed.slice(openEnd + 1, -"</goal_round>".length).trim();
-  const objLine =
-    body
-      .split(/\r?\n/)
-      .find((line) => line.startsWith("Objective:"))
-      ?.slice("Objective:".length)
-      .trim() ?? "";
-  return {
-    round: roundMatch[1]!,
-    maxRounds: maxMatch[1]!,
-    objective: objLine.length > 160 ? `${objLine.slice(0, 157)}…` : objLine,
-  };
-}
 
 export interface AppChatTimelineProps {
   inline?: boolean;
@@ -198,6 +177,10 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
     onWithdrawSteer,
     actionCardsSlot,
   } = props;
+  useEffect(() => {
+    if (!inline) return;
+    return enterQuickTranscriptActive();
+  }, [inline]);
   const networkPolicyValue = useMemo(() => ({ noNetwork }), [noNetwork]);
   const [permTransition, setPermTransition] = useState<{
     currentId: string | null;
@@ -240,7 +223,41 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
   const [findMatchedMsgId, setFindMatchedMsgId] = useState<string | null>(null);
   const [childBranches, setChildBranches] = useState<SessionBranchLink[]>([]);
   const flashTimerRef = useRef<number | null>(null);
+  const copyUserTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
+  const sessionTitleFallback = activeSession?.title
+    ? formatSessionTitle(activeSession.title, locale)
+    : t("ah.timeline.chatReply");
+  const handlersRef = useRef({
+    onOpenLocalFile,
+    onOpenWebUrl,
+    onOpenInSpace,
+    onPreviewArtifact,
+    onPreviewMessageImage,
+    onForkFromMessage,
+    onRegenerate,
+    onRetryWithModel,
+    onExportMessageToSpace,
+    onDistillToLoom,
+    onOpenLoomDoc,
+    onCreateTodoFromMessage,
+    sessionTitleFallback,
+  });
+  handlersRef.current = {
+    onOpenLocalFile,
+    onOpenWebUrl,
+    onOpenInSpace,
+    onPreviewArtifact,
+    onPreviewMessageImage,
+    onForkFromMessage,
+    onRegenerate,
+    onRetryWithModel,
+    onExportMessageToSpace,
+    onDistillToLoom,
+    onOpenLoomDoc,
+    onCreateTodoFromMessage,
+    sessionTitleFallback,
+  };
   const isStreamingRef = useRef(isStreaming);
   isStreamingRef.current = isStreaming;
   const activeSessionIdRef = useRef<string | null>(activeSession?.id ?? null);
@@ -253,6 +270,10 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
       if (flashTimerRef.current !== null) {
         window.clearTimeout(flashTimerRef.current);
         flashTimerRef.current = null;
+      }
+      if (copyUserTimerRef.current !== null) {
+        window.clearTimeout(copyUserTimerRef.current);
+        copyUserTimerRef.current = null;
       }
     };
   }, []);
@@ -446,7 +467,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                         value={editingUserMsgText}
                         onChange={(e) => setEditingUserMsgText(e.target.value)}
                         onKeyDown={(e) => {
-                          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                          if (isImeComposing(e)) return;
                           if (e.key === "Enter" && !e.shiftKey) {
                             e.preventDefault();
                             void submitEditResend(m.id);
@@ -549,27 +570,51 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                       )}
                       {m.content &&
                         (() => {
-                          const goalRound = parseGoalRoundBanner(m.content);
-                          if (goalRound) {
+                          const protocolMsg = parseInternalProtocolMessage(m.content);
+                          if (protocolMsg) {
                             return (
-                              <div
-                                className="tl-notice"
-                                data-severity="info"
-                                data-goal-round={goalRound.round}
-                              >
-                                <Target size={14} aria-hidden="true" />
-                                <div className="tl-notice-body">
-                                  <div className="tl-notice-title">
-                                    {t("ac.goal.autoRoundTitle", {
-                                      round: goalRound.round,
-                                      max: goalRound.maxRounds,
-                                    })}
+                              <>
+                                {protocolMsg.subagents.map((sub, subIdx) => (
+                                  <div
+                                    key={sub.id || `sub-${subIdx}`}
+                                    className="tl-notice"
+                                    data-severity={sub.status === "failed" ? "warning" : "info"}
+                                    data-subagent-completed={sub.id || undefined}
+                                  >
+                                    <Bot size={14} aria-hidden="true" />
+                                    <div className="tl-notice-body">
+                                      <div className="tl-notice-title">
+                                        {sub.name}
+                                        {sub.role && sub.role !== sub.name ? ` · ${sub.role}` : ""}
+                                        {` (${sub.status})`}
+                                      </div>
+                                      {sub.summary && <div className="tl-notice-desc">{sub.summary}</div>}
+                                    </div>
                                   </div>
-                                  {goalRound.objective && (
-                                    <div className="tl-notice-desc">{goalRound.objective}</div>
-                                  )}
-                                </div>
-                              </div>
+                                ))}
+                                {protocolMsg.goalRound && (
+                                  <div
+                                    className="tl-notice"
+                                    data-severity="info"
+                                    data-goal-round={protocolMsg.goalRound.round}
+                                  >
+                                    <Target size={14} aria-hidden="true" />
+                                    <div className="tl-notice-body">
+                                      <div className="tl-notice-title">
+                                        {t("ac.goal.autoRoundTitle", {
+                                          round: protocolMsg.goalRound.round,
+                                          max: protocolMsg.goalRound.maxRounds,
+                                        })}
+                                      </div>
+                                      {protocolMsg.goalRound.objective && (
+                                        <div className="tl-notice-desc">
+                                          {protocolMsg.goalRound.objective}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
+                              </>
                             );
                           }
                           return (
@@ -625,54 +670,63 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                           )}
                         </div>
                       )}
-                      <div className="msg-actions-bar user-side">
-                        {m.blocks?.some((b) => b.id === USER_STEER_MESSAGE_BLOCK_ID) && (
-                          <Badge tone="accent" size="sm">
-                            {t("aw.steer.deliveredBadge")}
-                          </Badge>
-                        )}
-                        {m.content && (
-                          <button
-                            type="button"
-                            className="msg-icon-action"
-                            title={copiedUserMsgId === m.id ? t("ah.copied") : t("ah.copy")}
-                            aria-label={copiedUserMsgId === m.id ? t("ah.copied") : t("ah.copy")}
-                            onClick={() => {
-                              void navigator.clipboard?.writeText(m.content).then(() => {
-                                setCopiedUserMsgId(m.id);
-                                setTimeout(() => setCopiedUserMsgId(null), 1400);
-                              });
-                            }}
-                          >
-                            {copiedUserMsgId === m.id ? <Check size={14} /> : <Copy size={14} />}
-                          </button>
-                        )}
-                        {!isStreaming && onForkFromMessage && (
-                          <button
-                            type="button"
-                            className="msg-icon-action"
-                            title={t("ah.timeline.forkTitle")}
-                            aria-label={t("ah.timeline.forkAria")}
-                            onClick={() => onForkFromMessage(m.id)}
-                          >
-                            <GitFork size={14} />
-                          </button>
-                        )}
-                        {!isStreaming && (
-                          <button
-                            type="button"
-                            className="msg-icon-action"
-                            title={t("ah.editAndResend")}
-                            aria-label={t("ah.timeline.editResendAria")}
-                            onClick={() => {
-                              setEditingUserMsgId(m.id);
-                              setEditingUserMsgText(m.content);
-                            }}
-                          >
-                            <Pencil size={14} />
-                          </button>
-                        )}
-                      </div>
+                      {!parseInternalProtocolMessage(m.content || "") && (
+                        <div className="msg-actions-bar user-side">
+                          {m.blocks?.some((b) => b.id === USER_STEER_MESSAGE_BLOCK_ID) && (
+                            <Badge tone="accent" size="sm">
+                              {t("aw.steer.deliveredBadge")}
+                            </Badge>
+                          )}
+                          {m.content && (
+                            <button
+                              type="button"
+                              className="msg-icon-action"
+                              title={copiedUserMsgId === m.id ? t("ah.copied") : t("ah.copy")}
+                              aria-label={copiedUserMsgId === m.id ? t("ah.copied") : t("ah.copy")}
+                              onClick={() => {
+                                void navigator.clipboard?.writeText(m.content).then(() => {
+                                  if (!mountedRef.current) return;
+                                  setCopiedUserMsgId(m.id);
+                                  if (copyUserTimerRef.current !== null) {
+                                    window.clearTimeout(copyUserTimerRef.current);
+                                  }
+                                  copyUserTimerRef.current = window.setTimeout(() => {
+                                    copyUserTimerRef.current = null;
+                                    if (mountedRef.current) setCopiedUserMsgId(null);
+                                  }, 1400);
+                                });
+                              }}
+                            >
+                              {copiedUserMsgId === m.id ? <Check size={14} /> : <Copy size={14} />}
+                            </button>
+                          )}
+                          {!isStreaming && onForkFromMessage && (
+                            <button
+                              type="button"
+                              className="msg-icon-action"
+                              title={t("ah.timeline.forkTitle")}
+                              aria-label={t("ah.timeline.forkAria")}
+                              onClick={() => onForkFromMessage(m.id)}
+                            >
+                              <GitFork size={14} />
+                            </button>
+                          )}
+                          {!isStreaming && (
+                            <button
+                              type="button"
+                              className="msg-icon-action"
+                              title={t("ah.editAndResend")}
+                              aria-label={t("ah.timeline.editResendAria")}
+                              onClick={() => {
+                                setEditingUserMsgId(m.id);
+                                setEditingUserMsgText(m.content);
+                              }}
+                            >
+                              <Pencil size={14} />
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </>
                   )}
                   {/* The optimistic row has no host verdict. Wait until the saved row or the first output. */}
@@ -696,83 +750,21 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                   ) : null}
                 </div>
               ) : (
-                <div
-                  className="msg-row"
+                <HistoricalAssistantRow
                   key={m.id}
-                  data-message-id={m.id}
-                  data-search-target={effectiveSearchTargetId === m.id || undefined}
-                  tabIndex={-1}
-                >
-                  <MessageTimeline
-                    blocks={getRenderableBlocks(m)}
-                    quotable={
-                      m.role === "assistant" && m.sessionId === activeSession?.id
-                        ? { sessionId: m.sessionId, messageId: m.id, title: getProviderLabel(m.providerId) }
-                        : undefined
-                    }
-                    surface={
-                      m.role === "assistant" && m.sessionId === activeSession?.id
-                        ? { ...props.surface, messageId: m.id, sessionId: m.sessionId }
-                        : undefined
-                    }
-                    providerLabel={
-                      m.role === "system" ? t("ah.timeline.contextSummary") : getProviderLabel(m.providerId)
-                    }
-                    createdAt={m.createdAt}
-                    isLatest={idx === lastAssistantIdx && !activeLiveTurn}
-                    projectRoot={activeProject?.path ?? null}
-                    onOpenLocalFile={onOpenLocalFile}
-                    onOpenWebUrl={onOpenWebUrl}
-                    onOpenInSpace={onOpenInSpace}
-                    onPreviewArtifact={onPreviewArtifact}
-                    onPreviewImage={onPreviewMessageImage}
-                    onForkFromMessage={
-                      !isStreaming && onForkFromMessage ? () => onForkFromMessage(m.id) : undefined
-                    }
-                    onRegenerate={
-                      !isStreaming && m.role === "assistant" ? () => onRegenerate(m.id) : undefined
-                    }
-                    retryModelSlot={
-                      !isStreaming && m.role === "assistant" && activeSession && onRetryWithModel ? (
-                        <ModelRetryMenu
-                          sessionId={activeSession.id}
-                          messageId={m.id}
-                          currentProviderId={m.providerId ?? activeSession.providerId}
-                          currentModelId={activeSession.modelId}
-                          disabled={isStreaming}
-                          onRetryWithModel={onRetryWithModel}
-                        />
-                      ) : undefined
-                    }
-                    onExportToSpace={
-                      !isStreaming && m.role === "assistant" ? () => onExportMessageToSpace(m.id) : undefined
-                    }
-                    onDistillToLoom={
-                      loomEnabled && !isStreaming && m.role === "assistant"
-                        ? () =>
-                            onDistillToLoom(
-                              m.content,
-                              activeSession?.title
-                                ? formatSessionTitle(activeSession.title, locale)
-                                : t("ah.timeline.chatReply")
-                            )
-                        : undefined
-                    }
-                    onOpenLoomDoc={onOpenLoomDoc}
-                    onCreateTodo={
-                      !isStreaming && m.role === "assistant" && onCreateTodoFromMessage
-                        ? (domainScope) =>
-                            onCreateTodoFromMessage(
-                              m.content,
-                              activeSession?.title
-                                ? formatSessionTitle(activeSession.title, locale)
-                                : t("ah.timeline.chatReply"),
-                              domainScope
-                            )
-                        : undefined
-                    }
-                  />
-                </div>
+                  message={m}
+                  isSearchTarget={effectiveSearchTargetId === m.id}
+                  isLatest={idx === lastAssistantIdx && !activeLiveTurn}
+                  isStreaming={isStreaming}
+                  activeSession={activeSession}
+                  projectRoot={activeProject?.path ?? null}
+                  providerLabel={
+                    m.role === "system" ? t("ah.timeline.contextSummary") : getProviderLabel(m.providerId)
+                  }
+                  loomEnabled={loomEnabled}
+                  surfaceBase={props.surface}
+                  handlersRef={handlersRef}
+                />
               );
             })}
             {after > 0 && <div aria-hidden="true" style={{ height: after }} />}
@@ -811,8 +803,12 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                     ]
                   : activeLiveTurn.blocks;
                 return (
-                  <div className="msg-row">
+                  <div
+                    className="msg-row"
+                    key={`live:${activeSession?.id ?? "none"}:${activeLiveTurn.startedAt}`}
+                  >
                     <MessageTimeline
+                      key={`live-tl:${activeSession?.id ?? "none"}:${activeLiveTurn.startedAt}`}
                       blocks={liveBlocks}
                       surface={{}}
                       providerLabel={getProviderLabel(activeLiveTurn.providerId)}
@@ -868,7 +864,11 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
 
             {actionCardsSlot}
 
-            {errorText && <div className="error-banner">{errorText}</div>}
+            {errorText && (
+              <div className="error-banner" role="alert">
+                {errorText}
+              </div>
+            )}
             <div ref={chatEndRef} />
           </div>
         </div>

@@ -8,6 +8,7 @@ import {
 } from "@veloom/shared/AttachmentTypes.js";
 import { getActiveLocale, type I18nKey } from "@veloom/shared/I18n.js";
 import { isImageMediaExt } from "@veloom/shared/MediaPortals.js";
+import { sameWorkspacePath, toPosixSlashes } from "@veloom/shared/WorkspacePath.js";
 import {
   BarChart3,
   Check,
@@ -254,13 +255,18 @@ export function WorkspaceAttachmentPicker({
   }, [files, category, query, t]);
 
   const isSelected = (file: FileEntry): boolean => {
+    const relPosix = toPosixSlashes(file.relativePath);
     if (mode === "manage") {
       return mountedItems.some(
         (m) =>
-          m.target === file.relativePath || (m.absPath && m.absPath === file.path) || m.target === file.path
+          toPosixSlashes(m.target) === relPosix ||
+          (m.absPath && sameWorkspacePath(m.absPath, file.path)) ||
+          sameWorkspacePath(m.target, file.path)
       );
     }
-    return draftSelection.some((s) => s.target === file.relativePath || s.absPath === file.path);
+    return draftSelection.some(
+      (s) => toPosixSlashes(s.target) === relPosix || sameWorkspacePath(s.absPath, file.path)
+    );
   };
 
   function handleRowClick(file: FileEntry) {
@@ -493,8 +499,9 @@ export function WorkspaceAttachmentPicker({
                     ) : (
                       filteredFiles.map((file) => {
                         const selected = isSelected(file);
-                        const folderPart = file.relativePath.includes("/")
-                          ? file.relativePath.slice(0, file.relativePath.lastIndexOf("/"))
+                        const relPosix = toPosixSlashes(file.relativePath);
+                        const folderPart = relPosix.includes("/")
+                          ? relPosix.slice(0, relPosix.lastIndexOf("/"))
                           : t("sf.picker.projectRoot");
                         const sizeText = formatSize(file.size);
                         const kindBadge = localizeAttachmentKindLabel(file.name, t);
@@ -527,7 +534,11 @@ export function WorkspaceAttachmentPicker({
                 <div className="mm-ref-empty">{t("sf.picker.noProjectBound")}</div>
               )}
 
-              {errorText && <div className="mm-modal-error">{errorText}</div>}
+              {errorText && (
+                <div className="mm-modal-error" role="alert">
+                  {errorText}
+                </div>
+              )}
             </div>
           </DialogBody>
 

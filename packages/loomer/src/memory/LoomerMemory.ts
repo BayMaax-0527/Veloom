@@ -794,16 +794,46 @@ export function createLoomerMemory(config: LoomerMemoryConfig = {}): LoomerMemor
             scopeLedger.markOriginalShown(`O${originals.length + 1}`, originals.length, orig, orig.raw_text);
             originals.push(orig);
           }
+          const activeFacts: FactRow[] = [];
+          const factRows = db.driver
+            .prepare(
+              "SELECT * FROM narrative_facts WHERE domain=? AND recorded_until IS NULL ORDER BY created_at DESC LIMIT 128"
+            )
+            .all<FactRow>(ns);
+          const factRefById = new Map<string, string>();
+          for (const fact of factRows) {
+            if (
+              !isVisible(db.driver, fact.citations_json, {
+                domain: ns,
+                external: effectiveExternal,
+              })
+            ) {
+              continue;
+            }
+            const ref = `F${activeFacts.length + 1}`;
+            factRefById.set(fact.fact_id, ref);
+            scopeLedger.markFactShown(ref, activeFacts.length, fact);
+            activeFacts.push(fact);
+          }
+          const normalizedOps = parsed.memoryOps.map((op) => ({
+            ...op,
+            previousFactId:
+              op.previousFactId && !/^F\d+$/.test(op.previousFactId)
+                ? (factRefById.get(op.previousFactId) ?? op.previousFactId)
+                : op.previousFactId,
+          }));
           const ctx: MemoryExtractContext = {
             namespace: ns,
             now: currentNow,
             originals,
-            facts: [],
+            facts: activeFacts,
+            shownOriginals: originals.length,
+            shownFacts: activeFacts.length,
             evidenceScope: scopeLedger,
             locale,
             domainPreset,
           };
-          const commit = db.tx(() => commitMemoryOps(db, ctx, parsed.memoryOps));
+          const commit = db.tx(() => commitMemoryOps(db, ctx, normalizedOps));
           return { ok: true, ...commit };
         },
       },

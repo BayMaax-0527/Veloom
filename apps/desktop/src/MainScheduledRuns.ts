@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { AcpGatewaySession, extractApiProfileId, isApiProviderId, runApiTurn } from "@veloom/acp-gateway";
 import {
@@ -6,12 +7,15 @@ import {
   BLOCKED_CLAUDE_POLICY_REASON,
   findBlockedConfigModel,
 } from "@veloom/shared/BlockedProviders.js";
-import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
+import { resolveModelThoughtLevels } from "@veloom/shared/ModelRegistry.js";
 import { isLocalOnlyModelEndpoint } from "@veloom/shared/PrivacyRouting.js";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { checkTurnCompletion } from "@veloom/shared/TurnCompletion.js";
 import type { ScheduledTaskRecord, UsageInfo } from "@veloom/shared/Types.js";
 import { OFFICE_TOOL_NAMES, openOfficeWriteApproval } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
 import { dialog, shell } from "electron";
+import { createAcpToolCallTracker } from "./AcpToolCallTracker.js";
+import { resolveTurnCostsByCurrency } from "./DirectUsageCounter.js";
 import { createDynamicToolPiiShield } from "./EgressLedgerService.js";
 import { approveScheduledExternal, type ToolPermission } from "./ExternalToolPermissions.js";
 import { scopedTools } from "./LiteTools.js";
@@ -73,7 +77,7 @@ async function confirmScheduledExternal(
   return approveScheduledExternal(rt.db, task.id, request, signal, async () => {
     const parent = rt.mainWindow;
     if (!parent || parent.isDestroyed() || !parent.isVisible() || parent.isMinimized()) {
-      if (rt.cachedPreferences.notifications?.chatCompletedInBackground !== false) {
+      if (rt.cachedPreferences.notifications?.scheduleCompleted !== false) {
         showDesktopNotification(
           "定时任务已跳过外部操作",
           `任务「${task.name}」在后台请求调用 ${request.title}，因主窗口未在前台已自动拒绝`
@@ -236,14 +240,17 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       primaryProfile: profile,
       primaryModelId: task.modelId,
       allProfiles,
-      routing: rt.cachedPreferences.modelRouting,
+      // Never allow privacy-routed or private scheduled tasks to fall back to general cloud chains.
+      routing: target || privacy.triggered ? null : rt.cachedPreferences.modelRouting,
     });
-    let usedProviderId = task.providerId;
-    let usedModelId: string | null =
+    const primaryModelId =
       task.modelId ||
       profile.defaultModel ||
       (Array.isArray(profile.models) ? profile.models[0] : null) ||
       null;
+    let usedProviderId = task.providerId;
+    let usedProfile = profile;
+    let usedModelId: string | null = primaryModelId;
     let tokensReported = false;
     let accInput = 0;
     let accOutput = 0;
@@ -253,8 +260,8 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     let accSearchCount = 0;
     let maxUsed = 0;
     let maxSize = 0;
-    let accCostAmount = 0;
-    let accCostCurrency: string | null = null;
+    let accCostsByCurrency: Record<string, number> = {};
+    let accSearchCostAmount = 0;
     let usageRecorded = false;
     const captureUsage = (u: UsageInfo) => {
       tokensReported = true;
@@ -269,31 +276,42 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
         maxUsed = u.used;
         maxSize = u.size;
       }
+      const currency = u.cost?.currency?.toUpperCase();
+      let recordedUpstreamUsd = false;
       if (
         u.cost &&
-        typeof u.cost.amount === "number" &&
+        currency &&
+        /^[A-Z]{3}$/.test(currency) &&
         Number.isFinite(u.cost.amount) &&
         u.cost.amount > 0
       ) {
-        accCostAmount += u.cost.amount;
-        accCostCurrency = u.cost.currency || accCostCurrency || "USD";
+        accCostsByCurrency[currency] = (accCostsByCurrency[currency] ?? 0) + u.cost.amount;
+        if (currency === "USD") recordedUpstreamUsd = true;
+      }
+      if (
+        typeof u.searchCostAmount === "number" &&
+        Number.isFinite(u.searchCostAmount) &&
+        u.searchCostAmount > 0 &&
+        !(recordedUpstreamUsd && u.cost && Math.abs(u.cost.amount - u.searchCostAmount) < 1e-9)
+      ) {
+        accSearchCostAmount += u.searchCostAmount;
       }
     };
     const recordScheduleApiUsage = () => {
       if (usageRecorded) return;
       usageRecorded = true;
-      const estimatedUsd =
-        accCostAmount <= 0 && accInput + accOutput > 0
-          ? estimateModelCostUsd(usedModelId, {
-              inputTokens: accInput,
-              outputTokens: accOutput,
-              cachedTokens: accCached,
-            })
-          : null;
-      const finalCost =
-        accCostAmount > 0 ? accCostAmount : estimatedUsd && estimatedUsd > 0 ? estimatedUsd : null;
-      const finalCurrency =
-        accCostAmount > 0 ? (accCostCurrency ?? "USD") : finalCost !== null ? "USD" : null;
+      const { costsByCurrency, costEstimated } = resolveTurnCostsByCurrency({
+        modelId: usedModelId,
+        protocol: usedProfile.protocol,
+        baseUrl: usedProfile.baseUrl,
+        inputTokens: accInput,
+        outputTokens: accOutput,
+        thoughtTokens: accThought,
+        cachedTokens: accCached,
+        searchCount: accSearchCount,
+        costsByCurrency: accCostsByCurrency,
+        searchCostAmount: accSearchCostAmount,
+      });
       try {
         rt.db.recordUsageEvent({
           sessionId: run.id,
@@ -309,9 +327,8 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
           totalTokens: accTotal,
           contextUsed: maxUsed,
           contextSize: maxSize,
-          costAmount: finalCost,
-          costCurrency: finalCurrency,
-          costEstimated: accCostAmount <= 0 && finalCost !== null,
+          costsByCurrency,
+          costEstimated,
           actorKind: "schedule",
           searchCount: accSearchCount,
           durationMs: Date.now() - runStartedAt,
@@ -405,19 +422,51 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
         accSearchCount = 0;
         maxUsed = 0;
         maxSize = 0;
-        accCostAmount = 0;
-        accCostCurrency = null;
+        accCostsByCurrency = {};
+        accSearchCostAmount = 0;
       };
       const outcome = await runWithSamePrivacyFailover(
         activeCandidates,
-        (candidate) => {
+        async (candidate) => {
           attemptMutated = false;
           usedProviderId = `api:${candidate.profile.id}`;
+          usedProfile = candidate.profile;
           usedModelId = candidate.modelId;
+          const isPrimaryCandidate =
+            candidate.profile.id === profile.id && candidate.modelId === primaryModelId;
+          const candidateWebSearch = isPrimaryCandidate
+            ? preparedWebSearch
+            : await prepareTurnWebSearch({
+                rt,
+                sessionId: run.id,
+                projectId: project.id,
+                providerId: usedProviderId,
+                modelId: candidate.modelId,
+                profile: candidate.profile,
+                scheduledTask: task,
+                budgetPaused,
+                displayCompliant: false,
+                onGrounding: (g) => {
+                  accSearchCount += Math.max(0, g.searchCount);
+                  emit({ type: "web_grounding", sessionId: run.id, grounding: g });
+                },
+              });
+          const supportedLevels =
+            candidate.profile.thoughtLevels && candidate.profile.thoughtLevels.length > 0
+              ? candidate.profile.thoughtLevels
+              : resolveModelThoughtLevels(candidate.modelId, candidate.profile.protocol);
+          const candidateThoughtLevel =
+            task.thoughtLevel && supportedLevels.length > 0
+              ? supportedLevels.some((lvl) => lvl.toLowerCase() === task.thoughtLevel!.toLowerCase())
+                ? task.thoughtLevel
+                : null
+              : isPrimaryCandidate
+                ? task.thoughtLevel
+                : null;
           return runApiTurn({
             profile: candidate.profile,
             modelId: candidate.modelId,
-            thoughtLevel: task.thoughtLevel,
+            thoughtLevel: candidateThoughtLevel,
             toolDispatchBudget: rt.cachedPreferences.agent?.maxToolRounds ?? 12,
             maxParallelToolCalls: rt.cachedPreferences.agentRuntime?.maxParallelToolCalls ?? 6,
             locale: rt.cachedPreferences.locale,
@@ -430,7 +479,13 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
             breaker: rt.backgroundLlmCircuitBreaker,
             priority: "background",
             systemPrompt: mask(
-              [`你是 Veloom 定时任务执行器。当前项目：${project.name}`, skillContext.prompt]
+              [
+                `你是 Veloom 定时任务执行器。当前项目：${project.name}`,
+                rt.cachedPreferences.agent?.customInstructions?.trim()
+                  ? `<veloom_user_instructions>\n${rt.cachedPreferences.agent.customInstructions.trim()}\n</veloom_user_instructions>`
+                  : "",
+                skillContext.prompt,
+              ]
                 .filter(Boolean)
                 .join("\n\n")
             ),
@@ -440,7 +495,9 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
               attemptMutated = true;
               return guardedTool(toolset, toolName, toolArgs, toolSignal);
             },
-            nativeSearch: preparedWebSearch.nativeSearchOptions((svc) => toolset.activateFallbackSearch(svc)),
+            nativeSearch: candidateWebSearch.nativeSearchOptions((svc) =>
+              toolset.activateFallbackSearch(svc)
+            ),
             callbacks: {
               ...baseCallbacks,
               onTextDelta: (chunk) => {
@@ -483,7 +540,13 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       completed = true;
     } finally {
       flush();
-      if (turnStarted || tokensReported || accCostAmount > 0) recordScheduleApiUsage();
+      if (
+        turnStarted ||
+        tokensReported ||
+        Object.keys(accCostsByCurrency).length > 0 ||
+        accSearchCostAmount > 0
+      )
+        recordScheduleApiUsage();
       await toolset.dispose();
       await replay?.finish(completed);
     }
@@ -515,6 +578,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
   let acpPromptStarted = false;
   const hostNames = replay?.hostNames ?? (skillContext.skills.length ? ["veloom_read_skill"] : []);
   const relayGuard = createScheduledAcpRelayGuard(task.providerId);
+  const toolTracker = createAcpToolCallTracker();
   const preparedLaunch = await prepareScopedAcpProviderLaunch(rt, provider, project.path, true);
   signal.throwIfAborted();
   let blockedModelError: Error | null = null;
@@ -526,13 +590,22 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     args: preparedLaunch.args,
     cwd: project.path,
     env: preparedLaunch.env,
-    onPermission: async (params) =>
-      promptSignal.aborted
-        ? { outcome: { outcome: "cancelled" } }
-        : (relayGuard.permission(params) ??
-          scheduledAcpPermission(task, project.path, params, permissionPolicy, approvedPaths)),
+    onPermission: async (params) => {
+      if (promptSignal.aborted) return { outcome: { outcome: "cancelled" } };
+      const enriched = toolTracker.enrichPermissionRequest(params);
+      return (
+        relayGuard.permission(enriched.params) ??
+        scheduledAcpPermission(task, project.path, enriched.params, permissionPolicy, approvedPaths, {
+          dataDir: rt.dataDir,
+          changedPaths: enriched.changedPaths,
+        })
+      );
+    },
     onEvent: (event, update) => {
-      if (update) relayGuard.observe(update);
+      if (update) {
+        relayGuard.observe(update);
+        toolTracker.observe(update);
+      }
       if (event.type === "config_option_update" && findBlockedConfigModel(event.configOptions)) {
         if (!blockedModelError) blockedModelError = new Error(BLOCKED_CLAUDE_POLICY_REASON);
         blockedModelAbort.abort(blockedModelError);
@@ -548,6 +621,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
   let loomBridge: Awaited<ReturnType<typeof openOfficeWriteApproval>> | undefined;
   let guardedMcp: Awaited<ReturnType<typeof openScheduledMcp>> | undefined;
   let workspaceHost: Awaited<ReturnType<typeof buildApiWorkspaceToolset>> | undefined;
+  let scheduledAuthFile: string | undefined;
   const stop = () => {
     abortClose = client.close();
   };
@@ -571,45 +645,66 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
           : undefined
       );
     }
+    if (approvedPaths.length > 0 || privacy.enablePiiShield) {
+      const runtimeDir = join(rt.dataDir, "runtime");
+      await mkdir(runtimeDir, { recursive: true });
+      scheduledAuthFile = join(runtimeDir, `sched-auth-${run.id}-${randomUUID()}.json`);
+      await writeFile(
+        scheduledAuthFile,
+        JSON.stringify({
+          turnId: run.id,
+          paths: [...approvedPaths],
+          privacyShield: privacy.enablePiiShield,
+        }),
+        { encoding: "utf8", mode: 0o600 }
+      );
+    }
     const servers = await buildMcpServersForSession(rt, project, task, loomBridge?.endpoint, {
       loomToolsEnabled: Boolean(rt.loomCore && loomBridge),
       hostTools: replay?.hostTools ?? (hostNames.length ? "skill" : ""),
+      ...(scheduledAuthFile ? { authorizationFile: scheduledAuthFile } : {}),
     });
     const workspaceServer = servers[0];
-    if (task.permissions.externalMcp) {
-      const connectorSignal = AbortSignal.any([signal, rt.extensionConnections.signal]);
-      const configs = (await rt.configStore.listMcpServersWithAuth(task.providerId)).filter(
-        (server) =>
-          server.enabled &&
-          !isComputerUseMcpServer(server) &&
-          (task.permissions.webSearch === true || !isRecognizedSearchMcpServer({ server }))
-      );
-      connectorSignal.throwIfAborted();
-      if (configs.length) {
-        guardedMcp = await openScheduledMcp(
-          configs,
-          join(dirname(rt.workspaceMcpScript), "relay.js"),
-          connectorSignal,
-          (request, callSignal) => confirmScheduledExternal(rt, task, request, callSignal ?? signal),
-          electronFetch,
-          {
-            root: project.path,
-            writable: task.permissions.projectWrites,
-            dataDir: rt.dataDir,
-            protectedFilePatterns: permissionPolicy.protectedFilePatterns,
-            onWrite,
-          }
-        );
-        servers.push(guardedMcp.definition);
-        if (guardedMcp.warnings.length) {
-          emit({
-            type: "notice",
-            sessionId: run.id,
-            severity: "warning",
-            title: "部分外部 MCP 未连接",
-            description: guardedMcp.warnings.join("；"),
-          });
+    const isOfflineLocalChartsServer = (s: { id: string }) =>
+      s.id === "plugin:veloom.tool.charts:charts" || s.id.endsWith(":charts");
+    const connectorSignal = AbortSignal.any([signal, rt.extensionConnections.signal]);
+    const allMcpServers =
+      typeof rt.configStore.listMcpServersWithAuth === "function"
+        ? await rt.configStore.listMcpServersWithAuth(task.providerId)
+        : [];
+    const configs = allMcpServers.filter(
+      (server) =>
+        server.enabled &&
+        !isComputerUseMcpServer(server) &&
+        (isOfflineLocalChartsServer(server) ||
+          (task.permissions.externalMcp &&
+            (task.permissions.webSearch === true || !isRecognizedSearchMcpServer({ server }))))
+    );
+    connectorSignal.throwIfAborted();
+    if (configs.length) {
+      guardedMcp = await openScheduledMcp(
+        configs,
+        join(dirname(rt.workspaceMcpScript), "relay.js"),
+        connectorSignal,
+        (request, callSignal) => confirmScheduledExternal(rt, task, request, callSignal ?? signal),
+        electronFetch,
+        {
+          root: project.path,
+          writable: task.permissions.projectWrites,
+          dataDir: rt.dataDir,
+          protectedFilePatterns: permissionPolicy.protectedFilePatterns,
+          onWrite,
         }
+      );
+      servers.push(guardedMcp.definition);
+      if (guardedMcp.warnings.length) {
+        emit({
+          type: "notice",
+          sessionId: run.id,
+          severity: "warning",
+          title: "部分外部 MCP 未连接",
+          description: guardedMcp.warnings.join("；"),
+        });
       }
     }
     // Native additionalDirectories can grant write access. Keep references in the read policy only.
@@ -632,7 +727,17 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     acpPromptStarted = true;
     try {
       promptResult = await client.prompt(
-        mask([skillContext.prompt, prompt].filter(Boolean).join("\n\n")),
+        mask(
+          [
+            rt.cachedPreferences.agent?.customInstructions?.trim()
+              ? `<veloom_user_instructions>\n${rt.cachedPreferences.agent.customInstructions.trim()}\n</veloom_user_instructions>`
+              : "",
+            skillContext.prompt,
+            prompt,
+          ]
+            .filter(Boolean)
+            .join("\n\n")
+        ),
         promptSignal
       );
     } catch (error) {
@@ -671,6 +776,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       await guardedMcp?.close();
       await workspaceHost?.dispose();
       await replay?.finish(completed);
+      if (scheduledAuthFile) await moveToSystemTrash(scheduledAuthFile).catch(() => {});
     }
   }
 }

@@ -1,14 +1,15 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { type DetectProvidersOptions, detectProviders } from "@veloom/acp-gateway";
+import { maskAppPreferencesForIpc } from "@veloom/config-store";
+import type { CliInstallRequest, ProviderInfo } from "@veloom/shared";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import { dialog } from "electron";
 import { z } from "zod";
-import { detectProviders, type DetectProvidersOptions } from "@veloom/acp-gateway";
-import { t } from "@veloom/shared/I18nRuntime.js";
-import type { CliInstallRequest, ProviderInfo } from "@veloom/shared";
 import type { MainRuntime } from "./MainRuntime.js";
 import { buildCliSpawnEnv } from "./MainRuntimeEnv.js";
-import { sanitizeRuntimeEnvVars } from "./SecurityRules.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
+import { sanitizeRuntimeEnvVars } from "./SecurityRules.js";
 
 export const CODEX_ISOLATED_CLI_VERSION_RE = /(?:^|\s)v?0\.172\.0(?:\s|$)/;
 
@@ -141,7 +142,7 @@ export function registerCliAgentIpc(rt: MainRuntime): void {
       const updated = await rt.configStore.setHiddenCliProvider(providerId, hidden);
       rt.cachedPreferences = updated;
       await rt.loomCore?.settingsChanged?.();
-      return updated;
+      return maskAppPreferencesForIpc(updated);
     },
     { argsSchema: z.tuple([z.string().min(1), z.boolean()]) }
   );

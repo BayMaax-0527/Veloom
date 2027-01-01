@@ -25,8 +25,10 @@ import {
 } from "@veloom/shared";
 import type { AppNavTab } from "../app/AppTypes.js";
 import { useT } from "../app/UseLocale.js";
+import { confirmAction } from "./ConfirmDialog.js";
 import { ConversationSidebarDialogs } from "./ConversationSidebarDialogs.js";
 import { LoomiNavIcon } from "./LoomiNavIcon.js";
+import { formatAcceleratorLabel } from "./LoomiShortcut.js";
 import { SidebarUsagePopover } from "./SidebarUsagePopover.js";
 import { UnifiedSidebarGroupMenu, UnifiedSidebarOrgMenu } from "./UnifiedSidebarOrgMenu.js";
 import { buildSidebarSections } from "./UnifiedSidebarSections.js";
@@ -208,7 +210,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
           type="button"
           className="vl-sidebar-nav-item"
           aria-current={navTab === "loom" || navTab === "todo" ? "page" : undefined}
-          title={`${loomiName} (⌘2)`}
+          title={`${loomiName} (${formatAcceleratorLabel("CommandOrControl+2")})`}
           onClick={() => onSelectNavTab("loom")}
         >
           <LoomiNavIcon appearance={loomiAppearance} size={16} strokeWidth={1.75} />
@@ -231,7 +233,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
           type="button"
           className="vl-sidebar-nav-item"
           aria-current={navTab === "space" ? "page" : undefined}
-          title={`${t("nav.space")} (⌘3)`}
+          title={`${t("nav.space")} (${formatAcceleratorLabel("CommandOrControl+3")})`}
           onClick={() => onSelectNavTab("space")}
         >
           <Folder size={16} strokeWidth={1.75} />
@@ -242,7 +244,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
           type="button"
           className="vl-sidebar-nav-item"
           aria-current={navTab === "schedules" ? "page" : undefined}
-          title={`${t("nav.schedules")} (⌘4)`}
+          title={`${t("nav.schedules")} (${formatAcceleratorLabel("CommandOrControl+4")})`}
           onClick={() => onSelectNavTab("schedules")}
         >
           <Clock size={16} strokeWidth={1.75} />
@@ -253,7 +255,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
           type="button"
           className="vl-sidebar-nav-item"
           aria-current={navTab === "plugins" ? "page" : undefined}
-          title={`${t("nav.plugins")} (⌘5)`}
+          title={`${t("nav.plugins")} (${formatAcceleratorLabel("CommandOrControl+5")})`}
           onClick={() => onSelectNavTab("plugins")}
         >
           <Blocks size={16} strokeWidth={1.75} />
@@ -413,7 +415,14 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                       aria-label={t("sidebar.hideProjectAria", { name: proj.name })}
                       onClick={(e) => {
                         e.stopPropagation();
-                        props.onRemoveProject(proj.id);
+                        void confirmAction({
+                          title: t("sidebar.hideProjectConfirmTitle", { name: proj.name }),
+                          description: t("sidebar.hideProjectConfirmDesc"),
+                          confirmLabel: t("sidebar.hideProject"),
+                          tone: "danger",
+                        }).then((ok) => {
+                          if (ok) props.onRemoveProject(proj.id);
+                        });
                       }}
                     >
                       <X size={12} />
@@ -555,7 +564,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
           type="button"
           className="vl-sidebar-footer-main"
           aria-expanded={settingsOpen}
-          title={`${t("nav.settings")} (⌘,)`}
+          title={`${t("nav.settings")} (${formatAcceleratorLabel("CommandOrControl+,")})`}
           onClick={props.onOpenSettings}
         >
           <Settings size={15} strokeWidth={1.75} />

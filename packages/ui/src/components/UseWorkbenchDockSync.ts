@@ -135,20 +135,35 @@ export async function consumeTabTransferSnapshot(tabId: string): Promise<Workben
   }
 }
 
+const REAL_SCROLLABLE_SELECTOR =
+  ".cm-scroller, .mde-preview, .mde-textarea, .mdxeditor-root-contenteditable, .word-scroll, .pdf-scroll, .dp-scroll, [data-scroll-host='true']";
+
 function findScrollableHost(root: HTMLElement | null): HTMLElement | null {
   if (!root) return null;
-  return (
-    root.querySelector<HTMLElement>(
-      ".cm-scroller, .mde-body, .office-body, .pdf-body, .dp-body, .file-preview-body"
-    ) ?? root
-  );
+  const matched = root.querySelectorAll<HTMLElement>(REAL_SCROLLABLE_SELECTOR);
+  for (const el of matched) {
+    if (el.scrollHeight > el.clientHeight) return el;
+  }
+  if (matched[0]) return matched[0];
+  const candidates = root.querySelectorAll<HTMLElement>("div, section, article, main, textarea");
+  for (const el of candidates) {
+    if (el.scrollHeight > el.clientHeight + 2) {
+      const overflowY =
+        typeof window !== "undefined" && typeof window.getComputedStyle === "function"
+          ? window.getComputedStyle(el).overflowY
+          : "";
+      if (overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay") return el;
+    }
+  }
+  return root;
 }
 
 export function usePreviewTransferSync(
   entry: FileEntry,
   rootRef: RefObject<HTMLElement | null>,
   mode?: MarkdownEditorMode,
-  onRestoreMode?: (mode: MarkdownEditorMode) => void
+  onRestoreMode?: (mode: MarkdownEditorMode) => void,
+  loading = false
 ): void {
   const tabId = `preview:${entry.path}`;
   const filePath = entry.path;
@@ -161,6 +176,7 @@ export function usePreviewTransferSync(
   modeRef.current = mode;
   const onRestoreModeRef = useRef(onRestoreMode);
   onRestoreModeRef.current = onRestoreMode;
+  const consumedForTabRef = useRef<string | null>(null);
 
   useEffect(() => {
     return registerTabTransferCollector(tabId, () => {
@@ -177,6 +193,9 @@ export function usePreviewTransferSync(
   }, [tabId, filePath, kind, rootRef]);
 
   useEffect(() => {
+    if (loading) return;
+    if (consumedForTabRef.current === tabId) return;
+    consumedForTabRef.current = tabId;
     let active = true;
     void consumeTabTransferSnapshot(tabId).then((snapshot) => {
       if (!active || !snapshot) return;
@@ -200,7 +219,7 @@ export function usePreviewTransferSync(
     return () => {
       active = false;
     };
-  }, [tabId, rootRef]);
+  }, [tabId, rootRef, loading]);
 }
 
 export async function captureTransferSnapshotsForTabs(

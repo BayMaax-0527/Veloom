@@ -10,18 +10,21 @@ import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { type DraftEditMode, useEditorDraft } from "./EditorDrafts.js";
 import type { ToolbarActionItem } from "./EditorTools.js";
 import { useFloatingToast } from "./FloatingToast.js";
-import { canIngestDocToLoomi, runIngestMarkdownToLoomi } from "./MediaTranscribeActions.js";
 import { MarkdownEditorSurface } from "./MarkdownEditorSurface.js";
+import { canIngestDocToLoomi, runIngestMarkdownToLoomi } from "./MediaTranscribeActions.js";
 import {
   type MarkdownDocAudioBarHandle,
   MarkdownDocAudioOverlay,
   type MarkdownDocAudioPlayerState,
 } from "./markdown/MarkdownDocAudioBar.js";
 import {
+  countLinesFast,
   estimateReadingMinutes,
   extractHeadings,
   formatPickedAttachmentsAsMarkdown,
+  LARGE_MARKDOWN_FILE_CHARS,
   type MarkdownEditorMode,
+  pushUndoSnapshot,
   resolveMode,
 } from "./markdown/MarkdownEditorHelpers.js";
 import {
@@ -152,9 +155,17 @@ function MarkdownEditorDocument({
   const effectiveDocumentTitle = documentTitle ?? t("cc.mdEditor.untitledDoc");
   const effectiveBackLabel = backLabel ?? t("cc.mdEditor.backToFiles");
   const effectivePlaceholder = placeholder ?? t("cc.mdEditor.placeholder");
-  const [requestedMode, setMode] = useState<MarkdownEditorMode>(() =>
-    resolveMode(managed?.dirty ? "edit" : initialMode, isMarkdown)
-  );
+  const [requestedMode, setMode] = useState<MarkdownEditorMode>(() => {
+    const resolved = resolveMode(managed?.dirty ? "edit" : initialMode, isMarkdown);
+    if (
+      isMarkdown &&
+      value.length > LARGE_MARKDOWN_FILE_CHARS &&
+      (resolved === "rich" || resolved === "split")
+    ) {
+      return "edit";
+    }
+    return resolved;
+  });
   const [draft, setDraft] = useState(value);
   const [past, setPast] = useState<string[]>([]);
   const [future, setFuture] = useState<string[]>([]);
@@ -200,6 +211,17 @@ function MarkdownEditorDocument({
   const fileImageInputRef = useRef<HTMLInputElement | null>(null);
   const editorRootRef = useRef<HTMLDivElement | null>(null);
   const lastPushAtRef = useRef<number>(0);
+  const copyTimerRef = useRef<number | null>(null);
+  const rebaseRevisionBaseRef = useRef<((transform: (base: string) => string) => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   usePreviewReadingPosition(previewRef, managed?.id ?? documentFilePath, compact, mode);
 
@@ -221,6 +243,7 @@ function MarkdownEditorDocument({
     source.current = value;
     if (!previouslyClean && currentDraft.current !== value) return;
     currentDraft.current = value;
+    rebaseRevisionBaseRef.current?.(() => value);
     setDraft(value);
     setPast([]);
     setFuture([]);
@@ -228,7 +251,16 @@ function MarkdownEditorDocument({
   }, [value, isManaged]);
 
   useEffect(() => {
-    if (!isManaged) setMode(resolveMode(initialMode, isMarkdown));
+    if (!isManaged) {
+      const resolved = resolveMode(initialMode, isMarkdown);
+      setMode(
+        isMarkdown &&
+          currentDraft.current.length > LARGE_MARKDOWN_FILE_CHARS &&
+          (resolved === "rich" || resolved === "split")
+          ? "edit"
+          : resolved
+      );
+    }
   }, [initialMode, isMarkdown, isManaged]);
 
   const dirty = managed?.dirty ?? draft !== value;
@@ -260,16 +292,17 @@ function MarkdownEditorDocument({
     () => (isMarkdown ? splitLeadingDocMetaPrefix(draft, separateFrontmatter) : { prefix: "", body: draft }),
     [draft, isMarkdown, separateFrontmatter]
   );
+  const isLargeMarkdown = isMarkdown && body.length > LARGE_MARKDOWN_FILE_CHARS;
   const headings = useMemo(
     () =>
-      isMarkdown
+      isMarkdown && (!isLargeMarkdown || showOutline)
         ? extractHeadings(body).map((h) => ({
             ...h,
             offset: h.offset + header.length,
             line: h.line + (header.match(/\n/g)?.length ?? 0),
           }))
         : [],
-    [body, header, isMarkdown]
+    [body, header, isMarkdown, isLargeMarkdown, showOutline]
   );
   const minHeadingLevel = useMemo(
     () => (headings.length > 0 ? Math.min(...headings.map((h) => h.level)) : 1),
@@ -290,7 +323,7 @@ function MarkdownEditorDocument({
       if (next === draft) return;
       const now = Date.now();
       if (forceHistory || now - lastPushAtRef.current > 700) {
-        setPast((p) => [...p.slice(-59), draft]);
+        setPast((p) => pushUndoSnapshot(p, draft));
         lastPushAtRef.current = now;
       }
       setFuture([]);
@@ -303,7 +336,7 @@ function MarkdownEditorDocument({
     if (past.length === 0) return;
     const prev = past[past.length - 1];
     setPast((p) => p.slice(0, -1));
-    setFuture((f) => [draft, ...f.slice(0, 59)]);
+    setFuture((f) => pushUndoSnapshot([...f].reverse(), draft).reverse());
     setLocalDraft(prev);
   }, [past, draft, setLocalDraft]);
 
@@ -311,7 +344,7 @@ function MarkdownEditorDocument({
     if (future.length === 0) return;
     const next = future[0];
     setFuture((f) => f.slice(1));
-    setPast((p) => [...p.slice(-59), draft]);
+    setPast((p) => pushUndoSnapshot(p, draft));
     setLocalDraft(next);
   }, [future, draft, setLocalDraft]);
 
@@ -342,7 +375,11 @@ function MarkdownEditorDocument({
     void navigator.clipboard?.writeText(draft).then(() => {
       setCopiedAll(true);
       flashToast(t("cc.mdEditor.copiedMarkdown"), 1800);
-      setTimeout(() => setCopiedAll(false), 1600);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedAll(false);
+      }, 1600);
     });
   }, [draft, flashToast, t]);
 
@@ -367,6 +404,7 @@ function MarkdownEditorDocument({
     acceptAllRevisions,
     rejectAllRevisions,
     confirmExitRevision,
+    rebaseRevisionBase,
     handleExport,
   } = useMarkdownRevisions({
     draft,
@@ -380,6 +418,7 @@ function MarkdownEditorDocument({
     commitChange,
     flashToast,
   });
+  rebaseRevisionBaseRef.current = rebaseRevisionBase;
 
   const sourceOps = useMarkdownSourceOps({
     draft,
@@ -509,8 +548,11 @@ function MarkdownEditorDocument({
     })();
   }, [dirty, documentFilePath, handleSave, ingestingToLoomi, projectId, projectRoot, t, toast]);
 
-  const lineCount = useMemo(() => (body ? body.split("\n").length : 0), [body]);
-  const readingMinutes = useMemo(() => estimateReadingMinutes(body), [body]);
+  const lineCount = useMemo(() => countLinesFast(body), [body]);
+  const readingMinutes = useMemo(
+    () => (isLargeMarkdown ? Math.max(1, Math.ceil(body.length / 1000)) : estimateReadingMinutes(body)),
+    [body, isLargeMarkdown]
+  );
 
   return (
     <div
@@ -567,6 +609,11 @@ function MarkdownEditorDocument({
         }
         onSetMode={async (nextMode) => {
           if (nextMode === "preview" && dirty && !managed?.manualSave && !(await handleSave())) return;
+          if (isLargeMarkdown && (nextMode === "rich" || nextMode === "split")) {
+            flashToast(t("mr.mdEditor.largeFileRichGuard"), 3200);
+            setMode("edit");
+            return;
+          }
           setMode(nextMode);
         }}
         onUndo={handleUndo}
@@ -672,7 +719,16 @@ function MarkdownEditorDocument({
               source.current = nextContent;
               currentDraft.current = nextContent;
               recovery.forget(nextContent);
-              setPast((p) => [...p.slice(-59), latestText]);
+              // Keep accepted AI draft out of Manual Revision Mode diffs so Revert All never undoes it.
+              rebaseRevisionBase((prevBase) => {
+                if (!aiDraft.originalText) return nextContent;
+                try {
+                  return applyTextReplacement(prevBase, aiDraft.originalText, aiDraft.replacement);
+                } catch {
+                  return prevBase === latestText ? nextContent : prevBase;
+                }
+              });
+              setPast((p) => pushUndoSnapshot(p, latestText));
               setFuture([]);
               setDraft(nextContent);
               flashToast(t("cc.mdEditor.acceptedAiDraft"));

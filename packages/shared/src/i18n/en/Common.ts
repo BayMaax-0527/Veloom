@@ -203,6 +203,9 @@ export const EN_COMMON = {
   "sidebar.newChatInProject": "New chat in “{name}”",
   "sidebar.hideProject": "Hide project from list",
   "sidebar.hideProjectAria": "Hide project {name}",
+  "sidebar.hideProjectConfirmTitle": "Remove project “{name}”?",
+  "sidebar.hideProjectConfirmDesc":
+    "This hides the project from the list and immediately stops active chats, disables its scheduled tasks, and closes related terminals and drafts.",
   "sidebar.groupActions": "Group actions",
   "sidebar.renameGroup": "Rename group",
   "sidebar.deleteGroup": "Delete group",

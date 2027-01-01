@@ -148,9 +148,10 @@ export function evaluateWinExternalSelectionProbe(
 }
 
 async function runDefaultWinPowerShell(script: string, timeoutMs: number): Promise<string> {
+  const encoded = Buffer.from(script, "utf16le").toString("base64");
   const { stdout } = await execFileAsync(
     "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script],
+    ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded],
     {
       timeout: timeoutMs,
       maxBuffer: 512 * 1024,

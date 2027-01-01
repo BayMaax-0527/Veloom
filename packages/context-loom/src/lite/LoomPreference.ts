@@ -4,8 +4,10 @@ import {
   extractDiffWindow,
   isNotificationPreference,
   isPreferenceStopped,
-  NOTIFICATION_DISMISS_STRIKE_THRESHOLD,
   type NotificationPreferenceTuple as LoomerNotificationTuple,
+  shouldDowngradeToDigest as loomerShouldDowngradeToDigest,
+  stopPreference as loomerStopPreference,
+  NOTIFICATION_DISMISS_STRIKE_THRESHOLD,
   normalizeFilePreferenceTarget,
   notificationScopeTarget,
   type PreferenceMeta,
@@ -13,8 +15,6 @@ import {
   preferenceEvidenceCount,
   resolveNotificationTupleFromInput,
   sanitizePreferenceMetaForBackup,
-  shouldDowngradeToDigest as loomerShouldDowngradeToDigest,
-  stopPreference as loomerStopPreference,
 } from "@loomer/core/memory";
 import type { LiteCitation, LiteDomain, LiteFacets } from "@veloom/shared/LoomLite.js";
 import { hash, key } from "../core/Contracts.js";
@@ -43,8 +43,8 @@ export {
   NOTIFICATION_DISMISS_STRIKE_THRESHOLD,
   normalizeFilePreferenceTarget,
   notificationScopeTarget,
-  parsePreferenceMeta,
   type PreferenceMeta,
+  parsePreferenceMeta,
   preferenceEvidenceCount,
   sanitizePreferenceMetaForBackup,
 };
@@ -318,8 +318,13 @@ export async function learnPreference(
     }
 
     const nextEvidenceKeys = [...priorMeta.evidenceKeys, dedupKey].slice(-64);
-    const hasCounterexamples = (priorMeta.counterexampleKeys?.length ?? 0) > 0;
-    const nextConfidence = nextEvidenceKeys.length >= 2 && !hasCounterexamples ? 0.55 : 0.25;
+    const counterexampleCount = priorMeta.counterexampleKeys?.length ?? 0;
+    // Allow confidence to recover once supporting confirmations clearly outweigh outliers.
+    const nextConfidence =
+      nextEvidenceKeys.length >= 2 &&
+      (counterexampleCount === 0 || nextEvidenceKeys.length >= counterexampleCount + 2)
+        ? 0.55
+        : 0.25;
     const nextMeta: PreferenceMeta = {
       ...priorMeta,
       kind: priorMeta.kind ?? "style",

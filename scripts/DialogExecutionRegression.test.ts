@@ -219,7 +219,7 @@ test("C03 absent, changed, revoked and alternate summary recipients never get a 
   profiles.shift();
   await blocked();
   profiles.push(profile);
-  rt.cachedPreferences.summaryProviderId = "api:other";
+  rt.cachedPreferences.summaryProviderId = "api:missing";
   await blocked();
   rt.cachedPreferences.summaryProviderId = null;
   profile.apiKey = "changed";
@@ -357,6 +357,7 @@ test("T09 desktop approvals keep once and session decisions out of the permanent
     await moveToSystemTrash(dataDir);
   });
   const host = await ensureComputerUseApprovalBridge(rt);
+  const tokens = host.issueSessionTokens(id);
   const ask = (type = "elicit") =>
     new Promise<{ ok: boolean; onceOnly: boolean }>((resolve, reject) => {
       const socket = createConnection(host.endpoint);
@@ -365,7 +366,7 @@ test("T09 desktop approvals keep once and session decisions out of the permanent
       socket.once("connect", () =>
         socket.write(
           JSON.stringify({
-            token: host.token,
+            token: tokens.controlToken,
             sessionId: id,
             id: "probe",
             type,

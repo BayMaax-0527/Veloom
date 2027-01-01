@@ -29,6 +29,7 @@ import {
   parseMimeHeadersMap,
   parseRawMimeMessage,
 } from "./MailClient.js";
+import { ensureImapTransportSecurity } from "./MailImapTlsHelpers.js";
 
 type Account = MailAccountConfig;
 export type SubmitGate = () => Promise<void>;
@@ -476,7 +477,15 @@ export async function appendSentCopyBestEffort(
       bounded.throwIfAborted();
       return imapCommand(socket, "S" + ++seq, line);
     };
-    if (!/^\* OK(?: |$)/i.test(await socket.readLine())) return false;
+    const greeting = await socket.readLine();
+    if (!/^\* OK(?: |$)/i.test(greeting)) return false;
+    await ensureImapTransportSecurity({
+      conn: socket,
+      host: a.imapHost,
+      imapTls: a.imapTls,
+      greeting,
+      nextTag: () => "S" + ++seq,
+    });
     const cred = mailSecret(a);
     const loginRes =
       cred.mode === "xoauth2"

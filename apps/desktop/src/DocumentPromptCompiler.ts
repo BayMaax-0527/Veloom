@@ -261,15 +261,36 @@ async function compileMindMapAttachment(
   const seenLoom = new Set<string>();
   const seenUrls = new Set<string>();
 
+  const rawNodeImages = new Map<string, string>();
+  try {
+    const parsedRaw = JSON.parse(params.content) as { nodes?: unknown };
+    if (Array.isArray(parsedRaw?.nodes)) {
+      for (const item of parsedRaw.nodes as Array<{ id?: unknown; image?: unknown }>) {
+        if (typeof item?.id === "string" && typeof item.image === "string" && item.image.trim()) {
+          rawNodeImages.set(item.id, item.image);
+        }
+      }
+    } else if (parsedRaw?.nodes && typeof parsedRaw.nodes === "object") {
+      for (const [id, item] of Object.entries(parsedRaw.nodes as Record<string, { image?: unknown }>)) {
+        if (typeof item?.image === "string" && item.image.trim()) {
+          rawNodeImages.set(id, item.image);
+        }
+      }
+    }
+  } catch {
+    // branchDocument already validated JSON; ignore fallback parse errors
+  }
+
   for (const node of scopedNodes) {
     params.signal?.throwIfAborted();
-    if (node.image) {
+    const rawImage = node.image ?? rawNodeImages.get(node.id);
+    if (rawImage) {
       const imgLabel = `node:${node.id} ${node.label}${node.imageName ? ` · ${node.imageName}` : ""}`;
       let idx: number | null = null;
-      if (/^data:image\//i.test(node.image.trim())) {
-        idx = collector.addDataUrl(node.image, imgLabel);
+      if (/^data:image\//i.test(rawImage.trim())) {
+        idx = collector.addDataUrl(rawImage, imgLabel);
       } else {
-        idx = await collector.addLocalPath(node.image, imgLabel, baseDir);
+        idx = await collector.addLocalPath(rawImage, imgLabel, baseDir);
       }
       nodeImageMarkers.set(
         node.id,
@@ -329,7 +350,19 @@ async function compileMindMapAttachment(
     }
   }
 
-  const outline = serializeMindMapToPlaybook(doc, scopeStartIds, {
+  const playbookDoc: MindMapDocument =
+    rawNodeImages.size > 0
+      ? {
+          ...doc,
+          nodes: Object.fromEntries(
+            Object.entries(doc.nodes).map(([id, n]) => {
+              const rawImg = n.image ?? rawNodeImages.get(id);
+              return [id, rawImg ? { ...n, image: rawImg } : n];
+            })
+          ),
+        }
+      : doc;
+  const outline = serializeMindMapToPlaybook(playbookDoc, scopeStartIds, {
     includeImageData: false,
     formatImageMarker: (n) => nodeImageMarkers.get(n.id) ?? null,
   }).trim();

@@ -1,4 +1,3 @@
-import { formatLocaleDateTime, t } from "@veloom/shared/I18n.js";
 import type {
   FileEntry,
   LoomActionItem,
@@ -6,7 +5,7 @@ import type {
   PromptAttachment,
   ScheduledTaskRunRecord,
 } from "@veloom/shared";
-import type { CoreState } from "@veloom/shared/LoomCoreTypes.js";
+import { formatLocaleDateTime, t } from "@veloom/shared/I18n.js";
 import {
   accessibleLibrary,
   chatContexts,
@@ -14,12 +13,14 @@ import {
   libraryAttachment,
   librarySensitive,
   libraryTitle,
-  safeCaption,
   matchesLibraryPin,
+  safeCaption,
   validLibraryPin,
 } from "@veloom/shared/LibraryAccess.js";
-import type { LoomWorkspaceSnapshot } from "./CoreOverview.js";
+import type { CoreState } from "@veloom/shared/LoomCoreTypes.js";
 import { isTodoActionActiveOpen, scoreTodoUrgency } from "@veloom/shared/WelcomeGreetingHelpers.js";
+import { toPosixSlashes } from "@veloom/shared/WorkspacePath.js";
+import type { LoomWorkspaceSnapshot } from "./CoreOverview.js";
 
 export type WelcomeProjectRun = ScheduledTaskRunRecord & { taskName: string };
 
@@ -173,7 +174,8 @@ function getTodoRowTag(
 function isInterestingWorkspaceFile(entry: FileEntry): boolean {
   if (entry.isDirectory) return false;
   if (entry.name.startsWith(".")) return false;
-  if (entry.relativePath.startsWith(".veloom/") || entry.relativePath.includes("/.veloom/")) return false;
+  const relPosix = toPosixSlashes(entry.relativePath);
+  if (relPosix.startsWith(".veloom/") || relPosix.includes("/.veloom/")) return false;
   return true;
 }
 

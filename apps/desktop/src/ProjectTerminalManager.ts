@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { accessSync, constants as fsConstants, realpathSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
@@ -99,8 +99,13 @@ pid, master_fd = pty.fork()
 if pid == 0:
     os.environ["TERM"] = "xterm-256color"
     os.environ["COLORTERM"] = "truecolor"
-    os.environ["LANG"] = os.environ.get("LANG", "en_US.UTF-8")
-    os.environ["LC_CTYPE"] = "UTF-8"
+    if sys.platform == "darwin":
+        os.environ["LANG"] = os.environ.get("LANG") or "en_US.UTF-8"
+        os.environ["LC_CTYPE"] = "UTF-8"
+    else:
+        os.environ["LANG"] = os.environ.get("LANG") or "C.UTF-8"
+        if not os.environ.get("LC_CTYPE") or os.environ.get("LC_CTYPE") == "UTF-8":
+            os.environ["LC_CTYPE"] = os.environ["LANG"]
     os.execv(shell, [shell, "-l"])
 
 def write_all(fd, data):
@@ -395,7 +400,10 @@ export class TerminalSessionManager {
     }
     cleanEnv.TERM = "xterm-256color";
     cleanEnv.COLORTERM = "truecolor";
-    cleanEnv.LANG = process.env.LANG || "en_US.UTF-8";
+    cleanEnv.LANG = process.env.LANG || (platformAdapter.isMac ? "en_US.UTF-8" : "C.UTF-8");
+    if (platformAdapter.isWindows) {
+      cleanEnv.PYTHONUTF8 = cleanEnv.PYTHONUTF8 || "1";
+    }
 
     const safeCols = Math.max(20, Math.min(400, Math.floor(cols || 80)));
     const safeRows = Math.max(5, Math.min(200, Math.floor(rows || 24)));

@@ -3,13 +3,18 @@ import { realpathSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { dirname, extname, relative, resolve } from "node:path";
-import { isBlockedSensitiveHostPath, isContainedPath } from "@veloom/shared/SecurityRules.js";
+import {
+  isBlockedSensitiveHostPath,
+  isContainedPath,
+  isProtectedSensitiveFile,
+} from "@veloom/shared/SecurityRules.js";
 
 interface PreviewGrant {
   projectRoot: string;
   requestedProjectRoot: string;
   baseDir: string;
   entryFile: string;
+  protectedFilePatterns?: string[];
   expiresAt: number;
 }
 
@@ -174,6 +179,16 @@ async function ensureServer(): Promise<number> {
             res.writeHead(404).end("Not Found");
             return;
           }
+          if (grant.protectedFilePatterns?.length) {
+            const relToProject = relative(grant.projectRoot, realTarget);
+            if (
+              isProtectedSensitiveFile(relToProject, grant.protectedFilePatterns).protected ||
+              isProtectedSensitiveFile(realTarget, grant.protectedFilePatterns).protected
+            ) {
+              res.writeHead(404).end("Not Found");
+              return;
+            }
+          }
           const mime = MIME_BY_EXT[extname(realTarget).toLowerCase()];
           if (!mime) {
             res.writeHead(403).end("Forbidden");
@@ -274,7 +289,8 @@ async function ensureServer(): Promise<number> {
  */
 export async function serveLocalHtmlPreview(
   verifiedFilePath: string,
-  verifiedProjectRoot: string
+  verifiedProjectRoot: string,
+  options?: { protectedFilePatterns?: string[] }
 ): Promise<{ url: string }> {
   const requestedRoot = resolve(verifiedProjectRoot);
   const realRoot = await realpath(verifiedProjectRoot);
@@ -293,6 +309,7 @@ export async function serveLocalHtmlPreview(
   for (const [existingToken, g] of grants) {
     if (g.entryFile === realFile && g.projectRoot === realRoot) {
       g.expiresAt = Date.now() + GRANT_TTL_MS;
+      g.protectedFilePatterns = options?.protectedFilePatterns;
       token = existingToken;
       break;
     }
@@ -308,6 +325,7 @@ export async function serveLocalHtmlPreview(
       requestedProjectRoot: requestedRoot,
       baseDir,
       entryFile: realFile,
+      protectedFilePatterns: options?.protectedFilePatterns,
       expiresAt: Date.now() + GRANT_TTL_MS,
     });
   }

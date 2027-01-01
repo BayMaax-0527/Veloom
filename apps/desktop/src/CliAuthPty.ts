@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { accessSync, constants as fsConstants, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { stripAnsiAndControls } from "@veloom/acp-gateway";
@@ -6,6 +6,7 @@ import { assertAllowedCliProvider } from "@veloom/shared/BlockedProviders.js";
 import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
 import { mergeProcessEnv, resolveSafeSpawnCommand } from "@veloom/shared/WinFsHelpers.js";
 import { killProcessTree } from "./OfficeProcessRunner.js";
+import { findPowerShellExecutable, spawnWindowsConPty } from "./WinConPtyBridge.js";
 
 /**
  * Zero-shell-injection POSIX PTY runner for interactive CLI authentication
@@ -33,8 +34,13 @@ pid, master_fd = pty.fork()
 if pid == 0:
     os.environ["TERM"] = "xterm-256color"
     os.environ["COLORTERM"] = "truecolor"
-    os.environ["LANG"] = os.environ.get("LANG", "en_US.UTF-8")
-    os.environ["LC_CTYPE"] = "UTF-8"
+    if sys.platform == "darwin":
+        os.environ["LANG"] = os.environ.get("LANG") or "en_US.UTF-8"
+        os.environ["LC_CTYPE"] = "UTF-8"
+    else:
+        os.environ["LANG"] = os.environ.get("LANG") or "C.UTF-8"
+        if not os.environ.get("LC_CTYPE") or os.environ.get("LC_CTYPE") == "UTF-8":
+            os.environ["LC_CTYPE"] = os.environ["LANG"]
     try:
         os.execvp(argv[0], argv)
     except Exception as err:
@@ -200,37 +206,53 @@ export function spawnCliAuthProcess(params: {
   }
   assertAllowedCliProvider({ command: cliPath, args, resolvedPath: resolvedCliPath });
   const normalizedEnv = mergeProcessEnv(env, {});
-  const pythonBin = preferPty ? findPython3() : null;
-  const usePty = Boolean(pythonBin);
+  const pythonBin = !platformAdapter.isWindows && preferPty ? findPython3() : null;
   const safeCols = Math.max(20, Math.min(400, Math.floor(cols)));
   const safeRows = Math.max(5, Math.min(200, Math.floor(rows)));
 
-  const launch = usePty ? null : resolveCliAuthSpawnSpec(cliPath, args, normalizedEnv);
-  const child = usePty
-    ? spawn(
-        pythonBin!,
-        [
-          "-u",
-          "-c",
-          PYTHON_AUTH_PTY_BRIDGE,
-          JSON.stringify([cliPath, ...args]),
-          String(safeCols),
-          String(safeRows),
-        ],
-        {
-          env: {
-            ...normalizedEnv,
+  const launch = pythonBin ? null : resolveCliAuthSpawnSpec(cliPath, args, normalizedEnv);
+  const winConPtyChild =
+    platformAdapter.isWindows && preferPty && launch && findPowerShellExecutable(normalizedEnv)
+      ? spawnWindowsConPty({
+          shell: launch.command,
+          args: launch.args,
+          cwd: process.cwd(),
+          cols: safeCols,
+          rows: safeRows,
+          env: mergeProcessEnv(normalizedEnv, {
             TERM: "xterm-256color",
             COLORTERM: "truecolor",
-          },
+          }),
+        })
+      : null;
+  const usePty = Boolean(pythonBin || winConPtyChild);
+  const child =
+    winConPtyChild ??
+    (pythonBin
+      ? spawn(
+          pythonBin,
+          [
+            "-u",
+            "-c",
+            PYTHON_AUTH_PTY_BRIDGE,
+            JSON.stringify([cliPath, ...args]),
+            String(safeCols),
+            String(safeRows),
+          ],
+          {
+            env: {
+              ...normalizedEnv,
+              TERM: "xterm-256color",
+              COLORTERM: "truecolor",
+            },
+            stdio: ["pipe", "pipe", "pipe"],
+          }
+        )
+      : spawn(launch!.command, launch!.args, {
+          env: normalizedEnv,
           stdio: ["pipe", "pipe", "pipe"],
-        }
-      )
-    : spawn(launch!.command, launch!.args, {
-        env: normalizedEnv,
-        stdio: ["pipe", "pipe", "pipe"],
-        windowsHide: true,
-      });
+          windowsHide: true,
+        }));
 
   child.stdin?.on("error", () => {});
 

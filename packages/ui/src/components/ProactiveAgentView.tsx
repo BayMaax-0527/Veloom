@@ -40,6 +40,7 @@ import type { PreviewArtifact } from "./RightWorkbenchTypes.js";
 import { SelectionActionPopover } from "./SelectionActionPopover.js";
 import { loomiSurface } from "./surface/LoomiSurface.js";
 import { useLoomiReplication } from "./UseLoomiReplication.js";
+import { usePermissionSwitchCooldown } from "./UsePermissionSwitchCooldown.js";
 
 function formatLocalYmd(ts: number): string {
   const d = new Date(ts);
@@ -157,6 +158,10 @@ function Timeline({
   );
   const fallbackPerm = unmatchedPermissions[0];
   const fallbackRequest = unmatchedRequests[0];
+  const activePermId = permissions?.[0]?.requestId ?? null;
+  const activeElicitId = requests?.[0]?.requestId ?? null;
+  const permCooldownMs = usePermissionSwitchCooldown(activePermId);
+  const elicitCooldownMs = usePermissionSwitchCooldown(activeElicitId);
 
   const showPending =
     pendingChat &&
@@ -408,6 +413,7 @@ function Timeline({
                   key={permRequest.requestId}
                   request={permRequest}
                   queueCount={permQueue.length}
+                  cooldownMs={permCooldownMs}
                   onRespond={respondPermission}
                 />
               )}
@@ -416,6 +422,7 @@ function Timeline({
                   request={request}
                   key={request.requestId}
                   queueCount={queue.length}
+                  cooldownMs={elicitCooldownMs}
                   onDecision={(requestId, decision) => respond(request.sessionId, requestId, decision)}
                   onOpenExternalUrl={async (url) => Boolean((await client.files.openExternalUrl(url))?.ok)}
                 />
@@ -430,6 +437,7 @@ function Timeline({
                 key={fallbackPerm.requestId}
                 request={fallbackPerm}
                 queueCount={unmatchedPermissions.length}
+                cooldownMs={permCooldownMs}
                 onRespond={respondPermission}
               />
             )}
@@ -438,6 +446,7 @@ function Timeline({
                 key={fallbackRequest.requestId}
                 request={fallbackRequest}
                 queueCount={unmatchedRequests.length}
+                cooldownMs={elicitCooldownMs}
                 onDecision={(requestId, decision) => respond(fallbackRequest.sessionId, requestId, decision)}
                 onOpenExternalUrl={async (url) => Boolean((await client.files.openExternalUrl(url))?.ok)}
               />
@@ -680,6 +689,8 @@ export function ProactiveAgentView(props: LoomiProps) {
   const hasPendingApprovals = Boolean(
     (props.permissions?.length && props.respondPermission) || (props.requests?.length && props.respond)
   );
+  const fallbackPermCooldownMs = usePermissionSwitchCooldown(props.permissions?.[0]?.requestId);
+  const fallbackElicitCooldownMs = usePermissionSwitchCooldown(props.requests?.[0]?.requestId);
   const replication = useLoomiReplication(
     agent,
     !!enabled,
@@ -808,6 +819,7 @@ export function ProactiveAgentView(props: LoomiProps) {
                   key={props.permissions[0].requestId}
                   request={props.permissions[0]}
                   queueCount={props.permissions.length}
+                  cooldownMs={fallbackPermCooldownMs}
                   onRespond={props.respondPermission}
                 />
               )}
@@ -816,6 +828,7 @@ export function ProactiveAgentView(props: LoomiProps) {
                   key={props.requests[0].requestId}
                   request={props.requests[0]}
                   queueCount={props.requests.length}
+                  cooldownMs={fallbackElicitCooldownMs}
                   onDecision={(requestId, decision) =>
                     props.respond!(props.requests![0]!.sessionId, requestId, decision)
                   }

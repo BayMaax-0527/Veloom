@@ -1,24 +1,6 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_LOOMI_APPEARANCE, normalizeLoomiAppearance } from "@veloom/shared";
-import {
-  filterAllowedModelIds,
-  isBlockedApiBaseUrl,
-  isBlockedCliCommand,
-  isBlockedCliProviderId,
-  isBlockedModelId,
-} from "@veloom/shared/BlockedProviders.js";
-import {
-  type BuiltInPromptTemplateId,
-  cloneDefaultPromptTemplates,
-  MAX_PROMPT_TEMPLATE_BODY_CHARS,
-  MAX_PROMPT_TEMPLATES,
-  normalizePromptTemplateTrigger,
-  type PromptTemplateItem,
-} from "@veloom/shared/PromptTemplates.js";
-import { isMissingFile } from "@veloom/shared/ProjectFiles.js";
-import { isBlockedRuntimeEnvVarName } from "@veloom/shared/SecurityRules.js";
 import type {
   AppPreferences,
   CliOverrideConfig,
@@ -28,6 +10,24 @@ import type {
   PluginSenseSourceSpec,
   PluginSettingFieldSpec,
 } from "@veloom/shared";
+import { DEFAULT_LOOMI_APPEARANCE, normalizeLoomiAppearance } from "@veloom/shared";
+import {
+  filterAllowedModelIds,
+  isBlockedApiBaseUrl,
+  isBlockedCliCommand,
+  isBlockedCliProviderId,
+  isBlockedModelId,
+} from "@veloom/shared/BlockedProviders.js";
+import { isMissingFile } from "@veloom/shared/ProjectFiles.js";
+import {
+  type BuiltInPromptTemplateId,
+  cloneDefaultPromptTemplates,
+  MAX_PROMPT_TEMPLATE_BODY_CHARS,
+  MAX_PROMPT_TEMPLATES,
+  normalizePromptTemplateTrigger,
+  type PromptTemplateItem,
+} from "@veloom/shared/PromptTemplates.js";
+import { isBlockedRuntimeEnvVarName } from "@veloom/shared/SecurityRules.js";
 
 export interface PersistedMcpFile {
   mcpServers: Record<
@@ -146,6 +146,11 @@ export const DEFAULT_PERMISSION_POLICY: import("../../shared/src/Types.js").Perm
     "*.key",
     "id_rsa",
     "id_ed25519",
+    "id_ecdsa",
+    ".npmrc",
+    ".netrc",
+    ".pypirc",
+    ".pgpass",
     "*credentials*",
     "*secret*",
   ],
@@ -229,7 +234,10 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
   cliOverrides: {},
   hiddenCliProviders: [],
   cliInstallDir: null,
-  globalShortcut: "Alt+Space",
+  globalShortcut:
+    typeof process !== "undefined" && process.platform === "darwin"
+      ? "Alt+Space"
+      : "CommandOrControl+Shift+Space",
   quietHours: {
     enabled: false,
     start: "22:00",
@@ -363,7 +371,9 @@ export async function dirExists(p: string): Promise<boolean> {
 export function encryptSecret(secretCodec: SecretCodec | undefined, value: string): string {
   if (!value || value.startsWith(ENCRYPTED_PREFIX)) return value;
   if (!secretCodec?.isAvailable()) {
-    throw new Error("系统安全存储不可用，已拒绝明文保存凭据。请解锁钥匙串或配置系统密钥服务后重试。");
+    throw new Error(
+      "系统安全存储不可用，已拒绝明文保存凭据。请解锁或配置系统凭据管理服务（如 macOS 钥匙串 / Windows 凭据管理器 / Linux gnome-keyring 或 kwallet）后重试。"
+    );
   }
   const cipher = secretCodec.encrypt(value);
   return cipher.startsWith(ENCRYPTED_PREFIX) ? cipher : `${ENCRYPTED_PREFIX}${cipher}`;
@@ -441,7 +451,9 @@ export function mergeSingleSecret(
 
 export function sealGrant(secretCodec: SecretCodec | undefined, grant: McpOAuthGrant): string {
   if (!secretCodec?.isAvailable()) {
-    throw new Error("系统安全存储不可用，未保存 MCP 授权。请解锁钥匙串或配置系统密钥服务后重试。");
+    throw new Error(
+      "系统安全存储不可用，未保存 MCP 授权。请解锁或配置系统凭据管理服务（如 macOS 钥匙串 / Windows 凭据管理器 / Linux gnome-keyring 或 kwallet）后重试。"
+    );
   }
   return ENCRYPTED_PREFIX + secretCodec.encrypt(JSON.stringify(grant));
 }

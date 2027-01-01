@@ -1,6 +1,7 @@
 import type { FileEntry, OfficePreviewData } from "@veloom/shared";
 import { isMarkdownExt } from "@veloom/shared/AttachmentTypes.js";
-import { useCallback, useEffect, useRef } from "react";
+import { toPosixSlashes } from "@veloom/shared/WorkspacePath.js";
+import { useCallback, useEffect } from "react";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
 
@@ -33,7 +34,7 @@ export function useDocumentCanvasSync({
   isTextEditable,
   officeKind,
 }: UseDocumentCanvasSyncOptions) {
-  const mapSelection = useRef("");
+  const targetId = toPosixSlashes(entry.relativePath);
 
   // Sync file watcher whenever this preview tab becomes active
   useEffect(() => {
@@ -70,7 +71,7 @@ export function useDocumentCanvasSync({
     void getVeloomClient()
       .files.setActiveCanvas(projectRoot, {
         filePath: entry.path,
-        targetId: entry.relativePath,
+        targetId,
         title: entry.name,
         kind: canvasKind,
         revision: isMap || isChart || isTextEditable ? revision : undefined,
@@ -81,7 +82,7 @@ export function useDocumentCanvasSync({
     loading,
     errorText,
     entry.path,
-    entry.relativePath,
+    targetId,
     entry.name,
     entry.ext,
     isMap,
@@ -100,7 +101,7 @@ export function useDocumentCanvasSync({
       void getVeloomClient()
         .files.setActiveCanvas(projectRoot, {
           filePath: entry.path,
-          targetId: entry.relativePath,
+          targetId,
           title: entry.name,
           kind: isMarkdownExt(entry.ext) ? "markdown" : "text",
           selectedText: selectedText || undefined,
@@ -108,17 +109,16 @@ export function useDocumentCanvasSync({
         })
         .catch(() => {});
     },
-    [active, projectRoot, entry.path, entry.relativePath, entry.name, entry.ext, revision]
+    [active, projectRoot, entry.path, targetId, entry.name, entry.ext, revision]
   );
 
   const handleMindMapAnchor = useCallback(
     (anchor: { nodeId?: string; nodePath: string[]; summary: string } | null) => {
       if (!active) return;
-      mapSelection.current = anchor?.summary ?? "";
       void getVeloomClient()
         .files.setActiveCanvas(projectRoot, {
           filePath: entry.path,
-          targetId: entry.relativePath,
+          targetId,
           title: entry.name,
           kind: "mindmap",
           mindmapNodeId: anchor?.nodeId,
@@ -128,7 +128,7 @@ export function useDocumentCanvasSync({
         })
         .catch(() => {});
     },
-    [active, projectRoot, entry.path, entry.relativePath, entry.name, revision]
+    [active, projectRoot, entry.path, targetId, entry.name, revision]
   );
 
   const handleChartAnchor = useCallback(
@@ -137,7 +137,7 @@ export function useDocumentCanvasSync({
       void getVeloomClient()
         .files.setActiveCanvas(projectRoot, {
           filePath: entry.path,
-          targetId: entry.relativePath,
+          targetId,
           title: entry.name,
           kind: "spreadsheet",
           selectedText: summary ?? undefined,
@@ -145,7 +145,7 @@ export function useDocumentCanvasSync({
         })
         .catch(() => {});
     },
-    [active, projectRoot, entry.path, entry.relativePath, entry.name, revision]
+    [active, projectRoot, entry.path, targetId, entry.name, revision]
   );
 
   const handleSheetRange = useCallback(
@@ -154,7 +154,7 @@ export function useDocumentCanvasSync({
       void getVeloomClient()
         .files.setActiveCanvas(projectRoot, {
           filePath: entry.path,
-          targetId: entry.relativePath,
+          targetId,
           title: entry.name,
           kind: "spreadsheet",
           sheetRange: anchor?.range,
@@ -162,7 +162,7 @@ export function useDocumentCanvasSync({
         })
         .catch(() => {});
     },
-    [active, projectRoot, entry.path, entry.relativePath, entry.name]
+    [active, projectRoot, entry.path, targetId, entry.name]
   );
 
   const handleOfficeAnchor = useCallback(
@@ -171,7 +171,7 @@ export function useDocumentCanvasSync({
       void getVeloomClient()
         .files.setActiveCanvas(projectRoot, {
           filePath: entry.path,
-          targetId: entry.relativePath,
+          targetId,
           title: entry.name,
           kind: anchor?.kind ?? officeKind ?? "office",
           pageNumber: anchor?.pageNumber,
@@ -183,7 +183,7 @@ export function useDocumentCanvasSync({
         })
         .catch(() => {});
     },
-    [active, projectRoot, entry.path, entry.relativePath, entry.name, officeKind]
+    [active, projectRoot, entry.path, targetId, entry.name, officeKind]
   );
 
   return {

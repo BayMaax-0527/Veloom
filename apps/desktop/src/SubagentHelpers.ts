@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import {
+  type ApiChatTurnMessage,
+  type EndpointCircuitBreaker,
   extractApiProfileId,
   formatTurnInboxItemsForModel,
   isApiProviderId,
   runApiTurn,
-  type ApiChatTurnMessage,
-  type EndpointCircuitBreaker,
   type TurnInbox,
 } from "@veloom/acp-gateway";
 import {
@@ -26,11 +26,11 @@ import type {
   UsageEventInput,
 } from "@veloom/shared/Types.js";
 import {
+  type HistoryScope,
   isCancelledAssistantMessage,
   isFailedUserTurnMessage,
-  type HistoryScope,
 } from "./ConversationHistory.js";
-import { DirectUsageCounter } from "./DirectUsageCounter.js";
+import { DirectUsageCounter, resolveTurnCostsByCurrency } from "./DirectUsageCounter.js";
 import { isLocalOnlyModelEndpoint, verifyHistoryScopeForTarget } from "./HistoryScopeGuard.js";
 
 export const DEFAULT_SUBAGENT_MAX_CONCURRENT = 4;
@@ -229,10 +229,15 @@ export function buildSubagentSystemPrompt(agent: {
   role: string;
   depth: number;
   maxDepth: number;
+  providerKind?: "api" | "acp";
 }): string {
+  const toolLine =
+    agent.providerKind === "acp"
+      ? "Work strictly from the provided context and instructions; do not assume write tools or interactive approval are available."
+      : "Focus strictly on your assigned task. Use workspace tools directly to verify facts, make requested edits, or gather evidence.";
   return [
     `You are subagent "${agent.name}" (role: ${agent.role}, depth: ${agent.depth}/${agent.maxDepth}) operating inside Veloom.`,
-    "Focus strictly on your assigned task. Use workspace tools directly to verify facts, make requested edits, or gather evidence.",
+    toolLine,
     "Return a concise, factual final summary with exact file paths, findings, or outputs so the parent agent can act immediately.",
   ].join("\n");
 }
@@ -560,6 +565,16 @@ export async function executeSubagentTurn(params: {
     ) {
       try {
         const rootSession = opts.getSession(agent.rootSessionId);
+        const { costsByCurrency } = resolveTurnCostsByCurrency({
+          modelId: agent.modelId ?? null,
+          protocol: agent.profile?.protocol,
+          baseUrl: agent.profile?.baseUrl,
+          inputTokens: totals.inputTokens,
+          outputTokens: totals.outputTokens,
+          thoughtTokens: totals.thoughtTokens,
+          cachedTokens: totals.cachedTokens,
+          costsByCurrency: totals.costsByCurrency,
+        });
         opts.recordUsageEvent({
           sessionId: agent.rootSessionId,
           projectId: rootSession?.projectId ?? null,
@@ -574,7 +589,7 @@ export async function executeSubagentTurn(params: {
           totalTokens: totals.totalTokens,
           contextUsed: totals.maxContextUsed,
           contextSize: totals.maxContextSize,
-          costsByCurrency: totals.costsByCurrency,
+          costsByCurrency,
           searchCount: 0,
           durationMs: Date.now() - startedAt,
         });

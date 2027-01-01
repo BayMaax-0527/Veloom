@@ -1,7 +1,7 @@
 import type { Widget } from "@veloom/shared/surface/SurfaceProtocol.js";
 import type { SurfaceActionResult } from "@veloom/shared/surface/SurfaceStorage.js";
 import { Calendar, Mail } from "lucide-react";
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import { useT } from "../../app/UseLocale.js";
 import { Input } from "../../primitives/Input.js";
 import { tryGetVeloomClient } from "../../services/VeloomClient.js";
@@ -135,6 +135,30 @@ export function SurfaceMailCard({
   const account = accounts.find((a) => a.id === accountId);
   const visible = receipt?.mail;
   const enabled = !!(accounts.length && bridge.sendMail && !bridge.outboundBlocked);
+  const isChatOwner = bridge.location?.owner.kind === "chat";
+  const [loomiActive, setLoomiActive] = useState(!isChatOwner);
+  useEffect(() => {
+    if (!isChatOwner || !enabled || !data.followUpExpectation?.expectsReply) return;
+    let alive = true;
+    const client = tryGetVeloomClient();
+    if (!client?.loom2?.core?.overview) {
+      setLoomiActive(false);
+      return;
+    }
+    void client.loom2.core
+      .overview()
+      .then((state) => {
+        if (alive) setLoomiActive(Boolean(state.options?.enabled));
+      })
+      .catch(() => {
+        if (alive) setLoomiActive(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [isChatOwner, enabled, data.followUpExpectation?.expectsReply]);
+  const canTrackReply = loomiActive;
+  const effectiveFollow = Boolean(follow && canTrackReply);
   const send = async () => {
     if (!account || !bridge.sendMail) return;
     const submit = bridge.sendMail;
@@ -152,7 +176,7 @@ export function SurfaceMailCard({
         subject: subject.trim(),
         body: body.trim(),
         inReplyTo: data.inReplyTo,
-        ...(follow
+        ...(effectiveFollow
           ? {
               followUpExpectation: {
                 ...data.followUpExpectation,
@@ -264,13 +288,16 @@ export function SurfaceMailCard({
               <label>
                 <input
                   type="checkbox"
-                  checked={follow}
-                  disabled={busy}
+                  checked={effectiveFollow}
+                  disabled={busy || !canTrackReply}
                   onChange={(e) => update({ follow: e.target.checked })}
                 />{" "}
                 {t("ms.surface.trackReply")}
               </label>
-              {follow && (
+              {!canTrackReply && (
+                <span className={styles.footHint}>{t("ms.surface.trackReplyRequiresLoomi")}</span>
+              )}
+              {effectiveFollow && (
                 <label htmlFor={id + "-replyBy"} className={styles.deliveryField}>
                   {t("ms.surface.replyBy")}
                   <Input
@@ -354,7 +381,7 @@ export function SurfaceCalendarCard({
   const valid = Boolean(title.trim() && timestamp(start) < timestamp(end));
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const create = bridge.createCalendarEvent;
-  const enabled = Boolean(calendars.length && create);
+  const enabled = Boolean(calendars.length && create && !bridge.outboundBlocked);
   const exportIcs = tryGetVeloomClient()?.surface.exportCalendarIcs;
   const event = () => ({
     elementId,
@@ -497,6 +524,9 @@ export function SurfaceCalendarCard({
             disabled={busy}
             onChange={(e) => update({ notes: e.target.value })}
           />
+          {bridge.outboundBlocked && (
+            <span className={styles.footHint}>{t("ms.surface.outboundBlocked")}</span>
+          )}
         </div>
       )}
       <div className={styles.foot}>

@@ -17,6 +17,11 @@ export const EN_APP_HOOKS = {
   "ah.personal": "Personal",
   "ah.listSeparator": ", ",
   "ah.closeDialog": "Close dialog",
+  "ah.resizeLeftSidebar": "Resize left sidebar",
+  "ah.resizeRightPane": "Resize right pane",
+  "ah.pdf.removeText": "Delete text annotation",
+  "ah.pdf.removeStamp": "Delete stamp or signature",
+  "ah.pdf.removeRedaction": "Delete redaction box",
 
   // Chat secondary actions (UseChatSecondaryActions)
   "ah.chat.overwriteTurnsTitle": "{action} will replace {count} subsequent turn(s)",
@@ -26,6 +31,7 @@ export const EN_APP_HOOKS = {
   "ah.chat.regenerate": "Regenerate",
   "ah.chat.backupBranchCreated": "Original conversation backed up as a branch before resending",
   "ah.chat.compactFailed": "Failed to compact context",
+  "ah.chat.compactBusyToast": "A reply is streaming or compacting — please wait and try again",
   "ah.chat.compactedExtractive":
     "Condensed {count} past message(s) into an extractive summary (no available model detected; text was not rewritten)",
   "ah.chat.compactedSummary": "Compacted {count} past message(s) into a concise summary",

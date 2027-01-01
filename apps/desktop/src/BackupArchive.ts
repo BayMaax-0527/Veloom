@@ -44,6 +44,7 @@ import {
   resolveUnder,
   safeSegment,
 } from "./BackupFiles.js";
+import { relocateProjectPath } from "./BackupIdentity.js";
 import {
   backupShardEntries,
   planRestoredPersonalSkills,
@@ -576,7 +577,34 @@ async function restoreLockedBackup(
   const { changes } = isProjectArchive
     ? { changes: [] as ReturnType<typeof planInboxMerge>["changes"] }
     : planInboxMerge(roots.data, archive, inbox);
-  const missingSnapshots = planSnapshots(roots.data, snapshots.snapshot, archive, changes);
+  let snapshotForPlan = snapshots.snapshot;
+  let archiveForPlan = archive;
+  if (isProjectArchive && snapshots.snapshot?.projectId && snapshots.snapshot.tables.projects?.[0]) {
+    const sourcePath = String(snapshots.snapshot.tables.projects[0].path ?? "");
+    const destPath = params.targetProjectPath?.trim() || sourcePath;
+    const origCheckpoints = snapshots.snapshot.tables.turn_checkpoints ?? [];
+    const keptCheckpoints = origCheckpoints.filter(
+      (row) =>
+        typeof row.file_path === "string" && relocateProjectPath(sourcePath, destPath, row.file_path) !== null
+    );
+    if (keptCheckpoints.length !== origCheckpoints.length) {
+      snapshotForPlan = {
+        ...snapshots.snapshot,
+        tables: { ...snapshots.snapshot.tables, turn_checkpoints: keptCheckpoints },
+      };
+      const keepBlobRels = new Set<string>();
+      for (const row of keptCheckpoints) {
+        const sha = row.pre_blob_sha256;
+        if (row.existed_before && typeof sha === "string" && /^[a-f0-9]{64}$/.test(sha)) {
+          keepBlobRels.add(`file-snapshots/blobs/${sha.slice(0, 2)}/${sha}.blob`);
+        }
+      }
+      archiveForPlan = new Map(
+        [...archive.entries()].filter(([k]) => !snapshotEntry.test(k) || keepBlobRels.has(k))
+      );
+    }
+  }
+  const missingSnapshots = planSnapshots(roots.data, snapshotForPlan, archiveForPlan, changes);
   const forcedDisabledPluginIds = new Set<string>();
   const modifiedPluginDirs = new Set<string>();
   const pluginDirToIds = new Map<string, Set<string>>();

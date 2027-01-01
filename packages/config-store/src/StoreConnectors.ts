@@ -5,20 +5,20 @@ import type {
   MailAccountConfig,
   MailAccountUpsertInput,
 } from "@veloom/shared/OfficeConnectorTypes.js";
-import { writeStateJson } from "@veloom/shared/StateFiles.js";
 import {
   hasSameMailCredentialBinding,
   normalizeMailConnection,
 } from "@veloom/shared/OfficeConnectorTypes.js";
+import { writeStateJson } from "@veloom/shared/StateFiles.js";
 import {
-  ENCRYPTED_PREFIX,
-  MASKED_SECRET,
   decryptSecret,
+  ENCRYPTED_PREFIX,
   encryptSecret,
   isSecretUnreadable,
-  readJson,
+  MASKED_SECRET,
   type SecretCodec,
 } from "./StoreHelpers.js";
+import { readJsonOrQuarantine } from "./StoreQuarantine.js";
 
 interface StoredMailAccount
   extends Omit<
@@ -91,7 +91,9 @@ export async function listMailAccountsOp(
   ctx: StoreConnectorsContext,
   includeSecrets = false
 ): Promise<MailAccountConfig[]> {
-  const raw = await readJson<StoredMailAccount[]>(ctx.mailAccountsPath);
+  const raw = await readJsonOrQuarantine<StoredMailAccount[]>(ctx.mailAccountsPath, {
+    label: "邮箱账号配置",
+  });
   if (!Array.isArray(raw)) return [];
   return raw.map((item) => {
     const pub = toPublicMailAccount(item, ctx.secretCodec);
@@ -114,7 +116,11 @@ export async function upsertMailAccountOp(
   input: MailAccountUpsertInput
 ): Promise<MailAccountConfig> {
   return ctx.serialize(async () => {
-    const list = await readJson<StoredMailAccount[]>(ctx.mailAccountsPath);
+    const list = await readJsonOrQuarantine<StoredMailAccount[]>(ctx.mailAccountsPath, {
+      quarantine: true,
+      throwOnCorrupt: true,
+      label: "邮箱账号配置",
+    });
     const safeList = Array.isArray(list) ? list : [];
     const existingIdx = input.id ? safeList.findIndex((x) => x.id === input.id) : -1;
     const prev = existingIdx >= 0 ? safeList[existingIdx] : null;
@@ -216,7 +222,11 @@ export async function updateMailOAuthTokensOp(
   }
 ): Promise<MailAccountConfig | null> {
   return ctx.serialize(async () => {
-    const list = await readJson<StoredMailAccount[]>(ctx.mailAccountsPath);
+    const list = await readJsonOrQuarantine<StoredMailAccount[]>(ctx.mailAccountsPath, {
+      quarantine: true,
+      throwOnCorrupt: true,
+      label: "邮箱账号配置",
+    });
     if (!Array.isArray(list)) return null;
     const idx = list.findIndex((x) => x.id === id);
     if (idx < 0) return null;
@@ -262,7 +272,11 @@ export async function updateMailAccountStatusOp(
   }
 ): Promise<void> {
   await ctx.serialize(async () => {
-    const list = await readJson<StoredMailAccount[]>(ctx.mailAccountsPath);
+    const list = await readJsonOrQuarantine<StoredMailAccount[]>(ctx.mailAccountsPath, {
+      quarantine: true,
+      throwOnCorrupt: true,
+      label: "邮箱账号配置",
+    });
     if (!Array.isArray(list)) return;
     const idx = list.findIndex((x) => x.id === id);
     if (idx < 0) return;
@@ -280,17 +294,41 @@ export async function updateMailAccountStatusOp(
 
 export async function deleteMailAccountOp(ctx: StoreConnectorsContext, id: string): Promise<void> {
   await ctx.serialize(async () => {
-    const list = await readJson<StoredMailAccount[]>(ctx.mailAccountsPath);
+    const list = await readJsonOrQuarantine<StoredMailAccount[]>(ctx.mailAccountsPath, {
+      quarantine: true,
+      throwOnCorrupt: true,
+      label: "邮箱账号配置",
+    });
     const next = (Array.isArray(list) ? list : []).filter((x) => x.id !== id);
     await writeStateJson(ctx.mailAccountsPath, next);
   });
 }
 
+interface RawIcsLocationMeta {
+  hasLocation: boolean;
+  unreadable: boolean;
+}
+
+const RAW_ICS_LOCATION_META = Symbol("veloom.rawIcsLocationMeta");
+
+function attachRawIcsLocationMeta(feed: CalendarFeedConfig, meta: RawIcsLocationMeta): CalendarFeedConfig {
+  Object.defineProperty(feed, RAW_ICS_LOCATION_META, {
+    value: meta,
+    enumerable: false,
+    configurable: true,
+  });
+  return feed;
+}
+
 export function maskCalendarFeedForIpc(feed: CalendarFeedConfig): CalendarFeedConfig {
   if (feed.sourceKind !== "ics_url") return feed;
+  const meta = (feed as { [RAW_ICS_LOCATION_META]?: RawIcsLocationMeta })[RAW_ICS_LOCATION_META];
+  const hasLocation = meta ? meta.hasLocation : Boolean(feed.location);
+  const unreadable = Boolean(meta?.unreadable);
   return {
     ...feed,
-    location: feed.location ? MASKED_SECRET : "",
+    location: hasLocation ? MASKED_SECRET : "",
+    ...(unreadable ? { credentialsUnavailable: true } : {}),
   };
 }
 
@@ -298,7 +336,9 @@ export async function listCalendarFeedsOp(
   ctx: StoreConnectorsContext,
   includeSecrets = true
 ): Promise<CalendarFeedConfig[]> {
-  const raw = await readJson<CalendarFeedConfig[]>(ctx.calendarFeedsPath);
+  const raw = await readJsonOrQuarantine<CalendarFeedConfig[]>(ctx.calendarFeedsPath, {
+    label: "日历订阅配置",
+  });
   if (!Array.isArray(raw)) return [];
   let hasPlaintextIcsUrl = false;
   const decoded = raw.map((item): CalendarFeedConfig => {
@@ -311,13 +351,17 @@ export async function listCalendarFeedsOp(
       hasPlaintextIcsUrl = true;
     }
     const unreadable = isSecretUnreadable(ctx.secretCodec, rawLoc);
-    const location = rawLoc ? decryptSecret(ctx.secretCodec, rawLoc) : "";
-    return {
+    const location = includeSecrets ? (rawLoc ? decryptSecret(ctx.secretCodec, rawLoc) : "") : "";
+    const entry: CalendarFeedConfig = {
       ...item,
       location,
       domainScope,
       ...(unreadable ? { lastError: item.lastError || "私有日历订阅地址凭据不可用，请重新填写" } : {}),
     };
+    return attachRawIcsLocationMeta(entry, {
+      hasLocation: Boolean(rawLoc),
+      unreadable,
+    });
   });
   if (hasPlaintextIcsUrl && ctx.secretCodec?.isAvailable()) {
     const migrated = raw.map((item) => {
@@ -337,7 +381,11 @@ export async function upsertCalendarFeedOp(
   input: CalendarFeedUpsertInput
 ): Promise<CalendarFeedConfig> {
   return ctx.serialize(async () => {
-    const list = await readJson<CalendarFeedConfig[]>(ctx.calendarFeedsPath);
+    const list = await readJsonOrQuarantine<CalendarFeedConfig[]>(ctx.calendarFeedsPath, {
+      quarantine: true,
+      throwOnCorrupt: true,
+      label: "日历订阅配置",
+    });
     const safeList = Array.isArray(list) ? list : [];
     const existingIdx = input.id ? safeList.findIndex((x) => x.id === input.id) : -1;
     const prev = existingIdx >= 0 ? safeList[existingIdx] : null;
@@ -408,7 +456,14 @@ export async function upsertCalendarFeedOp(
     if (existingIdx >= 0) safeList[existingIdx] = record;
     else safeList.push(record);
     await writeStateJson(ctx.calendarFeedsPath, safeList);
-    return { ...record, location: publicDecodedLocation };
+    const returned: CalendarFeedConfig = { ...record, location: publicDecodedLocation };
+    if (record.sourceKind === "ics_url") {
+      return attachRawIcsLocationMeta(returned, {
+        hasLocation: Boolean(storedLocation),
+        unreadable: isSecretUnreadable(ctx.secretCodec, storedLocation),
+      });
+    }
+    return returned;
   });
 }
 
@@ -425,7 +480,11 @@ export async function updateCalendarFeedStatusOp(
   }
 ): Promise<void> {
   await ctx.serialize(async () => {
-    const list = await readJson<CalendarFeedConfig[]>(ctx.calendarFeedsPath);
+    const list = await readJsonOrQuarantine<CalendarFeedConfig[]>(ctx.calendarFeedsPath, {
+      quarantine: true,
+      throwOnCorrupt: true,
+      label: "日历订阅配置",
+    });
     if (!Array.isArray(list)) return;
     const idx = list.findIndex((x) => x.id === id);
     if (idx < 0) return;
@@ -444,7 +503,11 @@ export async function updateCalendarFeedStatusOp(
 
 export async function deleteCalendarFeedOp(ctx: StoreConnectorsContext, id: string): Promise<void> {
   await ctx.serialize(async () => {
-    const list = await readJson<CalendarFeedConfig[]>(ctx.calendarFeedsPath);
+    const list = await readJsonOrQuarantine<CalendarFeedConfig[]>(ctx.calendarFeedsPath, {
+      quarantine: true,
+      throwOnCorrupt: true,
+      label: "日历订阅配置",
+    });
     const next = (Array.isArray(list) ? list : []).filter((x) => x.id !== id);
     await writeStateJson(ctx.calendarFeedsPath, next);
   });

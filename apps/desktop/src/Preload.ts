@@ -26,6 +26,60 @@ import { WORKBENCH_WINDOW_ARG_FLAG, type WorkbenchWindowId } from "@veloom/share
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import { buildDetachedWorkbenchApi } from "./PreloadDetachedWorkbench.js";
 
+const TRUSTED_DROP_TTL_MS = 2 * 60 * 1000;
+const trustedDropPaths = new Map<string, number>();
+const hasTrustedGestureHook = typeof window !== "undefined" && typeof window.addEventListener === "function";
+function recordTrustedGestureFiles(files: ArrayLike<File> | null | undefined): void {
+  if (!files?.length) return;
+  const now = Date.now();
+  for (const [p, ts] of trustedDropPaths) if (now - ts > TRUSTED_DROP_TTL_MS) trustedDropPaths.delete(p);
+  const fresh: string[] = [];
+  for (let i = 0; i < files.length; i += 1) {
+    const file = files[i];
+    if (!file) continue;
+    try {
+      const hostPath = webUtils.getPathForFile(file);
+      if (!hostPath) continue;
+      trustedDropPaths.delete(hostPath);
+      trustedDropPaths.set(hostPath, now);
+      fresh.push(hostPath);
+      while (trustedDropPaths.size > 256) trustedDropPaths.delete(trustedDropPaths.keys().next().value!);
+    } catch {
+      // ignore non-host file
+    }
+  }
+  for (let s = 0; s < fresh.length; s += 64) {
+    void ipcRenderer.invoke("veloom:files:attestNativeDrop", fresh.slice(s, s + 64)).catch(() => {});
+  }
+}
+function isTrustedGesturePath(hostPath: string): boolean {
+  if (!hasTrustedGestureHook) return true;
+  const ts = trustedDropPaths.get(hostPath);
+  if (ts === undefined || Date.now() - ts > TRUSTED_DROP_TTL_MS) {
+    trustedDropPaths.delete(hostPath);
+    return false;
+  }
+  return true;
+}
+if (hasTrustedGestureHook) {
+  window.addEventListener("drop", (e) => e.isTrusted && recordTrustedGestureFiles(e.dataTransfer?.files), {
+    capture: true,
+  });
+  window.addEventListener(
+    "paste",
+    (e) => {
+      if (!e.isTrusted) return;
+      const files: File[] = Array.from(e.clipboardData?.files ?? []);
+      for (const item of Array.from(e.clipboardData?.items ?? [])) {
+        const f = item.kind === "file" ? item.getAsFile() : null;
+        if (f) files.push(f);
+      }
+      recordTrustedGestureFiles(files);
+    },
+    { capture: true }
+  );
+}
+
 export function invokeContract<C extends VeloomTypedInvokeChannel>(
   channel: C,
   ...args: IpcInvokeArgs<C>
@@ -33,11 +87,39 @@ export function invokeContract<C extends VeloomTypedInvokeChannel>(
   return ipcRenderer.invoke(channel, ...args) as Promise<IpcInvokeResult<C>>;
 }
 
+const COLD_START_PUSH_CHANNELS = new Set<string>([
+  "veloom:tray:navigate",
+  "veloom:workbench:forwardedToMainChat",
+]);
+const coldStartPushBuffers = new Map<string, unknown[]>();
+if (typeof ipcRenderer?.on === "function") {
+  for (const ch of COLD_START_PUSH_CHANNELS) {
+    ipcRenderer.on(ch, (_event, payload: unknown) => {
+      let q = coldStartPushBuffers.get(ch);
+      if (!q) {
+        q = [];
+        coldStartPushBuffers.set(ch, q);
+      }
+      if (q.length >= 16) q.shift();
+      q.push(payload);
+    });
+  }
+}
 function subscribePushEvent<C extends VeloomPushChannel>(
   channel: C,
   listener: (payload: VeloomPushEventMap[C]) => void
 ): () => void {
   const wrapped = (_event: Electron.IpcRendererEvent, payload: VeloomPushEventMap[C]) => listener(payload);
+  if (COLD_START_PUSH_CHANNELS.has(channel)) {
+    const buffered = coldStartPushBuffers.get(channel);
+    COLD_START_PUSH_CHANNELS.delete(channel);
+    coldStartPushBuffers.delete(channel);
+    if (buffered?.length) {
+      queueMicrotask(() => {
+        for (const item of buffered) listener(item as VeloomPushEventMap[C]);
+      });
+    }
+  }
   ipcRenderer.on(channel, wrapped);
   return () => ipcRenderer.removeListener(channel, wrapped);
 }
@@ -198,8 +280,12 @@ const api: VeloomApi = {
           hostPath = "";
         }
         if (hostPath) {
-          nativePathSet.add(hostPath);
-          extraPathSet.delete(hostPath);
+          if (isTrustedGesturePath(hostPath)) {
+            nativePathSet.add(hostPath);
+            extraPathSet.delete(hostPath);
+          } else {
+            warnings.push(`已拒绝未通过原生拖放或粘贴授权的本机路径「${file.name || "文件"}」`);
+          }
           continue;
         }
         if (file.type && /^image\/(png|jpeg|webp|gif)$/i.test(file.type)) {
@@ -647,42 +733,7 @@ const api: VeloomApi = {
       ipcRenderer.on("veloom:core:progress", wrapped);
       return () => ipcRenderer.off("veloom:core:progress", wrapped);
     },
-    onTrayNavigate: (
-      listener: (payload: {
-        tab?: "todo" | "loom" | "chat" | "schedules" | "space" | "plugins";
-        settingsSection?: string;
-        actionId?: string;
-        cardId?: string;
-        workId?: string;
-        productId?: string;
-        openScope?: boolean;
-        projectId?: string;
-        sessionId?: string;
-        scheduleTaskId?: string;
-        runCycle?: boolean;
-        openBrief?: boolean;
-      }) => void
-    ) => {
-      const wrapped = (
-        _event: Electron.IpcRendererEvent,
-        payload: {
-          tab?: "todo" | "loom" | "chat" | "schedules" | "space" | "plugins";
-          settingsSection?: string;
-          actionId?: string;
-          cardId?: string;
-          workId?: string;
-          productId?: string;
-          openScope?: boolean;
-          projectId?: string;
-          sessionId?: string;
-          scheduleTaskId?: string;
-          runCycle?: boolean;
-          openBrief?: boolean;
-        }
-      ) => listener(payload);
-      ipcRenderer.on("veloom:tray:navigate", wrapped);
-      return () => ipcRenderer.off("veloom:tray:navigate", wrapped);
-    },
+    onTrayNavigate: (listener) => subscribePushEvent("veloom:tray:navigate", listener),
   },
   loomiPopup: {
     getReplication: (scope) => invokeContract("veloom:loomi:getReplication", scope),
@@ -718,7 +769,7 @@ const api: VeloomApi = {
       for (const file of Array.from(files ?? [])) {
         try {
           const p = webUtils.getPathForFile(file);
-          if (p) paths.push(p);
+          if (p && isTrustedGesturePath(p)) paths.push(p);
         } catch {
           // ignore non-host file
         }

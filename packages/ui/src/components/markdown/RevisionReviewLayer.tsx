@@ -1,17 +1,17 @@
+import type { CanvasDraftRecord } from "@veloom/shared";
+import { Check, CheckCheck, FileDiff, RotateCcw, Send, Sparkles, X } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, CheckCheck, FileDiff, RotateCcw, Send, Sparkles, X } from "lucide-react";
-import type { CanvasDraftRecord } from "@veloom/shared";
 import { useT } from "../../app/UseLocale.js";
 import { MarkdownView } from "../MarkdownView.js";
-import { parseRichMarkdownAst } from "./RichFormattingPure.js";
 import {
   computeInlineWordDiff,
   isFormatOnlyRevision,
   locateRevisionSnippet,
   type ManualRevision,
 } from "./Revisions.js";
+import { parseRichMarkdownAst } from "./RichFormattingPure.js";
 
 interface RevisionReviewLayerProps {
   hostRef: React.RefObject<HTMLDivElement | null>;
@@ -463,24 +463,42 @@ export function RevisionReviewLayer({
     });
   };
 
+  const anchoredDraftIds = useMemo(
+    () => new Set(marks.filter((m) => m.kind === "ai").flatMap((m) => m.aiDrafts.map((d) => d.draftId))),
+    [marks]
+  );
+  const unanchoredDrafts = useMemo(
+    () => aiDrafts.filter((d) => !anchoredDraftIds.has(d.draftId)),
+    [aiDrafts, anchoredDraftIds]
+  );
+  const showAiBanner = aiDrafts.length > 0 && (!hideAiBanner || unanchoredDrafts.length > 0);
+
   useEffect(() => {
     if (!browseAiSignal || browseAiSignal === handledBrowseRef.current) return;
     handledBrowseRef.current = browseAiSignal;
     const aiMarks = marks.filter((m) => m.kind === "ai");
-    if (aiMarks.length > 0) {
-      const nextIdx = (lastAiIndexRef.current + 1) % aiMarks.length;
+    const hasUnanchored = unanchoredDrafts.length > 0;
+    const cycleCount = aiMarks.length + (hasUnanchored ? 1 : 0);
+    if (cycleCount > 0) {
+      const nextIdx = (lastAiIndexRef.current + 1) % cycleCount;
       lastAiIndexRef.current = nextIdx;
-      const target = aiMarks[nextIdx];
-      const btn = buttonMapRef.current.get(target.key);
-      if (btn) {
-        btn.scrollIntoView({ behavior: "smooth", block: "center" });
-        window.requestAnimationFrame(() => {
-          const rect = btn.getBoundingClientRect();
-          setOpenKey(target.key);
-          setPopoverPos(computePopoverPos(rect.right - POPOVER_WIDTH, rect.bottom + 8));
-        });
-        return;
+      if (nextIdx < aiMarks.length) {
+        const target = aiMarks[nextIdx];
+        const btn = buttonMapRef.current.get(target.key);
+        if (btn) {
+          btn.scrollIntoView({ behavior: "smooth", block: "center" });
+          window.requestAnimationFrame(() => {
+            const rect = btn.getBoundingClientRect();
+            setOpenKey(target.key);
+            setPopoverPos(computePopoverPos(rect.right - POPOVER_WIDTH, rect.bottom + 8));
+          });
+          return;
+        }
       }
+      setOpenKey(null);
+      setDrawerOpen(false);
+      setAiDrawerOpen(true);
+      return;
     }
     if (aiDrafts.length > 0) {
       setAiDrawerOpen((v) => {
@@ -489,7 +507,7 @@ export function RevisionReviewLayer({
         return next;
       });
     }
-  }, [browseAiSignal, marks, aiDrafts.length]);
+  }, [browseAiSignal, marks, aiDrafts.length, unanchoredDrafts.length]);
 
   // Compute DOM highlight ranges & margin marker positions inside .vl-mdx-page
   useEffect(() => {
@@ -577,7 +595,10 @@ export function RevisionReviewLayer({
     const onTextClick = (e: MouseEvent) => {
       if (e.defaultPrevented || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as Element | null;
-      if (!target?.closest(".vl-mdx-page, .mde-preview .vl-markdown") || target.closest("a, button, input"))
+      if (
+        !target?.closest(".vl-mdx-page, .mde-preview .vl-markdown, .cm-content") ||
+        target.closest("a, button, input")
+      )
         return;
       if (!document.getSelection()?.isCollapsed) return;
       const allDrawn = [...drawnAiRanges.entries(), ...drawnManualRanges.entries()];
@@ -654,8 +675,8 @@ export function RevisionReviewLayer({
 
   return (
     <>
-      {/* Top AI Proposal Banner (replaced by sleek toolbar status capsule when active) */}
-      {aiDrafts.length > 0 && !hideAiBanner && (
+      {/* Top AI Proposal Banner (always shown when unanchored/off-viewport drafts exist so none are trapped) */}
+      {showAiBanner && (
         <div className="vl-rev-banner ai-banner">
           <div className="vl-rev-banner-left">
             <Sparkles size={13} />

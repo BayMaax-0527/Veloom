@@ -113,6 +113,7 @@ export interface DeliveryReceipt {
   item: DeliverySelection;
   kind: DeliveryReview["kind"];
   status: DeliveryStatus;
+  namespace?: Namespace;
   notBefore: string;
   expiresAt: string;
   updatedAt: string;
@@ -150,7 +151,8 @@ export type DeliveryCommand =
   | { op: "changed"; ticket: string }
   | { op: "revoke"; ticket: string }
   | { op: "verification"; ticket: string }
-  | { op: "list" | "invalidate" };
+  | { op: "list"; revalidate?: boolean }
+  | { op: "invalidate" };
 
 export type Verification = {
   ticket: string;

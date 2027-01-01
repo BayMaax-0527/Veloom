@@ -5,7 +5,7 @@ import { dialog, shell } from "electron";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import { isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
 import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
-import { safeRelativeInsideRoot } from "@veloom/shared/WinFsHelpers.js";
+import { safeRelativeInsideRoot, sanitizeWindowsSafeFilename } from "@veloom/shared/WinFsHelpers.js";
 import { z } from "zod";
 import { createUniqueProjectFile } from "@veloom/shared/ProjectFiles.js";
 import { GLOBAL_LOOM_ID, type QuickInboxSubmitInput } from "@veloom/shared";
@@ -15,6 +15,7 @@ import { inboxEntries, inboxRevision, type InboxTarget } from "./QuickInboxPromo
 import { registerBackupIpc } from "./BackupIpc.js";
 import { generateChatWord } from "./ChatWordExport.js";
 import type { MainRuntime } from "./MainRuntime.js";
+import { markAppWritten } from "./MainRuntimeWorkspace.js";
 import { enrichQuickInboxInputWithMediaTranscripts } from "./MediaTranscriptIngest.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 import { hasLocalOnlyTurnMaterial } from "./WebSearchTurnRuntime.js";
@@ -27,13 +28,7 @@ import {
 } from "./QuickInbox.js";
 
 function safeDocTitle(raw: string, fallback = "对话记录"): string {
-  return (
-    raw
-      .replace(/[\\/:*?"<>|\r\n]+/g, "-")
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 48) || fallback
-  );
+  return sanitizeWindowsSafeFilename(raw, { fallback, maxLength: 48 });
 }
 
 export function registerUsabilityIpc(rt: MainRuntime): void {
@@ -76,7 +71,11 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
             join(SPACE_INBOX_DIR_NAME, defaultName),
             buf
           );
-          return { ok: true, savedPath: targetPath, relativePath: relative(project.path, targetPath) };
+          return {
+            ok: true,
+            savedPath: targetPath,
+            relativePath: relative(project.path, targetPath).replaceAll("\\", "/"),
+          };
         } catch (err) {
           return { ok: false, error: err instanceof Error ? err.message : String(err) };
         }
@@ -203,7 +202,16 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
         input: enrichedInput,
         ownerPrincipal: null,
       });
-      if (result.ok) rt.loomCore.captureSaved(input.domainScope ?? "work", result.entryId);
+      if (result.ok) {
+        if (workspace?.path && Array.isArray(result.recordedFiles)) {
+          for (const rec of result.recordedFiles) {
+            if (rec.projectRelativePath) {
+              markAppWritten(rt, join(workspace.path, rec.projectRelativePath));
+            }
+          }
+        }
+        rt.loomCore.captureSaved(input.domainScope ?? "work", result.entryId);
+      }
       return result;
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -279,6 +287,7 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
           date,
           selection: { ...selection, target },
         });
+        markAppWritten(rt, saved.path);
         return { ok: true, ...saved };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };

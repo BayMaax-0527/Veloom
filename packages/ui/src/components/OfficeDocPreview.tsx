@@ -1,8 +1,8 @@
+import type { OfficePreviewData, PdfRegionRect, PptBlockPreview, SearchLocation } from "@veloom/shared";
 import { basenameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import { ArrowLeft, Edit3, FileText, Layers, RefreshCw, Sparkles } from "lucide-react";
 import type { ComponentProps } from "react";
 import React, { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
-import type { OfficePreviewData, PdfRegionRect, PptBlockPreview, SearchLocation } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { PptLightweightEditor } from "./PptLightweightEditor.js";
@@ -140,11 +140,10 @@ export function OfficeDocPreview({
     prevPathRef.current = relativePath;
     prevLocationRef.current = location;
 
-    // Never tear down an active Word/PPT lightweight editing session on same-file external disk refresh
+    // Never tear down an active/dirty Word/PPT lightweight editing session on same-file reload or location jump
     if (
       isSameFile &&
-      !locationChanged &&
-      (childDirtyRef.current || pptEditModeRef.current || wordEditModeRef.current)
+      (childDirtyRef.current || (!locationChanged && (pptEditModeRef.current || wordEditModeRef.current)))
     ) {
       return;
     }
@@ -167,17 +166,23 @@ export function OfficeDocPreview({
     const slide =
       location?.kind === "ppt" ? data.pptSlides?.find((s) => s.slideNumber === location.slide) : undefined;
     const block = location?.kind === "ppt" ? slide?.blocks.find((b) => b.id === location.blockId) : undefined;
-    setViewMode(
-      word
-        ? "structured"
-        : slide
+    const nextPdfAvailable = Boolean(data.pdfBytes ?? data.pdfBase64);
+    const defaultMode: "pdf" | "canvas" | "structured" =
+      data.kind === "pdf" || (nextPdfAvailable && !data.pdfCjkDegraded)
+        ? "pdf"
+        : data.kind === "ppt" && (data.pptSlides?.length ?? 0) > 0
           ? "canvas"
-          : data.kind === "pdf" || ((data.pdfBytes ?? data.pdfBase64) && !data.pdfCjkDegraded)
-            ? "pdf"
-            : data.kind === "ppt" && (data.pptSlides?.length ?? 0) > 0
-              ? "canvas"
-              : "structured"
-    );
+          : "structured";
+    setViewMode((prev) => {
+      if (word) return "structured";
+      if (slide) return "canvas";
+      // Preserve the user's chosen viewMode on same-file external reload unless PDF layer disappeared
+      if (isSameFile && !locationChanged) {
+        if (prev === "pdf" && !nextPdfAvailable) return defaultMode;
+        return prev;
+      }
+      return defaultMode;
+    });
     setLocatedWordBlockId(word?.id ?? null);
     setWordEditPending(false);
     setPptEditMode(false);

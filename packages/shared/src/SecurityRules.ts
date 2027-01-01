@@ -33,7 +33,7 @@ const BLOCKED_RUNTIME_ENV_EXACT = new Set(
     "GIT_SSH_COMMAND GIT_SSH GIT_EXEC_PATH GIT_EXTERNAL_DIFF GIT_PAGER " +
     "GIT_EDITOR GIT_TEMPLATE_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT " +
     "PERL5OPT PERL5LIB RUBYOPT RUBYLIB JAVA_TOOL_OPTIONS _JAVA_OPTIONS " +
-    "GCONV_PATH HOSTALIASES LOCALDOMAIN MALLOC_CONF COMSPEC PATHEXT " +
+    "GCONV_PATH HOSTALIASES LOCALDOMAIN MALLOC_CONF COMSPEC PATHEXT HOME USERPROFILE " +
     "VELOOM_DEV_URL VELOOM_INTERACTIVE_SMOKE VELOOM_HEADLESS VELOOM_TRASH_DIR " +
     "VELOOM_TRASH_TARGET VELOOM_LOCK_DIR VELOOM_DATA_DIR VELOOM_DRAFTS_DIR " +
     "VELOOM_WORKSPACE_NAME VELOOM_PROJECT_ROOT"
@@ -42,11 +42,12 @@ const BLOCKED_RUNTIME_ENV_EXACT = new Set(
 
 export function isBlockedRuntimeEnvVarName(
   name: string,
-  options?: { blockPath?: boolean; allowNonControlVeloom?: boolean }
+  options?: { blockPath?: boolean; allowNonControlVeloom?: boolean; allowHome?: boolean }
 ): boolean {
   const upper = name.trim().toUpperCase();
   if (!upper) return true;
   if (options?.blockPath && upper === "PATH") return true;
+  if (options?.allowHome && (upper === "HOME" || upper === "USERPROFILE")) return false;
   if (BLOCKED_RUNTIME_ENV_EXACT.has(upper)) return true;
   if (BLOCKED_RUNTIME_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix))) return true;
   if (!options?.allowNonControlVeloom && upper.startsWith("VELOOM_")) return true;
@@ -79,7 +80,13 @@ export function sanitizeRuntimeEnvVars(
 }
 
 export function isBackgroundPausedByBudget(snapshot: BudgetStatusSnapshot): boolean {
-  return Boolean(snapshot.pauseBackgroundOnLimit && (snapshot.dailyExceeded || snapshot.monthlyExceeded));
+  if (!snapshot.pauseBackgroundOnLimit) return false;
+  if (snapshot.dailyExceeded || snapshot.monthlyExceeded) return true;
+  if (!snapshot.allowUnpricedBackground) {
+    if ((snapshot.dailyLimitUsd ?? 0) > 0 && (snapshot.todayUnverified ?? 0) > 0) return true;
+    if ((snapshot.monthlyLimitUsd ?? 0) > 0 && (snapshot.monthUnverified ?? 0) > 0) return true;
+  }
+  return false;
 }
 
 const BLOCKED_PROBE_BINARIES = new Set(
@@ -127,6 +134,98 @@ export function validateCliProbeRequest(
   return { ok: true, command: clean, versionArgs: safeArgs };
 }
 
+function isBlockedMetadataIpv4(ip: string): boolean {
+  const parts = ip.split(".").map((n) => Number(n));
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b, c, d] = parts;
+  if (a === 0) return true; // unspecified 0.0.0.0/8
+  if (a === 169 && b === 254) return true; // link-local / AWS, GCP, Azure metadata 169.254.0.0/16
+  if (a === 100 && b === 100 && c === 100 && d === 200) return true; // Alibaba Cloud metadata
+  if (a >= 224) return true; // multicast & reserved 224.0.0.0/4+
+  return false;
+}
+
+const BLOCKED_METADATA_HOSTNAMES = new Set([
+  "metadata.google.internal",
+  "metadata.goog",
+  "metadata.internal",
+  "metadata.azure.com",
+  "metadata.aws.internal",
+]);
+
+function expandIpv6Words(raw: string): number[] | null {
+  let addr = raw.toLowerCase();
+  const lastColon = addr.lastIndexOf(":");
+  if (lastColon >= 0 && addr.slice(lastColon + 1).includes(".")) {
+    const octets = addr
+      .slice(lastColon + 1)
+      .split(".")
+      .map((n) => Number(n));
+    if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+    addr = `${addr.slice(0, lastColon + 1)}${((octets[0] << 8) | octets[1]).toString(16)}:${((octets[2] << 8) | octets[3]).toString(16)}`;
+  }
+  const halves = addr.split("::");
+  if (halves.length > 2) return null;
+  const parse = (s: string) =>
+    s ? s.split(":").map((t) => (/^[0-9a-f]{1,4}$/.test(t) ? Number.parseInt(t, 16) : -1)) : [];
+  const left = parse(halves[0] ?? "");
+  const right = halves.length === 2 ? parse(halves[1] ?? "") : [];
+  if (left.some((n) => n < 0) || right.some((n) => n < 0)) return null;
+  if (halves.length === 1) return left.length === 8 ? left : null;
+  const missing = 8 - left.length - right.length;
+  return missing >= 1 ? [...left, ...Array<number>(missing).fill(0), ...right] : null;
+}
+
+function ipv4FromWords(hi: number, lo: number): string {
+  return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+}
+
+/**
+ * Blocks cloud metadata, link-local, unspecified, and multicast hosts while still allowing
+ * legitimate loopback (`127.0.0.1`, `::1`, `localhost`) and LAN hosts (Ollama, corp vLLM/IMAP).
+ */
+export function isBlockedCloudMetadataHost(rawHost: string): boolean {
+  const clean = rawHost
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.$/, "")
+    .split("%")[0]
+    .trim();
+  if (!clean) return true;
+  if (BLOCKED_METADATA_HOSTNAMES.has(clean) || clean.endsWith(".metadata.google.internal")) return true;
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(clean)) return isBlockedMetadataIpv4(clean);
+  if (clean.includes(":")) {
+    const g = expandIpv6Words(clean);
+    if (!g) return true;
+    const zero6 = g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0;
+    if (zero6 && g[6] === 0 && g[7] === 0) return true; // ::
+    if (zero6 && g[6] === 0 && g[7] === 1) return false; // ::1 loopback allowed
+    if (zero6) return isBlockedMetadataIpv4(ipv4FromWords(g[6], g[7])); // IPv4-compatible
+    if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0xffff) {
+      return isBlockedMetadataIpv4(ipv4FromWords(g[6], g[7])); // IPv4-mapped
+    }
+    if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) {
+      return isBlockedMetadataIpv4(ipv4FromWords(g[6], g[7])); // NAT64
+    }
+    if (g[0] === 0x2002) return isBlockedMetadataIpv4(ipv4FromWords(g[1], g[2])); // 6to4
+    if (
+      g[0] === 0xfd00 &&
+      g[1] === 0x0ec2 &&
+      g[2] === 0 &&
+      g[3] === 0 &&
+      g[4] === 0 &&
+      g[5] === 0 &&
+      g[6] === 0 &&
+      g[7] === 0x0254
+    ) {
+      return true; // AWS IPv6 metadata fd00:ec2::254
+    }
+    if ((g[0] & 0xffc0) === 0xfe80 || (g[0] & 0xff00) === 0xff00) return true; // link-local / multicast
+  }
+  return false;
+}
+
 export function validateElectronFetchUrl(input: Parameters<typeof fetch>[0]): string {
   const raw =
     typeof input === "string"
@@ -144,6 +243,12 @@ export function validateElectronFetchUrl(input: Parameters<typeof fetch>[0]): st
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new Error(`安全策略已阻止非 HTTP(S) 协议请求：${parsed.protocol}`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("安全策略已阻止包含内嵌凭据的 URL 请求");
+  }
+  if (isBlockedCloudMetadataHost(parsed.hostname)) {
+    throw new Error("安全策略已阻止访问云元数据、链路本地或保留地址");
   }
   return parsed.toString();
 }

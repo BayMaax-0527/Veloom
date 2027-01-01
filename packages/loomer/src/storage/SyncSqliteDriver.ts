@@ -64,7 +64,11 @@ export interface StorageExtensionPort {
   id: string;
   initSchema(db: SyncSqliteDriver): void;
   snapshotTables?(db: SyncSqliteDriver): Record<string, unknown[]>;
-  restoreTables?(db: SyncSqliteDriver, tables: Record<string, unknown[]>): void;
+  restoreTables?(
+    db: SyncSqliteDriver,
+    tables: Record<string, unknown[]>,
+    options?: { merging?: boolean }
+  ): void;
   onOriginalMutated?(
     db: SyncSqliteDriver,
     originalId: string,
@@ -78,6 +82,8 @@ export interface StorageExtensionPort {
     now: number,
     replacement?: string
   ): void;
+  onOriginalsCleared?(db: SyncSqliteDriver, originalIds: string[], factIds: string[], now: number): void;
+  getProtectedOriginalIds?(db: SyncSqliteDriver): string[];
 }
 
 export interface NodeSqliteOpenOptions {

@@ -15,30 +15,37 @@ import type {
 } from "@veloom/shared";
 import { t } from "@veloom/shared/I18n.js";
 import { applyStreamEventToBlocks } from "@veloom/shared/Timeline.js";
+import { isPathWithinRoot, sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getVeloomClient } from "../services/VeloomClient.js";
+import { publishFileChanged } from "../components/FileChangeBus.js";
+import { invalidateLocalImageDataUrlCache } from "../components/markdown/RichFormattingPure.js";
+import { publishProjectFileDeleted } from "../components/SpaceViewHelpers.js";
 import { publishWorkbenchFocus } from "../components/WorkbenchFocusEvents.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import type { AppNavTab, InlineAiTaskState, LiveTurnState } from "./AppTypes.js";
+import {
+  sessionsListSeqRef,
+  upsertSessionRecordCache,
+  upsertSessionRecordsCache,
+} from "./ChatSharedState.js";
+import {
+  BROWSER_OPEN_BURST_WINDOW_MS,
+  BROWSER_OPEN_DEDUPE_MS,
+  BROWSER_OPEN_MAX_BURST,
+  createPendingDeltaQueue,
+  isSafeBrowserOpenUrl,
+  MAX_COMMANDS_BY_SESSION_ENTRIES,
+  MAX_EPHEMERAL_GROUNDING_ENTRIES,
+  MAX_SESSION_USAGES_ENTRIES,
+  mergeEphemeralGroundingBlocks,
+  reconcileStreamingSessionIds,
+  setBoundedRecordEntry,
+} from "./ChatStreamHelpers.js";
+
+export { isSafeBrowserOpenUrl, reconcileStreamingSessionIds, setBoundedRecordEntry };
+
+import { publishProjectPathChange } from "./ProjectPathChanges.js";
 import { fetchTranscript, resolveSharedMessagesFetchSeqRef } from "./UseWorkspaceBootstrap.js";
-
-const BROWSER_OPEN_BURST_WINDOW_MS = 5_000;
-const BROWSER_OPEN_MAX_BURST = 4;
-const BROWSER_OPEN_DEDUPE_MS = 800;
-
-export function isSafeBrowserOpenUrl(rawUrl: string): boolean {
-  const trimmed = rawUrl.trim();
-  if (!trimmed || trimmed.length > 4096 || /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(trimmed)) {
-    return false;
-  }
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
-    if (parsed.username || parsed.password) return false;
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 export interface UseChatStreamEventsParams {
   activeProjectId: string | null;
@@ -81,28 +88,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
     return list.map((msg) => {
       const extra = overlay.get(msg.id);
       if (!extra?.length) return msg;
-      const existing = msg.blocks ?? [];
-      const extraByProvider = new Map<string, TimelineBlock>();
-      for (const blk of extra) {
-        if (blk.type === "web_grounding") extraByProvider.set(blk.grounding.provider, blk);
-      }
-      const replaced = new Set<string>();
-      const merged = existing.map((blk) => {
-        if (blk.type === "web_grounding" && !blk.grounding.persistAllowed) {
-          const replacement = extraByProvider.get(blk.grounding.provider);
-          if (replacement) {
-            replaced.add(blk.grounding.provider);
-            return replacement;
-          }
-        }
-        return blk;
-      });
-      for (const blk of extra) {
-        if (blk.type !== "web_grounding" || !replaced.has(blk.grounding.provider)) {
-          merged.push(blk);
-        }
-      }
-      return { ...msg, blocks: merged };
+      return { ...msg, blocks: mergeEphemeralGroundingBlocks(msg.blocks ?? [], extra) };
     });
   }, []);
   const [sessionUsages, setSessionUsages] = useState<Record<string, UsageInfo>>({});
@@ -113,12 +99,19 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
     Record<string, ElicitationRequestPayload[]>
   >({});
   const mountedRef = useRef(true);
+  const prevProjectIdRef = useRef(params.activeProjectId);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
     };
   }, []);
+  useEffect(() => {
+    if (prevProjectIdRef.current !== params.activeProjectId) {
+      prevProjectIdRef.current = params.activeProjectId;
+      invalidateLocalImageDataUrlCache();
+    }
+  }, [params.activeProjectId]);
   const messagesFetchSeqRef = resolveSharedMessagesFetchSeqRef(activeSessionRef, params.messagesFetchSeqRef);
   const latestRef = useRef({ params, messagesFetchSeqRef });
   latestRef.current = { params, messagesFetchSeqRef };
@@ -135,6 +128,13 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
     let deltaRafId: number | null = null;
     const burstBySession = new Map<string, { lastPaint: number; burstLength: number }>();
     const pendingSessions = new Set<string>();
+    const pendingDeltasBySession = createPendingDeltaQueue();
+    const applyQueuedDeltasForSession = (sessionId: string) => {
+      liveTurnsRef.current = pendingDeltasBySession.applyForSession(liveTurnsRef.current, sessionId);
+    };
+    const applyAllQueuedDeltas = () => {
+      liveTurnsRef.current = pendingDeltasBySession.applyAll(liveTurnsRef.current);
+    };
     const cancelDeltaRaf = () => {
       if (deltaRafId !== null && typeof cancelAnimationFrame === "function") {
         cancelAnimationFrame(deltaRafId);
@@ -144,6 +144,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
     };
     const flushLiveTurnsSnapshot = () => {
       cancelDeltaRaf();
+      applyAllQueuedDeltas();
       setLiveTurns(liveTurnsRef.current);
     };
     const scheduleDeltaFlush = (sessionId: string, length: number) => {
@@ -155,6 +156,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       pendingSessions.add(sessionId);
       if (typeof requestAnimationFrame !== "function") {
         pendingSessions.clear();
+        applyAllQueuedDeltas();
         setLiveTurns(liveTurnsRef.current);
         return;
       }
@@ -183,6 +185,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
         pendingSessions.clear();
         deltaRafId = null;
         if (!mountedRef.current) return;
+        applyAllQueuedDeltas();
         setLiveTurns(liveTurnsRef.current);
       };
       deltaRafId = requestAnimationFrame(paint);
@@ -191,7 +194,11 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       const { params: cur, messagesFetchSeqRef: fetchSeqRef } = latestRef.current;
 
       if (ev.type === "draft_proposed") {
-        if (ev.draft.projectRoot !== cur.activeProjectPathRef.current) return;
+        const root = cur.activeProjectPathRef.current;
+        const matchesProject = ev.draft.projectRoot
+          ? sameWorkspacePath(ev.draft.projectRoot, root)
+          : Boolean(ev.draft.filePath && root && isPathWithinRoot(ev.draft.filePath, root));
+        if (!matchesProject) return;
         cur.setDrafts((prev) => [ev.draft, ...prev.filter((d) => d.draftId !== ev.draft.draftId)]);
         if (!cur.navTabRef || cur.navTabRef.current === "chat") {
           if (cur.setChatRightPaneOpen) cur.setChatRightPaneOpen(true);
@@ -206,12 +213,21 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "draft_updated") {
-        cur.setDrafts((prev) => prev.map((d) => (d.draftId === ev.draft.draftId ? ev.draft : d)));
+        const root = cur.activeProjectPathRef.current;
+        const matchesProject = ev.draft.projectRoot
+          ? sameWorkspacePath(ev.draft.projectRoot, root)
+          : Boolean(ev.draft.filePath && root && isPathWithinRoot(ev.draft.filePath, root));
+        if (!matchesProject) return;
+        cur.setDrafts((prev) =>
+          prev.some((d) => d.draftId === ev.draft.draftId)
+            ? prev.map((d) => (d.draftId === ev.draft.draftId ? ev.draft : d))
+            : [ev.draft, ...prev]
+        );
         return;
       }
 
       if (ev.type === "workbench_focus") {
-        if (ev.projectRoot !== cur.activeProjectPathRef.current) return;
+        if (!sameWorkspacePath(ev.projectRoot, cur.activeProjectPathRef.current)) return;
         if (!cur.navTabRef || cur.navTabRef.current === "chat") {
           if (cur.setChatRightPaneOpen) cur.setChatRightPaneOpen(true, ev.sessionId);
           else cur.setShowRightPane(true);
@@ -243,31 +259,72 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "usage_update") {
-        setSessionUsages((prev) => ({ ...prev, [ev.sessionId]: ev.usage }));
+        setSessionUsages((prev) =>
+          setBoundedRecordEntry(prev, ev.sessionId, ev.usage, MAX_SESSION_USAGES_ENTRIES)
+        );
         return;
       }
 
       if (ev.type === "session_updated") {
+        upsertSessionRecordCache(ev.session);
         cur.setSessions((prev) => prev.map((s) => (s.id === ev.session.id ? ev.session : s)));
         return;
       }
 
       if (ev.type === "commands_updated") {
-        setCommandsBySession((prev) => ({
-          ...prev,
-          [ev.sessionId]: { providerId: ev.providerId, commands: ev.commands },
-        }));
+        setCommandsBySession((prev) =>
+          setBoundedRecordEntry(
+            prev,
+            ev.sessionId,
+            { providerId: ev.providerId, commands: ev.commands },
+            MAX_COMMANDS_BY_SESSION_ENTRIES
+          )
+        );
         return;
       }
 
       if (ev.type === "file_changed") {
+        invalidateLocalImageDataUrlCache(ev.filePath);
+        publishFileChanged(ev.filePath);
         setFileChangedSignal((prev) => ({ filePath: ev.filePath, seq: (prev?.seq ?? 0) + 1 }));
+        return;
+      }
+
+      if (ev.type === "project_path_changed") {
+        for (const c of ev.changes) {
+          publishProjectPathChange({ root: ev.projectRoot, from: c.from, to: c.to, directory: true });
+        }
+        return;
+      }
+
+      if (ev.type === "project_file_deleted") {
+        publishProjectFileDeleted({ root: ev.projectRoot, path: ev.path, directory: true });
         return;
       }
 
       if (ev.type === "browser_open_url") {
         if (!isSafeBrowserOpenUrl(ev.url)) return;
-        const hasActiveTurn = Object.keys(liveTurnsRef.current).length > 0;
+        const scopedEv = ev as typeof ev & {
+          sessionId?: string;
+          projectId?: string;
+          source?: "bridge" | "webview";
+        };
+        const matchesActiveProject = !scopedEv.projectId || scopedEv.projectId === cur.activeProjectId;
+        const matchesActiveSession = scopedEv.sessionId
+          ? scopedEv.sessionId === cur.activeSessionRef.current
+          : Boolean(cur.activeSessionRef.current && cur.activeSessionRef.current in liveTurnsRef.current);
+        if (!matchesActiveProject) {
+          return;
+        }
+        if (scopedEv.sessionId && !matchesActiveSession) {
+          return;
+        }
+        const hasActiveTurn = matchesActiveSession
+          ? Boolean(cur.activeSessionRef.current && cur.activeSessionRef.current in liveTurnsRef.current)
+          : Object.keys(liveTurnsRef.current).length > 0;
+        if (cur.navTabRef && cur.navTabRef.current !== "chat" && !matchesActiveSession) {
+          return;
+        }
         if (cur.navTabRef && cur.navTabRef.current !== "chat" && !hasActiveTurn) {
           return;
         }
@@ -330,6 +387,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
 
       if (ev.type === "turn_started") {
         burstBySession.delete(ev.sessionId);
+        pendingDeltasBySession.delete(ev.sessionId);
         const startedState: LiveTurnState = {
           providerId: ev.providerId,
           startedAt: ev.startedAt,
@@ -371,6 +429,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
 
       if (ev.type === "turn_steer_committed") {
         burstBySession.delete(ev.sessionId);
+        pendingDeltasBySession.delete(ev.sessionId);
         const nextLiveState: LiveTurnState = {
           providerId: ev.providerId,
           startedAt: ev.startedAt,
@@ -398,6 +457,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
 
       if (ev.type === "turn_released") {
         burstBySession.delete(ev.sessionId);
+        pendingDeltasBySession.delete(ev.sessionId);
         // Always clean up liveTurns on turn_released (not only outcome === "cancelled") so retry-cancel
         // or teardown errors never leave a zombie isStreaming === true lock.
         if (ev.sessionId in liveTurnsRef.current) {
@@ -461,16 +521,21 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       ) {
         const curRef = liveTurnsRef.current[ev.sessionId];
         if (curRef) {
-          liveTurnsRef.current = {
-            ...liveTurnsRef.current,
-            [ev.sessionId]: {
-              ...curRef,
-              blocks: applyStreamEventToBlocks(curRef.blocks, ev),
-            },
-          };
           if (ev.type === "text_delta" || ev.type === "thought_delta") {
+            pendingDeltasBySession.enqueue(ev.sessionId, ev.type, ev.text);
             scheduleDeltaFlush(ev.sessionId, ev.text.length);
           } else {
+            applyQueuedDeltasForSession(ev.sessionId);
+            const latestTurn = liveTurnsRef.current[ev.sessionId];
+            if (latestTurn) {
+              liveTurnsRef.current = {
+                ...liveTurnsRef.current,
+                [ev.sessionId]: {
+                  ...latestTurn,
+                  blocks: applyStreamEventToBlocks(latestTurn.blocks, ev),
+                },
+              };
+            }
             flushLiveTurnsSnapshot();
           }
           return;
@@ -556,19 +621,34 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
 
       if (ev.type === "turn_completed") {
         burstBySession.delete(ev.sessionId);
+        applyQueuedDeltasForSession(ev.sessionId);
         const liveRef = liveTurnsRef.current[ev.sessionId];
         if (liveRef) {
           const ephemeral = liveRef.blocks.filter(
             (b) => b.type === "web_grounding" && !b.grounding.persistAllowed
           );
           if (ephemeral.length > 0 && ev.message?.id) {
-            ephemeralGroundingRef.current.set(ev.message.id, ephemeral);
+            const cache = ephemeralGroundingRef.current;
+            if (cache.has(ev.message.id)) cache.delete(ev.message.id);
+            cache.set(ev.message.id, ephemeral);
+            if (cache.size > MAX_EPHEMERAL_GROUNDING_ENTRIES) {
+              const oldest = cache.keys().next().value;
+              if (oldest !== undefined) cache.delete(oldest);
+            }
           }
           const nextRef = { ...liveTurnsRef.current };
           delete nextRef[ev.sessionId];
           liveTurnsRef.current = nextRef;
         }
         flushLiveTurnsSnapshot();
+        if (ev.sessionId === cur.activeSessionRef.current && ev.message) {
+          const optimisticMsg = hydrateEphemeralGrounding([ev.message])[0];
+          if (optimisticMsg) {
+            cur.setMessages((prev) =>
+              prev.some((m) => m.id === optimisticMsg.id) ? prev : [...prev, optimisticMsg]
+            );
+          }
+        }
         setPendingPermissionsBySession((prev) => {
           const queue = prev[ev.sessionId];
           if (!queue) return prev;
@@ -615,21 +695,31 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
             .catch(() => {});
         }
         const capturedProjectId = cur.activeProjectId;
+        const capturedQuery = cur.searchQueryRef.current;
         if (capturedProjectId) {
+          const listSeq = ++sessionsListSeqRef.current;
           void getVeloomClient()
-            .sessions.list(capturedProjectId, cur.searchQueryRef.current)
+            .sessions.list(capturedProjectId, capturedQuery)
             .then((list) => {
               const live = latestRef.current.params;
-              if (live.activeProjectId === capturedProjectId) {
+              if (
+                mountedRef.current &&
+                listSeq === sessionsListSeqRef.current &&
+                live.activeProjectId === capturedProjectId &&
+                live.searchQueryRef.current === capturedQuery
+              ) {
+                upsertSessionRecordsCache(list);
                 live.setSessions(list);
               }
-            });
+            })
+            .catch(() => {});
         }
         return;
       }
 
       if (ev.type === "app_state_restored") {
         burstBySession.clear();
+        pendingDeltasBySession.clear();
         cancelDeltaRaf();
         fetchSeqRef.current += 1;
         liveTurnsRef.current = {};
@@ -644,6 +734,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
 
       if (ev.type === "turn_error") {
         burstBySession.delete(ev.sessionId);
+        pendingDeltasBySession.delete(ev.sessionId);
         if (ev.sessionId in liveTurnsRef.current) {
           const nextRef = { ...liveTurnsRef.current };
           delete nextRef[ev.sessionId];
@@ -704,16 +795,19 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
     });
     return () => {
       cancelDeltaRaf();
+      pendingDeltasBySession.clear();
       unsub();
     };
   }, [hydrateEphemeralGrounding]);
 
   const activeLiveTurn = activeSessionId ? (liveTurns[activeSessionId] ?? null) : null;
   const isStreaming = activeLiveTurn !== null;
-  const streamingSessionIds = useMemo<ReadonlySet<string>>(
-    () => new Set(Object.keys(liveTurns)),
-    [liveTurns]
-  );
+  const streamingSessionIdsRef = useRef<ReadonlySet<string>>(new Set());
+  const streamingSessionIds = useMemo<ReadonlySet<string>>(() => {
+    const next = reconcileStreamingSessionIds(streamingSessionIdsRef.current, liveTurns);
+    streamingSessionIdsRef.current = next;
+    return next;
+  }, [liveTurns]);
   const streamingSessionId = useMemo(() => Object.keys(liveTurns)[0] ?? null, [liveTurns]);
   const pendingPermission = activeSessionId
     ? (pendingPermissionsBySession[activeSessionId]?.[0] ?? null)

@@ -30,6 +30,8 @@ export function surfaceProgress() {
   let length = 0;
   return (chunk: string) => {
     const text = tail + chunk;
+    const wasInside = inside;
+    let bodyToCheck = text;
     if (!inside) {
       const fence = /(?:^|\n) {0,3}(?:\x60{3}|~{3})veloom-ui[ \t]*\r?\n/i.exec(text);
       if (!fence) {
@@ -37,10 +39,12 @@ export function surfaceProgress() {
         return;
       }
       inside = true;
-      length = text.length - fence.index - fence[0].length;
+      bodyToCheck = text.slice(fence.index + fence[0].length);
+      length = bodyToCheck.length;
     } else length += chunk.length;
     tail = text.slice(-40);
-    if (/\n(?:\x60{3}|~{3})(?:\s|$)/.test(text) || length > 128 * 1024) {
+    const closeRe = wasInside ? /\n(?:\x60{3}|~{3})(?:\s|$)/ : /(?:^|\n)(?:\x60{3}|~{3})(?:\s|$)/;
+    if (closeRe.test(bodyToCheck) || length > 128 * 1024) {
       inside = false;
       tail = "";
       length = 0;

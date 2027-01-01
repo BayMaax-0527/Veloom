@@ -1,10 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Ensure Homebrew / standard macOS Node paths are available when triggered from GUI Git clients
+# Ensure Homebrew / Node version manager shims are available when triggered from GUI Git clients
+for dir in "$HOME/.volta/bin" "$HOME/.fnm/aliases/default/bin" "$HOME/.asdf/shims" "$HOME/.local/share/mise/shims"; do
+  if [ -d "$dir" ]; then
+    export PATH="$dir:$PATH"
+  fi
+done
+if [ -d "$HOME/.nvm/versions/node" ]; then
+  nvm_latest="$(ls -1 "$HOME/.nvm/versions/node" 2>/dev/null | sort -V | tail -n 1 || true)"
+  if [ -n "$nvm_latest" ] && [ -d "$HOME/.nvm/versions/node/$nvm_latest/bin" ]; then
+    export PATH="$HOME/.nvm/versions/node/$nvm_latest/bin:$PATH"
+  fi
+fi
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 # Fast (<1s) pre-commit guardrail: Iron/Visual/Arch rules + Biome format & error-level lint on staged files
 npm run --silent check:rules
+if git diff --cached --name-only | grep -qE '^(package\.json|package-lock\.json|\.github/)'; then
+  npm run --silent check:supply-chain
+fi
 npx --no-install biome format --staged --no-errors-on-unmatched
 npx --no-install biome lint --staged --diagnostic-level=error --no-errors-on-unmatched

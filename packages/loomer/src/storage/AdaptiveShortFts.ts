@@ -63,34 +63,39 @@ export function resolveShortTokensFunctionName(options?: ShortFtsOptions): strin
   return name;
 }
 
+function isAsciiDigit(cp: number): boolean {
+  return cp >= 48 && cp <= 57;
+}
+
 /**
- * Extract 2-character ideographic bigrams and 2-character standalone ASCII alphanumeric tokens.
+ * Extract 2-character ideographic bigrams, mixed CJK+digit bigrams (e.g. "3月", "第2"),
+ * and 2-character standalone ASCII alphanumeric tokens.
  */
 export function extractShortTokens(parts: readonly string[]): string {
   const tokens = new Set<string>();
   for (const part of parts) {
     if (!part) continue;
-    let prevChar = "";
-    let prevIdeo = false;
+    const chars = [...part];
     let asciiRun = "";
-    for (const ch of part) {
+    for (let i = 0; i < chars.length; i += 1) {
+      const ch = chars[i]!;
       const cp = ch.codePointAt(0) ?? 0;
       const ideo = isIdeographicCodePoint(cp);
-      if (ideo) {
+      const digit = isAsciiDigit(cp);
+      if (i > 0) {
+        const prev = chars[i - 1]!;
+        const prevCp = prev.codePointAt(0) ?? 0;
+        const prevIdeo = isIdeographicCodePoint(prevCp);
+        const prevDigit = isAsciiDigit(prevCp);
+        if ((ideo && prevIdeo) || (ideo && prevDigit) || (digit && prevIdeo)) {
+          tokens.add(prev + ch);
+        }
+      }
+      if (isAsciiAlnum(cp)) {
+        if (asciiRun.length <= 2) asciiRun += ch;
+      } else {
         if (asciiRun.length === 2) tokens.add(asciiRun.toLowerCase());
         asciiRun = "";
-        if (prevIdeo) tokens.add(prevChar + ch);
-        prevChar = ch;
-        prevIdeo = true;
-      } else {
-        prevChar = "";
-        prevIdeo = false;
-        if (isAsciiAlnum(cp)) {
-          if (asciiRun.length <= 2) asciiRun += ch;
-        } else {
-          if (asciiRun.length === 2) tokens.add(asciiRun.toLowerCase());
-          asciiRun = "";
-        }
       }
     }
     if (asciiRun.length === 2) tokens.add(asciiRun.toLowerCase());
@@ -107,6 +112,12 @@ export function twoCharQueryToken(term: string): string | null {
   const cp0 = chars[0]!.codePointAt(0) ?? 0;
   const cp1 = chars[1]!.codePointAt(0) ?? 0;
   if (isIdeographicCodePoint(cp0) && isIdeographicCodePoint(cp1)) return term;
+  if (
+    (isIdeographicCodePoint(cp0) && isAsciiDigit(cp1)) ||
+    (isAsciiDigit(cp0) && isIdeographicCodePoint(cp1))
+  ) {
+    return term;
+  }
   if (isAsciiAlnum(cp0) && isAsciiAlnum(cp1)) return term.toLowerCase();
   return null;
 }

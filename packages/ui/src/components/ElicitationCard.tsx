@@ -1,14 +1,14 @@
-import { t } from "@veloom/shared/I18n.js";
-import type React from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ExternalLink, HelpCircle, ShieldAlert } from "lucide-react";
-import { useT } from "../app/UseLocale.js";
 import type {
   ElicitationContentValue,
   ElicitationDecisionPayload,
   ElicitationFieldSpec,
   ElicitationRequestPayload,
 } from "@veloom/shared";
+import { t } from "@veloom/shared/I18n.js";
+import { AlertTriangle, ExternalLink, HelpCircle, ShieldAlert } from "lucide-react";
+import type React from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import { isSafeElicitationRegex, sanitizeTrustDisplayText } from "./ComputerUseAuthCard.js";
 
 export { isSafeElicitationRegex };
@@ -186,13 +186,20 @@ export function validateAndCollect(
         return { ok: false, error: t("cm.elicit.errDateTime", { title: field.title }) };
       }
       text = iso;
-    } else if (field.format === "date" && !DATE_FORMAT_RE.test(text.trim())) {
-      return { ok: false, error: t("cm.elicit.errDate", { title: field.title }) };
-    } else if (field.format === "email" && !EMAIL_FORMAT_RE.test(text.trim())) {
-      return { ok: false, error: t("cm.elicit.errEmail", { title: field.title }) };
+    } else if (field.format === "date") {
+      text = text.trim();
+      if (!DATE_FORMAT_RE.test(text)) {
+        return { ok: false, error: t("cm.elicit.errDate", { title: field.title }) };
+      }
+    } else if (field.format === "email") {
+      text = text.trim();
+      if (!EMAIL_FORMAT_RE.test(text)) {
+        return { ok: false, error: t("cm.elicit.errEmail", { title: field.title }) };
+      }
     } else if (field.format === "uri") {
+      text = text.trim();
       try {
-        const u = new URL(text.trim());
+        const u = new URL(text);
         if (!u.protocol) throw new Error("missing protocol");
       } catch {
         return { ok: false, error: t("cm.elicit.errUri", { title: field.title }) };
@@ -214,7 +221,16 @@ export function validateAndCollect(
         error: t("cm.elicit.errMaxLength", { title: field.title, count: field.maxLength }),
       };
     }
-    if (field.pattern && text.length <= MAX_PATTERN_TEST_INPUT_LEN && isSafeElicitationRegex(field.pattern)) {
+    if (field.pattern && isSafeElicitationRegex(field.pattern)) {
+      if (text.length > MAX_PATTERN_TEST_INPUT_LEN) {
+        return {
+          ok: false,
+          error: t("cm.elicit.errPatternTooLong", {
+            title: sanitizeTrustDisplayText(field.title).text,
+            count: MAX_PATTERN_TEST_INPUT_LEN,
+          }),
+        };
+      }
       try {
         if (!new RegExp(field.pattern).test(text)) {
           return {
@@ -237,6 +253,8 @@ function inspectDisplayUrl(
   if (!rawUrl) return null;
   try {
     const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    if (!parsed.host) return null;
     return {
       host: sanitizeTrustDisplayText(parsed.host).text,
       isPunycode: parsed.hostname.split(".").some((part) => part.toLowerCase().startsWith("xn--")),
@@ -250,11 +268,13 @@ function inspectDisplayUrl(
 export function ElicitationCard({
   request,
   queueCount = 1,
+  cooldownMs = 0,
   onDecision,
   onOpenExternalUrl,
 }: {
   request: ElicitationRequestPayload;
   queueCount?: number;
+  cooldownMs?: number;
   onDecision: (requestId: string, decision: ElicitationDecisionPayload) => Promise<void> | void;
   onOpenExternalUrl: (url: string) => Promise<boolean> | void;
 }) {
@@ -262,6 +282,7 @@ export function ElicitationCard({
   const [draft, setDraft] = useState<Record<string, FormDraftValue>>(() => buildInitialDraft(request.fields));
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [inCooldown, setInCooldown] = useState(cooldownMs > 0);
   const [openedExternal, setOpenedExternal] = useState(false);
   const submittingRef = useRef(false);
 
@@ -305,8 +326,22 @@ export function ElicitationCard({
     };
   }, []);
 
+  useEffect(() => {
+    if (!request.requestId || cooldownMs <= 0) {
+      setInCooldown(false);
+      return;
+    }
+    setInCooldown(true);
+    const timer = window.setTimeout(() => {
+      if (mountedRef.current) setInCooldown(false);
+    }, cooldownMs);
+    return () => window.clearTimeout(timer);
+  }, [request.requestId, cooldownMs]);
+
+  const actionDisabled = submitting || inCooldown;
+
   async function submitDecision(decision: ElicitationDecisionPayload) {
-    if (submitting || submittingRef.current) return;
+    if (actionDisabled || submittingRef.current) return;
     submittingRef.current = true;
     setSubmitting(true);
     setError(null);
@@ -350,7 +385,7 @@ export function ElicitationCard({
   }
 
   async function handleOpenUrl() {
-    if (!request.url) return;
+    if (!parsedUrl || !request.url) return;
     setError(null);
     try {
       const ok = await onOpenExternalUrl(request.url);
@@ -397,7 +432,7 @@ export function ElicitationCard({
           {queueCount > 1 && <span className="elicit-queue-badge">1 / {queueCount}</span>}
         </div>
         <div className="perm-summary">{safeMessage.text}</div>
-        {parsedUrl && (
+        {parsedUrl ? (
           <div className="elicit-url-panel">
             <div className="elicit-url-origin-row">
               <span className="elicit-url-origin-label">{tr("cm.elicit.targetDomain")}</span>
@@ -414,7 +449,7 @@ export function ElicitationCard({
               <button
                 type="button"
                 className={`${openedExternal ? "btn-ghost" : "btn-primary"} btn-sm elicit-open-btn`}
-                disabled={submitting}
+                disabled={actionDisabled}
                 onClick={() => void handleOpenUrl()}
               >
                 <ExternalLink size={13} />
@@ -422,14 +457,23 @@ export function ElicitationCard({
               </button>
             </div>
           </div>
+        ) : (
+          <div className="elicit-error" role="alert">
+            {tr("cm.elicit.errInvalidUrl")}
+          </div>
         )}
         {openedExternal && <div className="elicit-hint">{tr("cm.elicit.openedBrowserHint")}</div>}
-        {error && <div className="elicit-error">{error}</div>}
+        {error && (
+          <div className="elicit-error" role="alert">
+            {error}
+          </div>
+        )}
+        {inCooldown && <div className="elicit-hint">{tr("permission.cooldownHint")}</div>}
         <div className="perm-actions">
           <button
             type="button"
             className={openedExternal ? "btn-primary" : "btn-ghost"}
-            disabled={submitting}
+            disabled={actionDisabled || !parsedUrl}
             onClick={() => void submitDecision({ action: "accept" })}
           >
             {submitting ? tr("cm.elicit.submitting") : tr("cm.elicit.doneAndContinue")}
@@ -437,7 +481,7 @@ export function ElicitationCard({
           <button
             type="button"
             className="btn-ghost"
-            disabled={submitting}
+            disabled={actionDisabled}
             onClick={() => void submitDecision({ action: "decline" })}
           >
             {tr("cm.common.decline")}
@@ -445,7 +489,7 @@ export function ElicitationCard({
           <button
             type="button"
             className="btn-ghost"
-            disabled={submitting}
+            disabled={actionDisabled}
             onClick={() => void submitDecision({ action: "cancel" })}
           >
             {tr("common.cancel")}
@@ -659,16 +703,21 @@ export function ElicitationCard({
         })}
       </div>
 
-      {error && <div className="elicit-error">{error}</div>}
+      {error && (
+        <div className="elicit-error" role="alert">
+          {error}
+        </div>
+      )}
+      {inCooldown && <div className="elicit-hint">{tr("permission.cooldownHint")}</div>}
 
       <div className="perm-actions">
-        <button type="submit" className="btn-primary" disabled={submitting}>
+        <button type="submit" className="btn-primary" disabled={actionDisabled}>
           {submitting ? tr("cm.elicit.submitting") : tr("cm.elicit.submitAndContinue")}
         </button>
         <button
           type="button"
           className="btn-ghost"
-          disabled={submitting}
+          disabled={actionDisabled}
           onClick={() => void submitDecision({ action: "decline" })}
         >
           {tr("cm.common.decline")}
@@ -676,7 +725,7 @@ export function ElicitationCard({
         <button
           type="button"
           className="btn-ghost"
-          disabled={submitting}
+          disabled={actionDisabled}
           onClick={() => void submitDecision({ action: "cancel" })}
         >
           {tr("common.cancel")}

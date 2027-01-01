@@ -66,9 +66,9 @@ test("registry packages, executable names and ACP arguments remain separate acro
       r.launchArgs,
     ]),
     [
-      ["dirac", "dirac-cli", "dirac", "dirac", ["--acp"]],
-      ["sigit", "@smbcloud/sigit", "sigit", "sigit", ["--acp"]],
-      ["kilo", "@kilocode/cli", "kilo", "kilo", ["acp"]],
+      ["dirac", "dirac-cli@0.6.8", "dirac", "dirac", ["--acp"]],
+      ["sigit", "@smbcloud/sigit@1.7.12", "sigit", "sigit", ["--acp"]],
+      ["kilo", "@kilocode/cli@7.11.2", "kilo", "kilo", ["acp"]],
       ["fast-agent", "fast-agent-acp==0.10.66", "fast-agent-acp", "fast-agent-acp", ["-x"]],
       ["minion-code", "minion-code@0.1.44", "minion-code", "minion-code", ["acp"]],
     ]

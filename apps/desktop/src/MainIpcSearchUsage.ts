@@ -4,7 +4,6 @@ import type { GlobalSearchItem, SearchLocation, UsageRange } from "@veloom/share
 import { ownsLoomFrame } from "./CoreLoomIpc.js";
 import { searchCore } from "./CoreSearch.js";
 import { listSearchFiles } from "./DocumentSearch.js";
-import { searchWorkspaceRichDocs } from "./FullTextIndexer.js";
 import { buildCliSpawnEnv, type MainRuntime } from "./MainRuntime.js";
 import { searchProjectContent } from "./ProjectDevtools.js";
 import { searchInboxDays } from "./QuickInbox.js";
@@ -106,45 +105,14 @@ export function registerSearchAndUsageIpc(rt: MainRuntime): void {
             });
           }
           if (q) {
-            const [richHits, contentRes] = await Promise.all([
-              searchWorkspaceRichDocs(project.path, query.trim(), {
-                files,
-                signal,
-                maxHits: 12,
-                maxHitsPerFile: 1,
-              }).catch(() => []),
-              searchProjectContent(
-                project.path,
-                query.trim(),
-                {
-                  maxMatches: 24,
-                },
-                { files, signal }
-              ).catch(() => null),
-            ]);
-            for (const hit of richHits) {
-              if (isProtectedSensitiveFile(hit.relativePath, protectedPatterns).protected) continue;
-              if (seenFilePaths.has(hit.filePath)) {
-                const item = results.find((result) => result.kind === "file" && result.path === hit.filePath);
-                if (item) {
-                  item.location = hit.location;
-                  item.snippet = hit.snippet;
-                  item.subtitle = `${hit.kindLabel}正文 · ${hit.locator} · ${hit.relativePath}`;
-                }
-                continue;
-              }
-              seenFilePaths.add(hit.filePath);
-              results.push({
-                id: `file-content:${hit.filePath}:${hit.line}`,
-                kind: "file",
-                title: hit.name,
-                subtitle: `${hit.kindLabel}正文 · ${hit.locator} · ${hit.relativePath}`,
-                targetId: hit.filePath,
-                path: hit.filePath,
-                snippet: hit.snippet,
-                location: hit.location,
-              });
-            }
+            const contentRes = await searchProjectContent(
+              project.path,
+              query.trim(),
+              {
+                maxMatches: 24,
+              },
+              { files, signal }
+            ).catch(() => null);
             if (contentRes) {
               let addedTextFiles = 0;
               for (const group of contentRes.files) {
@@ -235,21 +203,22 @@ export function registerSearchAndUsageIpc(rt: MainRuntime): void {
       if (signal.aborted) return [];
       if (ownsLoomFrame(rt, _e)) {
         try {
-          const [state, liteHits] = await Promise.all([
-            rt.loomCore.overview(),
-            typeof rt.loomCore.searchLite === "function"
-              ? rt.loomCore.searchLite(q).catch(() => [])
-              : Promise.resolve([]),
-          ]);
-          if (signal.aborted) return [];
-          if (ownsLoomFrame(rt, _e)) {
-            const coreHits = searchCore(state, q);
-            const seenLoomTargets = new Set(coreHits.map((item) => item.targetId));
-            results.push(...coreHits);
-            for (const hit of liteHits) {
-              if (seenLoomTargets.has(hit.targetId)) continue;
-              seenLoomTargets.add(hit.targetId);
-              results.push(hit);
+          if (typeof rt.loomCore.searchLite === "function") {
+            const liteHits = await rt.loomCore.searchLite(q).catch(() => []);
+            if (signal.aborted) return [];
+            if (ownsLoomFrame(rt, _e)) {
+              const seenLoomTargets = new Set<string>();
+              for (const hit of liteHits) {
+                if (seenLoomTargets.has(hit.targetId)) continue;
+                seenLoomTargets.add(hit.targetId);
+                results.push(hit);
+              }
+            }
+          } else {
+            const state = await rt.loomCore.overview();
+            if (signal.aborted) return [];
+            if (ownsLoomFrame(rt, _e)) {
+              results.push(...searchCore(state, q));
             }
           }
         } catch {

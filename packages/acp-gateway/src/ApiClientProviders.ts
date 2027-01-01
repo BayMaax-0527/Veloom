@@ -29,6 +29,7 @@ import {
   parseToolArgsStrict,
   readErrorBody,
   sanitizeSchemaForGemini,
+  setHeaderCaseInsensitive,
   usesGpt6Responses,
   type OpenAiUsage,
   type RunApiTurnOptions,
@@ -160,7 +161,7 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
     ...(profile.headers ?? {}),
   };
   if (profile.apiKey.trim()) {
-    headers.Authorization = `Bearer ${profile.apiKey.trim()}`;
+    setHeaderCaseInsensitive(headers, "Authorization", `Bearer ${profile.apiKey.trim()}`);
   }
 
   const toolDefs = (options.tools ?? []).map((t) => ({
@@ -282,6 +283,7 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
   const toolCallsByIndex = new Map<number, { id: string; name: string; argumentsText: string }>();
   const indexByCallId = new Map<string, number>();
   let nextUnindexedSlot = 0;
+  let lastActiveSlot = 0;
 
   let finished = false;
   stopReason = "end_turn";
@@ -454,8 +456,18 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
         for (const tc of delta.tool_calls) {
           let idx: number;
           if (typeof tc.index === "number" && Number.isInteger(tc.index) && tc.index >= 0) {
-            idx = tc.index;
-            if (tc.id) indexByCallId.set(tc.id, idx);
+            const slot = toolCallsByIndex.get(tc.index);
+            if (tc.id && indexByCallId.has(tc.id) && indexByCallId.get(tc.id) !== tc.index) {
+              idx = indexByCallId.get(tc.id)!;
+            } else if (tc.id && slot && slot.id && slot.id !== tc.id && (slot.name || slot.argumentsText)) {
+              while (toolCallsByIndex.has(nextUnindexedSlot)) nextUnindexedSlot += 1;
+              idx = nextUnindexedSlot;
+              nextUnindexedSlot += 1;
+              indexByCallId.set(tc.id, idx);
+            } else {
+              idx = tc.index;
+              if (tc.id) indexByCallId.set(tc.id, idx);
+            }
           } else if (tc.id && indexByCallId.has(tc.id)) {
             idx = indexByCallId.get(tc.id)!;
           } else if (tc.id) {
@@ -464,8 +476,9 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
             nextUnindexedSlot += 1;
             indexByCallId.set(tc.id, idx);
           } else {
-            idx = Math.max(0, nextUnindexedSlot - 1);
+            idx = lastActiveSlot;
           }
+          lastActiveSlot = idx;
           const existing = toolCallsByIndex.get(idx) ?? {
             id: tc.id || `call_${randomUUID().slice(0, 8)}`,
             name: "",
@@ -577,7 +590,7 @@ async function requestGemini(options: ProviderRequest): Promise<ApiCompletion> {
     ...(profile.headers ?? {}),
   };
   if (profile.apiKey.trim()) {
-    headers["x-goog-api-key"] = profile.apiKey.trim();
+    setHeaderCaseInsensitive(headers, "x-goog-api-key", profile.apiKey.trim());
   }
 
   const functionDeclarations = (options.tools ?? []).map((t) => ({
@@ -606,35 +619,38 @@ async function requestGemini(options: ProviderRequest): Promise<ApiCompletion> {
   const geminiHeaderTimeoutMs = options.headerTimeoutMs ?? 60_000;
   const geminiIdleTimeoutMs = options.streamIdleTimeoutMs ?? 90_000;
   const sendGemini = async () => {
-    const headerGuard = createHeaderTimeoutSignal(signal, geminiHeaderTimeoutMs);
-    try {
-      return await fetchWithResilience({
-        fetchImpl,
-        url,
-        init: {
-          method: "POST",
-          headers,
-          body: JSON.stringify(body),
-          signal: headerGuard.signal,
-        },
-        providerName: profile.name,
-        modelId: model,
-        priority: options.priority,
-        signal,
-        maxRetries: options.maxRetries,
-        sleep: options.retrySleep,
-        breaker: options.breaker,
-        onRetry: (info) => {
-          const sec = (info.delayMs / 1000).toFixed(1);
-          callbacks?.onStage?.(
-            "waiting_response",
-            `${profile.name} ${info.reason}，${sec}s 后第 ${info.attempt}/${info.maxRetries} 次重试…`
-          );
-        },
-      });
-    } finally {
-      headerGuard.clear();
-    }
+    return await fetchWithResilience({
+      // Create a fresh per-attempt header timeout inside fetchImpl so queue wait and retry
+      // backoffs do not exhaust a single shared timeout across attempts.
+      fetchImpl: async (reqUrl, reqInit) => {
+        const headerGuard = createHeaderTimeoutSignal(signal, geminiHeaderTimeoutMs);
+        try {
+          return await fetchImpl(reqUrl, { ...(reqInit ?? {}), signal: headerGuard.signal });
+        } finally {
+          headerGuard.clear();
+        }
+      },
+      url,
+      init: {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+      },
+      providerName: profile.name,
+      modelId: model,
+      priority: options.priority,
+      signal,
+      maxRetries: options.maxRetries,
+      sleep: options.retrySleep,
+      breaker: options.breaker,
+      onRetry: (info) => {
+        const sec = (info.delayMs / 1000).toFixed(1);
+        callbacks?.onStage?.(
+          "waiting_response",
+          `${profile.name} ${info.reason}，${sec}s 后第 ${info.attempt}/${info.maxRetries} 次重试…`
+        );
+      },
+    });
   };
   let res = await sendGemini();
   if (res.status === 400 && body.generationConfig) {
@@ -657,14 +673,7 @@ async function requestGemini(options: ProviderRequest): Promise<ApiCompletion> {
   let failedFinishReason: string | undefined;
 
   let finished = false;
-  if (!res.body) throw new Error(`${profile.name} 未返回响应流`);
-  for await (const ev of iterateSseEvents(res.body, signal, geminiIdleTimeoutMs)) {
-    let parsed: Record<string, unknown>;
-    try {
-      parsed = JSON.parse(ev.data) as Record<string, unknown>;
-    } catch {
-      throw new Error(`${profile.name} 流式响应数据损坏，回复不完整`);
-    }
+  const processGeminiChunk = (parsed: Record<string, unknown>) => {
     if (parsed.error) {
       const errObj = parsed.error as { message?: string } | string;
       const msg = typeof errObj === "string" ? errObj : errObj.message || JSON.stringify(errObj);
@@ -702,7 +711,7 @@ async function requestGemini(options: ProviderRequest): Promise<ApiCompletion> {
       finishReason?: string;
     }>;
     const cand = candidates?.[0];
-    if (!cand) continue;
+    if (!cand) return;
     if (cand.groundingMetadata) {
       const grounding = extractGeminiGrounding(
         cand.groundingMetadata,
@@ -720,7 +729,7 @@ async function requestGemini(options: ProviderRequest): Promise<ApiCompletion> {
         failedFinishReason = stopReason;
       }
     }
-    if (failedFinishReason) continue;
+    if (failedFinishReason) return;
     for (const part of cand.content?.parts ?? []) {
       const thoughtSignature = typeof part.thoughtSignature === "string" ? part.thoughtSignature : undefined;
       if (part.thought && typeof part.text === "string") {
@@ -748,6 +757,30 @@ async function requestGemini(options: ProviderRequest): Promise<ApiCompletion> {
       } else if (thoughtSignature) {
         modelParts.push({ ...(part.thought ? { thought: true } : {}), thoughtSignature });
       }
+    }
+  };
+
+  const contentType = res.headers.get("content-type") || "";
+  if (!res.body || !contentType.includes("text/event-stream")) {
+    const json = (await res.json()) as unknown;
+    const chunks = Array.isArray(json) ? json : [json];
+    for (const chunk of chunks) {
+      if (chunk && typeof chunk === "object" && !Array.isArray(chunk)) {
+        processGeminiChunk(chunk as Record<string, unknown>);
+      }
+    }
+    if (!finished && !failedFinishReason && (modelParts.length > 0 || calls.length > 0)) {
+      finished = true;
+    }
+  } else {
+    for await (const ev of iterateSseEvents(res.body, signal, geminiIdleTimeoutMs)) {
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(ev.data) as Record<string, unknown>;
+      } catch {
+        throw new Error(`${profile.name} 流式响应数据损坏，回复不完整`);
+      }
+      processGeminiChunk(parsed);
     }
   }
 

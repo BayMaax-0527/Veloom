@@ -27,7 +27,7 @@ export type PlanSlashParseResult = { matched: false } | { matched: true; enabled
  */
 export function parsePlanSlashCommand(text: string): PlanSlashParseResult {
   const trimmed = text.trim();
-  if (trimmed === "/plan") {
+  if (/^\/plan(?:\s+on)?$/i.test(trimmed)) {
     return { matched: true, enabled: true, prompt: "" };
   }
   const match = /^\/plan\s+([\s\S]+)$/i.exec(trimmed);

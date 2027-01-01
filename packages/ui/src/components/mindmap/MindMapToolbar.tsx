@@ -176,6 +176,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
       type="button"
       className="vl-capsule-pill vl-capsule-neutral"
       title={t("ms.mm.doneEditingTitle")}
+      aria-label={t("ms.mm.doneEditingTitle")}
       onClick={onExitEditMode}
     >
       <Check size={14} />
@@ -186,6 +187,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
       type="button"
       className={`vl-capsule-pill ${effectiveAiStatus?.phase === "ready" ? "vl-capsule-neutral" : "vl-capsule-primary"}`}
       title={t("ms.common.edit")}
+      aria-label={t("ms.common.edit")}
       disabled={recoveryPending}
       onClick={onEnterEditMode}
     >
@@ -243,6 +245,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
               className="mm-ico-btn"
               disabled={pastCount === 0}
               title={t("ms.mm.undoTitle")}
+              aria-label={t("ms.mm.undoTitle")}
               onClick={onUndo}
             >
               <Undo2 size={14} />
@@ -253,6 +256,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
               className="mm-ico-btn"
               disabled={futureCount === 0}
               title={t("ms.mm.redoTitle")}
+              aria-label={t("ms.mm.redoTitle")}
               onClick={onRedo}
             >
               <Redo2 size={14} />
@@ -265,6 +269,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
               type="button"
               className={`mm-pill-btn ${openMenu === "layout" ? "open" : ""}`}
               title={t("ms.mm.switchLayoutTitle")}
+              aria-label={t("ms.mm.switchLayoutTitle")}
               onClick={() => onToggleMenu("layout")}
             >
               <CurrentLayoutIcon size={13} />
@@ -301,6 +306,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
               type="button"
               className={`mm-pill-btn ${openMenu === "wire" ? "open" : ""}`}
               title={t("ms.mm.wireStyleTitle")}
+              aria-label={t("ms.mm.wireStyleTitle")}
               onClick={() => onToggleMenu("wire")}
             >
               <Spline size={13} />
@@ -358,6 +364,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
               className="mm-ico-btn"
               disabled={!isSingleSelected}
               title={t("ms.mm.addChildTitle")}
+              aria-label={t("ms.mm.addChildTitle")}
               onClick={() => onAddNode(false)}
             >
               <CornerDownRight size={14} />
@@ -368,6 +375,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
               className="mm-ico-btn"
               disabled={!isSingleSelected || !primaryNode?.parentId}
               title={t("ms.mm.addSiblingTitle")}
+              aria-label={t("ms.mm.addSiblingTitle")}
               onClick={() => onAddNode(true)}
             >
               <Rows3 size={14} />
@@ -382,6 +390,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
                 className="mm-ico-btn"
                 disabled={selected.length === 0}
                 title={t("ms.mm.nodeColorTooltip")}
+                aria-label={t("ms.mm.nodeColorTooltip")}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => onToggleMenu("color")}
               >
@@ -414,6 +423,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
                 className="mm-ico-btn"
                 disabled={selected.length === 0}
                 title={t("ms.mm.nodeHighlightTooltip")}
+                aria-label={t("ms.mm.nodeHighlightTooltip")}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => onToggleMenu("highlight")}
               >
@@ -449,6 +459,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
               className="mm-ico-btn"
               disabled={!isSingleSelected}
               title={t("ms.mm.insertWebLink")}
+              aria-label={t("ms.mm.insertWebLink")}
               onClick={() => onOpenLinkDialog("url")}
             >
               <Link2 size={14} />
@@ -459,6 +470,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
               className="mm-ico-btn"
               disabled={!isSingleSelected}
               title={t("ms.mm.attachRefFileTitle")}
+              aria-label={t("ms.mm.attachRefFileTitle")}
               onClick={() => onOpenLinkDialog("filePath")}
             >
               <Paperclip size={14} />
@@ -469,6 +481,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
               className="mm-ico-btn"
               disabled={!isSingleSelected}
               title={t("ms.mm.insertNodeImageTooltip")}
+              aria-label={t("ms.mm.insertNodeImageTooltip")}
               onClick={() => {
                 if (primaryNode) onPickImageForNode(primaryNode.id);
               }}
@@ -482,6 +495,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
               className={`mm-ico-btn ${mode?.kind === "link" ? "active" : ""}`}
               disabled={!isSingleSelected}
               title={t("ms.mm.crossLinkTooltip")}
+              aria-label={t("ms.mm.crossLinkTooltip")}
               onClick={(e) => {
                 if (primaryNode) onToggleLinkMode(e, primaryNode.id);
               }}
@@ -495,6 +509,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
               className={`mm-ico-btn ${mode?.kind === "frame" ? "active" : ""}`}
               disabled={selected.length === 0}
               title={t("ms.mm.frameGroupTooltip")}
+              aria-label={t("ms.mm.frameGroupTooltip")}
               onClick={onTriggerFrameMode}
             >
               <Group size={14} />

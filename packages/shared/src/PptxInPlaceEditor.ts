@@ -26,6 +26,7 @@ import {
 import {
   loadBoundedOfficeZip,
   MAX_OFFICE_ARCHIVE_BYTES,
+  readBoundedZipBuffer,
   readBoundedZipText,
   type ZipByteTracker,
 } from "./SafeOfficeZip.js";
@@ -326,7 +327,7 @@ export async function editPptxBuffer(
     }
     const nextPath = `${dir}/${stem}${maxNum + 1}${ext}`;
     if (xmlCache.has(partPath)) writeZipXml(nextPath, xmlCache.get(partPath)!);
-    else zip.file(nextPath, await srcEntry.async("nodebuffer"));
+    else zip.file(nextPath, await readBoundedZipBuffer(srcEntry, tracker));
     const origPartEsc = `/${partPath}`.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&");
     const overrideMatch = new RegExp(
       `<Override\\b[^>]*PartName="${origPartEsc}"[^>]*ContentType="([^"]+)"|<Override\\b[^>]*ContentType="([^"]+)"[^>]*PartName="${origPartEsc}"`,
@@ -595,15 +596,17 @@ export async function editPptxBuffer(
         if (matched) return spXml;
         const txMatch = /<p:txBody\b[^>]*>([\s\S]*?)<\/p:txBody>/.exec(spXml);
         if (!txMatch) return spXml;
-        const paras = Array.from(txMatch[1]!.matchAll(/<a:p(?:\s[^>]*)?>[\s\S]*?<\/a:p>/g)).map((pm) => {
-          const parts: string[] = [];
-          const tokenRe = /<a:t(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/a:t>|<a:br\b[^>]*\/>/g;
-          let tm: RegExpExecArray | null;
-          while ((tm = tokenRe.exec(pm[0])) !== null) {
-            parts.push(tm[1] !== undefined ? decodeXmlEntities(tm[1]) : "\n");
+        const paras = Array.from(txMatch[1]!.matchAll(/<a:p(?:\s[^>]*)?(?<!\/)>[\s\S]*?<\/a:p>/g)).map(
+          (pm) => {
+            const parts: string[] = [];
+            const tokenRe = /<a:t(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/a:t>|<a:br\b[^>]*\/>/g;
+            let tm: RegExpExecArray | null;
+            while ((tm = tokenRe.exec(pm[0])) !== null) {
+              parts.push(tm[1] !== undefined ? decodeXmlEntities(tm[1]) : "\n");
+            }
+            return parts.join("");
           }
-          return parts.join("");
-        });
+        );
         const shapeNorm = paras.join("\n").replace(/\s+/g, " ").trim();
         if (!needle || shapeNorm !== needle) return spXml;
         if (seen !== targetOcc) {

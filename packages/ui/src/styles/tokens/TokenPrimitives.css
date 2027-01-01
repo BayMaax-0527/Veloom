@@ -17,7 +17,7 @@
   --vl-palette-gray-350: #cfd3d6;
   --vl-palette-gray-400: #adb2b8;
   --vl-palette-gray-500: #81858c;
-  --vl-palette-gray-550: #6e727a;
+  --vl-palette-gray-550: #676b73;
   --vl-palette-gray-600: #61666b;
   --vl-palette-gray-650: #545557;
   --vl-palette-gray-700: #43454a;
@@ -161,10 +161,11 @@
 
   --sans:
     -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
-    "Helvetica Neue", Helvetica, Arial, sans-serif;
+    "Noto Sans CJK SC", "Source Han Sans SC", "WenQuanYi Micro Hei", "Helvetica Neue", Helvetica, Arial,
+    sans-serif;
   --mono:
-    "SF Mono", "JetBrains Mono", "Fira Code", Consolas, "Liberation Mono", Menlo, Courier, "PingFang SC",
-    "Microsoft YaHei";
+    "SF Mono", "JetBrains Mono", "Fira Code", Consolas, "Liberation Mono", "Noto Sans Mono",
+    "DejaVu Sans Mono", Menlo, Courier, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", monospace;
 
   /* ── Control Heights & Layout Geometry ── */
   --vl-control-xs: 20px;
@@ -240,4 +241,8 @@
   --vl-glide-w: 0px;
   --vl-glide-h: 0px;
   --vl-glide-o: 0;
+}
+
+[data-platform="other"] {
+  --vl-traffic-light-inset: 12px;
 }

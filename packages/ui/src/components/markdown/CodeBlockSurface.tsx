@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
-import { t as translateGlobal, type I18nKey } from "@veloom/shared/I18n.js";
 import {
+  type CodeBlockEditorProps,
   CodeMirrorEditor,
   readOnly$,
   useCellValue,
   useCodeBlockEditorContext,
-  type CodeBlockEditorProps,
 } from "@mdxeditor/editor";
+import { type I18nKey, t as translateGlobal } from "@veloom/shared/I18n.js";
 import { Check, ChevronDown, Copy, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { useT } from "../../app/UseLocale.js";
 
 const STATIC_CODE_LANGUAGES: Record<string, string> = {
@@ -95,6 +95,7 @@ export function VeloomCodeBlock(props: CodeBlockEditorProps) {
               type="button"
               className="vl-block-tool-pill"
               title={t("mr.code.switchLanguage")}
+              aria-label={t("mr.code.switchLanguage")}
               aria-haspopup="menu"
               aria-expanded={menuOpen}
               onMouseDown={(e) => e.preventDefault()}
@@ -129,6 +130,7 @@ export function VeloomCodeBlock(props: CodeBlockEditorProps) {
             type="button"
             className="vl-block-tool-btn"
             title={copied ? t("mr.code.copied") : t("mr.code.copy")}
+            aria-label={copied ? t("mr.code.copied") : t("mr.code.copy")}
             onMouseDown={(e) => e.preventDefault()}
             onClick={handleCopy}
           >
@@ -138,6 +140,7 @@ export function VeloomCodeBlock(props: CodeBlockEditorProps) {
             type="button"
             className="vl-block-tool-btn danger"
             title={t("mr.code.delete")}
+            aria-label={t("mr.code.delete")}
             onMouseDown={(e) => e.preventDefault()}
             onClick={handleDelete}
           >

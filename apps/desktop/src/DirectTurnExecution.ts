@@ -187,6 +187,8 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
       projectId: project.id,
       providerId: sess.providerId,
       modelId: sess.modelId || profile.defaultModel || profile.models[0] || null,
+      protocol: profile.protocol,
+      baseUrl: profile.baseUrl,
       startedAt: turnStartedAt,
       turnId,
       actorKind: brief ? "brief" : "chat",
@@ -272,7 +274,11 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
           history: () => reviewHistory,
         },
         verify: destination?.assertCurrent,
-        loom: sess.loomReferenceEnabled ? scopedTools(rt, project.id, sessionId, signal) : undefined,
+        loom:
+          sess.loomReferenceEnabled &&
+          (rt.cachedPreferences as { loomEnabled?: boolean } | undefined)?.loomEnabled !== false
+            ? scopedTools(rt, project.id, sessionId, signal)
+            : undefined,
       });
       replicationPaths = workspace.replicationPaths;
       supplement = workspace.supplement;
@@ -458,18 +464,28 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
                   /read_project_file|read_document|read_pdf/.test(toolName)
                 )
                   egressCtx.recordDynamicRead(cleanArgs.path, toolName);
-                if (res.outputText) {
+                let nextRes = res;
+                if (blockRawCloudImages && !isLocalOnlyModelEndpoint(profile.baseUrl) && res.images?.length) {
+                  const strippedCount = res.images.length;
+                  const note = `[隐私保护：已拦截 ${strippedCount} 张动态读取的未脱敏原图发往云端模型，请使用本机隐私模型或先手动打码]`;
+                  nextRes = {
+                    ...res,
+                    images: undefined,
+                    outputText: [res.outputText, note].filter(Boolean).join("\n\n"),
+                  };
+                }
+                if (nextRes.outputText) {
                   const maskedOutput = maskDynamicToolOutput({
                     egressCtx,
                     privacyModeEnabled: isPrivacyModeEnabled(rt.cachedPreferences),
-                    outputText: res.outputText,
+                    outputText: nextRes.outputText,
                     onPrivacyTriggered: () => markSessionPrivacyTainted(rt, sessionId),
                   });
-                  if (maskedOutput !== res.outputText) {
-                    return { ...res, outputText: maskedOutput };
+                  if (maskedOutput !== nextRes.outputText) {
+                    return { ...nextRes, outputText: maskedOutput };
                   }
                 }
-                return res;
+                return nextRes;
               } finally {
                 telemetry.addToolDuration(Date.now() - toolStarted);
               }

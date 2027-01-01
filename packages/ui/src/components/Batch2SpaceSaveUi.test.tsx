@@ -519,7 +519,8 @@ describe("R2-P1-23: SpaceView self-save echo suppression & CSV source-mode exter
 
     const readsAfterSelfSave = readText.mock.calls.length;
 
-    // Immediate watcher echo within 1600ms must be suppressed (no reload, no conflict banner)
+    // Revision-based dedup replaces the old 1.6s blind wall-clock suppression:
+    // an echo matching the saved revision must NOT trigger a conflict banner.
     rerender(
       <>
         <FloatingToastViewport scope="app" />
@@ -529,12 +530,10 @@ describe("R2-P1-23: SpaceView self-save echo suppression & CSV source-mode exter
     await act(async () => {
       await Promise.resolve();
     });
-    expect(readText.mock.calls.length).toBe(readsAfterSelfSave);
     expect(screen.queryByText(t("sf.stage.externalConflict"))).toBeNull();
 
-    // Advance Date.now beyond 1600ms window and simulate a genuine external CSV edit
-    const futureNow = Date.now() + 2500;
-    vi.spyOn(Date, "now").mockReturnValue(futureNow);
+    // Simulate a genuine external CSV edit immediately (even within 1.6s!)
+    const readsBeforeExt = readText.mock.calls.length;
     diskText = "a,b\n1,EXTERNAL";
     diskRev = "csv-rev-ext";
 
@@ -545,7 +544,7 @@ describe("R2-P1-23: SpaceView self-save echo suppression & CSV source-mode exter
       </>
     );
 
-    await waitFor(() => expect(readText.mock.calls.length).toBe(readsAfterSelfSave + 1));
+    await waitFor(() => expect(readText.mock.calls.length).toBeGreaterThan(readsBeforeExt));
     await waitFor(() => {
       expect(getView().state.doc.toString()).toBe("a,b\n1,EXTERNAL");
     });
@@ -617,7 +616,6 @@ describe("R2-P1-23: SpaceView self-save echo suppression & CSV source-mode exter
     });
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
 
-    const readsBeforeEcho = readText.mock.calls.length;
     rerender(
       <>
         <FloatingToastViewport scope="app" />
@@ -627,7 +625,6 @@ describe("R2-P1-23: SpaceView self-save echo suppression & CSV source-mode exter
     await act(async () => {
       await Promise.resolve();
     });
-    expect(readText.mock.calls.length).toBe(readsBeforeEcho);
     expect(screen.queryByText(t("sf.stage.externalConflict"))).toBeNull();
 
     await act(async () => {

@@ -8,6 +8,7 @@ import {
   type ActLiveVerificationExpectation,
   captureAxSnapshotOnGuest,
   dispatchGuestDomAction,
+  evaluateInIsolatedWorld,
   extractGuestContent,
   type ManagedGuestRecord,
   safeWcMeta,
@@ -27,6 +28,12 @@ export interface BrowserBridgeActionContext {
   resetToIdle: (decision?: "cancelled") => void;
   assertSessionOwnership: (sessionId: string) => string | null;
   assertSessionUrlAllowed: (sessionId: string, rawUrl: string) => string | null;
+  assertSessionUrlAllowedAsync: (
+    sessionId: string,
+    rawUrl: string,
+    guestId?: number
+  ) => Promise<string | null>;
+  clearGuestSsrfBlock?: (guestId: number) => void;
   waitIfPaused: (sessionId: string, signal?: AbortSignal) => Promise<boolean>;
   checkPostAwait: (
     sessionId: string,
@@ -38,7 +45,7 @@ export interface BrowserBridgeActionContext {
   getGuest: (tabId: number) => ManagedGuestRecord | undefined;
   bindSessionTab: (sessionId: string, tabId: number) => void;
   resolveActiveGuest: (sessionId: string) => ManagedGuestRecord | null;
-  openBrowserTab: (url: string) => void;
+  openBrowserTab: (url: string, meta?: { sessionId?: string; projectRoot?: string }) => void;
   pendingOpens: PendingOpenRequest[];
   settleWakeups: Set<() => void>;
 }
@@ -54,7 +61,7 @@ export async function runBrowserNavigate(
   if (ownerErr) return { ok: false, paused: true, error: ownerErr };
 
   const safeUrl = assertSafeBrowserNavigationUrl(rawUrl);
-  const urlGuardErr = ctx.assertSessionUrlAllowed(sessionId, safeUrl);
+  const urlGuardErr = await ctx.assertSessionUrlAllowedAsync(sessionId, safeUrl);
   if (urlGuardErr) return { ok: false, error: urlGuardErr };
   ctx.setSessionProjectRoot(sessionId, resolve(projectRoot));
   if (!(await ctx.waitIfPaused(sessionId, opts?.signal))) {
@@ -82,7 +89,7 @@ export async function runBrowserNavigate(
         pendingOpens: ctx.pendingOpens,
         sessionId,
         url: safeUrl,
-        openBrowserTab: (url) => ctx.openBrowserTab(url),
+        openBrowserTab: (url) => ctx.openBrowserTab(url, { sessionId, projectRoot: resolve(projectRoot) }),
         signal: opts?.signal,
       });
       const found = ctx.getGuest(openedId);
@@ -97,6 +104,7 @@ export async function runBrowserNavigate(
       rec = existing!;
       rec.refMap.clear();
       rec.snapshotUrl = "";
+      ctx.clearGuestSsrfBlock?.(rec.webContents.id);
       ctx.updateState({
         phase: "controlling",
         sessionId,
@@ -128,7 +136,7 @@ export async function runBrowserNavigate(
     if (postSettleErr) return postSettleErr;
 
     const { url, title } = safeWcMeta(rec.webContents);
-    const landedErr = ctx.assertSessionUrlAllowed(sessionId, url);
+    const landedErr = await ctx.assertSessionUrlAllowedAsync(sessionId, url, rec.webContents.id);
     if (landedErr) {
       if (ctx.getState().sessionId === sessionId) ctx.updateState({ activeAction: null });
       return { ok: false, error: landedErr };
@@ -173,7 +181,7 @@ export async function runBrowserSnapshot(
   }
   ctx.bindSessionTab(sessionId, rec.webContents.id);
   const metaStart = safeWcMeta(rec.webContents);
-  const snapUrlErr = ctx.assertSessionUrlAllowed(sessionId, metaStart.url);
+  const snapUrlErr = await ctx.assertSessionUrlAllowedAsync(sessionId, metaStart.url, rec.webContents.id);
   if (snapUrlErr) return { ok: false, error: snapUrlErr };
   ctx.updateState({
     phase: "controlling",
@@ -187,6 +195,11 @@ export async function runBrowserSnapshot(
   try {
     const { elements, summaryText, metrics } = await captureAxSnapshotOnGuest(rec, opts);
     const { url, title } = safeWcMeta(rec.webContents);
+    const snapEndErr = await ctx.assertSessionUrlAllowedAsync(sessionId, url, rec.webContents.id);
+    if (snapEndErr) {
+      ctx.updateState({ activeAction: null });
+      return { ok: false, error: snapEndErr };
+    }
     rec.snapshotUrl = url;
     ctx.updateState({ url, title, activeAction: null });
     return {
@@ -241,7 +254,7 @@ export async function runBrowserAct(
   if (!verified.ok) return { ok: false, error: verified.error };
   const postVerifyErr = await ctx.checkPostAwait(sessionId, rec, params.signal);
   if (postVerifyErr) return postVerifyErr;
-  const liveUrlErr = ctx.assertSessionUrlAllowed(sessionId, verified.url);
+  const liveUrlErr = await ctx.assertSessionUrlAllowedAsync(sessionId, verified.url, rec.webContents.id);
   if (liveUrlErr) return { ok: false, error: liveUrlErr };
 
   ctx.updateState({
@@ -296,14 +309,18 @@ export async function runBrowserScrollOrWait(
   }
   const rec = ctx.resolveActiveGuest(sessionId);
   if (!rec) return { ok: false, error: "没有可用的右栏浏览器标签页。" };
-  const scrollUrlErr = ctx.assertSessionUrlAllowed(sessionId, safeWcMeta(rec.webContents).url);
+  const scrollUrlErr = await ctx.assertSessionUrlAllowedAsync(
+    sessionId,
+    safeWcMeta(rec.webContents).url,
+    rec.webContents.id
+  );
   if (scrollUrlErr) return { ok: false, error: scrollUrlErr };
   ctx.bindSessionTab(sessionId, rec.webContents.id);
 
   if (params.direction) {
     const delta = Math.max(120, Math.min(2400, Math.round(params.amount ?? 600)));
     const signed = params.direction === "up" ? -delta : delta;
-    await rec.webContents.executeJavaScript(`window.scrollBy(0, ${signed})`).catch(() => {});
+    await evaluateInIsolatedWorld(rec, `window.scrollBy(0, ${signed})`, "VeloomAction").catch(() => {});
   }
 
   if (params.waitForText?.trim()) {
@@ -315,9 +332,11 @@ export async function runBrowserScrollOrWait(
       const prePollErr = await ctx.checkPostAwait(sessionId, rec, params.signal);
       if (prePollErr) return prePollErr;
       const stepStart = Date.now();
-      const found = await rec.webContents
-        .executeJavaScript(`(document.body?.innerText || "").includes(${JSON.stringify(needle)})`)
-        .catch(() => false);
+      const found = await evaluateInIsolatedWorld<boolean>(
+        rec,
+        `(document.body?.innerText || "").includes(${JSON.stringify(needle)})`,
+        "VeloomAction"
+      ).catch(() => false);
       if (found) {
         matched = true;
         break;
@@ -348,6 +367,8 @@ export async function runBrowserScrollOrWait(
   }
 
   const { url, title } = safeWcMeta(rec.webContents);
+  const postScrollErr = await ctx.assertSessionUrlAllowedAsync(sessionId, url, rec.webContents.id);
+  if (postScrollErr) return { ok: false, error: postScrollErr };
   return { ok: true, tabId: rec.webContents.id, url, title, recentDownloads: [...rec.recentDownloads] };
 }
 
@@ -365,7 +386,7 @@ export async function runBrowserExtract(
   const rec = ctx.resolveActiveGuest(sessionId);
   if (!rec) return { ok: false, error: "没有可用的右栏浏览器标签页。" };
   const { url, title } = safeWcMeta(rec.webContents);
-  const extractUrlErr = ctx.assertSessionUrlAllowed(sessionId, url);
+  const extractUrlErr = await ctx.assertSessionUrlAllowedAsync(sessionId, url, rec.webContents.id);
   if (extractUrlErr) return { ok: false, error: extractUrlErr };
   ctx.bindSessionTab(sessionId, rec.webContents.id);
   if (mode === "console") {
@@ -381,6 +402,12 @@ export async function runBrowserExtract(
   }
   try {
     const data = await extractGuestContent(rec, mode);
+    const postExtractErr = await ctx.assertSessionUrlAllowedAsync(
+      sessionId,
+      safeWcMeta(rec.webContents).url,
+      rec.webContents.id
+    );
+    if (postExtractErr) return { ok: false, error: postExtractErr };
     return {
       ok: true,
       data: {
@@ -405,13 +432,19 @@ export async function runBrowserScreenshot(
   }
   const rec = ctx.resolveActiveGuest(sessionId);
   if (!rec) return { ok: false, error: "没有可用的右栏浏览器标签页。" };
-  const shotUrlErr = ctx.assertSessionUrlAllowed(sessionId, safeWcMeta(rec.webContents).url);
+  const shotUrlErr = await ctx.assertSessionUrlAllowedAsync(
+    sessionId,
+    safeWcMeta(rec.webContents).url,
+    rec.webContents.id
+  );
   if (shotUrlErr) return { ok: false, error: shotUrlErr };
   ctx.bindSessionTab(sessionId, rec.webContents.id);
   try {
     const image = await rec.webContents.capturePage();
-    const png = image.toPNG();
     const { url, title } = safeWcMeta(rec.webContents);
+    const postShotErr = await ctx.assertSessionUrlAllowedAsync(sessionId, url, rec.webContents.id);
+    if (postShotErr) return { ok: false, error: postShotErr };
+    const png = image.toPNG();
     return { ok: true, dataBase64: png.toString("base64"), url, title };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };

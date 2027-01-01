@@ -1,12 +1,13 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { LiteCardView, LiteEventProposal } from "@veloom/shared/LoomLite";
 import type { CalendarFeedConfig, MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes";
 import type { PluginSettingFieldSpec } from "@veloom/shared/PluginMarketplaceTypes";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import { installMockVeloomClient } from "../services/VeloomClient.js";
+import { ConfirmDialogHost } from "./ConfirmDialog.js";
 import { LoomiEventCard } from "./LoomiRichCards.js";
-import { OfficeConnectorsPanel, mailAccountStatus } from "./OfficeConnectorsPanel.js";
+import { mailAccountStatus, OfficeConnectorsPanel } from "./OfficeConnectorsPanel.js";
 import { PluginGroupPicker } from "./PluginGroupPicker.js";
 import { EventInspector } from "./RightAgentRichInspector.js";
 
@@ -83,7 +84,12 @@ describe("Phase 3 Connector UI (B2-01, B2-03, B2-04)", () => {
     expect(mailAccountStatus(accounts[0]!)).toBe("已登录（仅只读）");
     expect(mailAccountStatus(accounts[1]!)).toBe("需重新登录");
 
-    render(<OfficeConnectorsPanel mode="mail" />);
+    render(
+      <>
+        <OfficeConnectorsPanel mode="mail" />
+        <ConfirmDialogHost />
+      </>
+    );
     await screen.findByText("Work Gmail");
     expect(screen.getByText("已登录（仅只读）")).toBeTruthy();
     expect(screen.getByText("需重新登录")).toBeTruthy();
@@ -100,8 +106,9 @@ describe("Phase 3 Connector UI (B2-01, B2-03, B2-04)", () => {
       })
     );
 
-    // Revoking OAuth calls revokeMailOAuth
+    // Revoking OAuth confirms in modal then calls revokeMailOAuth
     fireEvent.click(screen.getByRole("button", { name: "撤销 alice@example.com 的 OAuth 授权" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "撤销授权" }));
     await waitFor(() => expect(revokeMailOAuth).toHaveBeenCalledWith("m-oauth-ok"));
 
     // Adding Gmail shows browser login CTA

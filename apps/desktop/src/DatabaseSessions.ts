@@ -50,19 +50,62 @@ export function listSessionsRows(db: DatabaseSync, projectId: string, query?: st
     const rows = db
       .prepare(
         `SELECT ${SESSION_COLUMNS_S},
-                  (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count
-           FROM sessions s WHERE s.project_id = ? ORDER BY s.sort_order ASC, s.updated_at DESC`
+                  COALESCE(mc.message_count, 0) AS message_count
+           FROM sessions s
+           LEFT JOIN (
+             SELECT session_id, COUNT(*) AS message_count
+             FROM messages
+             GROUP BY session_id
+           ) mc ON mc.session_id = s.id
+           WHERE s.project_id = ?
+           ORDER BY s.sort_order ASC, s.updated_at DESC`
       )
       .all(projectId) as Array<Record<string, unknown>>;
     return rows.map((r) => mapSessionRow(r));
   }
 
   const pattern = `%${escapeLikePattern(trimmed)}%`;
+  if ([...trimmed].length >= 3) {
+    try {
+      const ftsTerm = `"${trimmed.replace(/"/g, '""')}"`;
+      const rows = db
+        .prepare(
+          `SELECT ${SESSION_COLUMNS_S},
+                    COALESCE(mc.message_count, 0) AS message_count
+             FROM sessions s
+             LEFT JOIN (
+               SELECT session_id, COUNT(*) AS message_count
+               FROM messages
+               GROUP BY session_id
+             ) mc ON mc.session_id = s.id
+             WHERE s.project_id = ?
+               AND (
+                 s.title LIKE ? ESCAPE '\\'
+                 OR s.id IN (
+                   SELECT DISTINCT session_id
+                   FROM messages_fts
+                   WHERE project_id = ? AND messages_fts MATCH ?
+                 )
+               )
+             ORDER BY s.sort_order ASC, s.updated_at DESC`
+        )
+        .all(projectId, pattern, projectId, ftsTerm) as Array<Record<string, unknown>>;
+      return rows.map((r) => mapSessionRow(r));
+    } catch {
+      // Fall back to literal LIKE when FTS5 table is absent or unavailable.
+    }
+  }
+
   const rows = db
     .prepare(
       `SELECT ${SESSION_COLUMNS_S},
-                (SELECT COUNT(*) FROM messages m2 WHERE m2.session_id = s.id) AS message_count
+                COALESCE(mc.message_count, 0) AS message_count
          FROM sessions s
+         LEFT JOIN (
+           SELECT session_id, COUNT(*) AS message_count
+           FROM messages
+           GROUP BY session_id
+         ) mc ON mc.session_id = s.id
          WHERE s.project_id = ?
            AND (s.title LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.content LIKE ? ESCAPE '\\'))
          ORDER BY s.sort_order ASC, s.updated_at DESC`
@@ -430,8 +473,8 @@ export function forkSessionFromMessageRow(
       loomReferenceEnabled: false,
     });
     const insertStmt = db.prepare(
-      `INSERT INTO messages (id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, provider_id, created_at, origin_message_id)
-         SELECT ?, ?, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, provider_id, created_at, COALESCE(origin_message_id, id)
+      `INSERT INTO messages (id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, has_external_media, provider_id, created_at, origin_message_id)
+         SELECT ?, ?, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, has_external_media, provider_id, created_at, COALESCE(origin_message_id, id)
          FROM messages WHERE id = ?`
     );
     for (const msg of prefix) {
@@ -459,8 +502,8 @@ export function cloneSessionSnapshotRow(
     loomReferenceEnabled: false,
   });
   const insertStmt = db.prepare(
-    `INSERT INTO messages (id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, provider_id, created_at, origin_message_id)
-       SELECT ?, ?, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, provider_id, created_at, COALESCE(origin_message_id, id)
+    `INSERT INTO messages (id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, has_external_media, provider_id, created_at, origin_message_id)
+       SELECT ?, ?, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, has_external_media, provider_id, created_at, COALESCE(origin_message_id, id)
        FROM messages WHERE id = ?`
   );
   for (const msg of messages) {

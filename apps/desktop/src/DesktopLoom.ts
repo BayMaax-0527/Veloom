@@ -30,7 +30,7 @@ import { loomQuery } from "./LiteTools.js";
 import { LoomRunQueue, resolveRunFocus } from "./LoomRunQueue.js";
 import { type MainRuntime, notifyLoom2Updated, revokeExtensionConnections } from "./MainRuntime.js";
 import { migrateQuickInbox } from "./QuickInboxMigration.js";
-import { surfaceRecord, type ActionReceipt } from "./SurfaceStorage.js";
+import { type ActionReceipt, surfaceRecord } from "./SurfaceStorage.js";
 import { veloomLogger } from "./VeloomLogger.js";
 import { isFatalWorkerFault, type WorkerHealthSnapshot, WorkerSupervisor } from "./WorkerSupervisor.js";
 
@@ -88,6 +88,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
       capture: (access, binding, set) =>
         captureConnectorVersions(requireItem(this.assistant).store, access, binding, set),
       directDue: (now) => this.assistant?.directDue?.(now) ?? false,
+      localTasks: (access) => this.assistant?.runDeferredLocalTasks(access),
       temporaryWake: () =>
         this.assistant?.store?.db.isOpen ? nextTemporaryWake(this.assistant.store.db) : Infinity,
       alarmWake: () => (this.assistant?.store?.db.isOpen ? nextAlarm(this.assistant.store.db) : Infinity),
@@ -279,9 +280,83 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   get loomiUnavailable() {
     return this.modelUnavailable;
   }
-  async trackSentMail(input: SentMailReceipt) {
-    if (!input.followUpExpectation?.expectsReply || !this.loomiEnabled || !this.assistant) return;
-    if (recordSentMail(this.assistant.store, input).tracked) await this.changed("agent");
+  async trackSentMail(input: SentMailReceipt): Promise<{ tracked: boolean; reason?: string }> {
+    if (!input.followUpExpectation?.expectsReply) return { tracked: false, reason: "not_requested" };
+    if (!this.loomiEnabled || !this.assistant) return { tracked: false, reason: "loomi_disabled" };
+    const res = recordSentMail(this.assistant.store, input);
+    if (res.tracked) await this.changed("agent");
+    return { tracked: res.tracked, ...(res.tracked ? {} : { reason: "untracked" }) };
+  }
+  recordSurfaceDeliveryAudit(params: {
+    id: string;
+    domain: "work" | "personal";
+    title: string;
+    detail: string;
+    localOnly?: boolean;
+  }): boolean {
+    if (!this.assistant || this.closing || !this.assistant.store.db.isOpen) return false;
+    const store = this.assistant.store;
+    const now = Date.now();
+    const sourceId = `owner:${params.domain}:${params.localOnly ? "local" : "shared"}`;
+    store.tx(() => {
+      store.source({
+        source_id: sourceId,
+        domain: params.domain,
+        category: "agent_decision",
+        collection_state: "active",
+        access_tier: params.localOnly ? "local_only" : "full",
+        project_scope_id: null,
+      });
+      store.ingest({
+        source_id: sourceId,
+        domain: params.domain,
+        external_object: `delivery:surface:${params.id}`,
+        version_stamp: "1",
+        title: params.title,
+        raw_text: params.detail,
+        locator: `delivery:surface:${params.id}`,
+        origin_class: "owner",
+        observed_at: now,
+        occurred_at: now,
+        ingest_status: "processed",
+        fast_wake: 0,
+      });
+    });
+    return true;
+  }
+  async surfacePolicy(): Promise<{
+    loomiEnabled: boolean;
+    outboundBlocked: boolean;
+    rules: string;
+    auth?: import("@veloom/context-loom/core/Contracts.js").Authorization;
+    selection?: CoreSelection;
+  }> {
+    try {
+      if (!this.closing) {
+        const access = await this.access();
+        return {
+          loomiEnabled: this.loomiEnabled && access.enabled,
+          outboundBlocked: Boolean(access.auth.selection.blockOutbound),
+          rules: access.auth.selection.rules ?? "",
+          auth: access.auth,
+          selection: access.auth.selection,
+        };
+      }
+    } catch {
+      // Fall back to persisted authorization snapshot when Loomi access is unavailable.
+    }
+    try {
+      const auth = await this.client.call("auth");
+      return {
+        loomiEnabled: false,
+        outboundBlocked: Boolean(auth.selection.blockOutbound),
+        rules: auth.selection.rules ?? "",
+        auth,
+        selection: auth.selection,
+      };
+    } catch {
+      return { loomiEnabled: false, outboundBlocked: false, rules: "" };
+    }
   }
   async lite(request: LiteRequest, popup = false) {
     check(!this.closing && !this.failure, "智能体暂不可用");
@@ -425,6 +500,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
       this.inspection?.abort();
       this.inspectionGrants.clear();
       this.continuity.interrupt();
+      this.continuity.clearDeferred();
       this.delivery?.reconfigure(this.assistant?.store);
       await this.stopRun("interruptRun", true);
       await closeCoreAcpPool(this.rt).catch(() => {});
@@ -612,10 +688,9 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   async surface(request: SurfaceRequest, receipt?: ActionReceipt) {
     const access = await this.access();
     if (!this.assistant || this.closing || !access.enabled) throw Error("脉络不可用");
-    return {
-      ...surfaceRecord(this.assistant.store.db, request, "loomi", receipt),
+    return surfaceRecord(this.assistant.store.db, request, "loomi", receipt, {
       outboundBlocked: Boolean(access.auth.selection.blockOutbound),
-    };
+    });
   }
   get loomDb() {
     return this.assistant?.store.db;
@@ -813,10 +888,18 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
       }
       const restore = this.assistant?.prepareRestore(value);
       const hasLitePayload = Boolean(restore && value.data.lite);
+      const previousState = hasLitePayload ? await this.client.call("backup") : undefined;
       await this.delivery?.invalidate();
       const result = await this.client.call("restore", value, hasLitePayload);
+      try {
+        restore?.();
+      } catch (liteErr) {
+        if (previousState) {
+          await this.client.call("restore", previousState, true).catch(() => {});
+        }
+        throw liteErr;
+      }
       this.delivery?.importGuards(value.data.deliveryGuards ?? []);
-      restore?.();
       this.epoch++;
       this.glossaryTerms = [];
       this.cachedActions = [];

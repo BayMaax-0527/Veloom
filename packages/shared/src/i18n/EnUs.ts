@@ -82,7 +82,7 @@ export const EN_US_MESSAGES = {
   "lc.supplement.approvedToast": "Single-read verification allowed",
   "lc.supplement.declinedToast": "Verification request declined",
   "lc.supplement.actionFailedToast": "Could not complete verification action. Please try again.",
-  "lc.supplement.pendingCount": "{count} files pending verification",
+  "lc.supplement.pendingCount": "{count} file(s) pending verification",
 } as const;
 
 type VerifyNoExtraEnUsKeys =

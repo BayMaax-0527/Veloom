@@ -69,6 +69,15 @@ export {
   targetHosts,
 };
 
+function wrapUntrustedPublicPageText(raw: string): string {
+  const safe = raw
+    .replaceAll("</untrusted_public_page>", "[/untrusted_public_page]")
+    .replaceAll("<untrusted_public_page", "[untrusted_public_page");
+  return safe.startsWith("<untrusted_public_page>")
+    ? safe
+    : `<untrusted_public_page>\n${safe}\n</untrusted_public_page>`;
+}
+
 export interface ResearchPageResult {
   url: string;
   title?: string;
@@ -273,7 +282,8 @@ export class AirGapResearchRunner {
       };
     }
 
-    if (options.requireSemanticAudit) {
+    const requireSemanticAudit = options.requireSemanticAudit ?? true;
+    if (requireSemanticAudit) {
       if (!this.model) {
         return {
           allowed: false,
@@ -320,13 +330,37 @@ export class AirGapResearchRunner {
       }
     }
 
+    const lexicon = buildResearchPrivateLexicon(this.driver, {
+      ...this.firewallOptions,
+      ...options.firewallOptions,
+    });
+    const isPrivateDomainHost = (host: string): boolean => {
+      const lower = host.trim().toLowerCase().replace(/\.$/, "");
+      for (const privDom of lexicon.privateDomains) {
+        if (lower === privDom || lower.endsWith(`.${privDom}`)) return true;
+      }
+      return false;
+    };
+
     const cached = this.cache.get(parsedTarget.data);
     if (cached) {
+      const safePages = cached.pages
+        .filter((p) => {
+          try {
+            const u = new URL(p.url);
+            if (u.protocol !== "https:" || u.username || u.password) return false;
+            if (u.port && u.port !== "443") return false;
+            return !isPrivateDomainHost(u.hostname);
+          } catch {
+            return false;
+          }
+        })
+        .map((p) => ({ ...p, text: wrapUntrustedPublicPageText(p.text) }));
       return {
         allowed: true,
         firewallVerdict: verdict,
         fromCache: true,
-        pages: cached.pages,
+        pages: safePages,
         rejectedUrls: [],
       };
     }
@@ -350,7 +384,11 @@ export class AirGapResearchRunner {
       let hostname = "";
       try {
         const u = new URL(page.url);
-        if (u.protocol !== "https:") {
+        if (u.protocol !== "https:" || u.username || u.password) {
+          rejectedUrls.push(page.url);
+          continue;
+        }
+        if (u.port && u.port !== "443") {
           rejectedUrls.push(page.url);
           continue;
         }
@@ -359,11 +397,11 @@ export class AirGapResearchRunner {
         rejectedUrls.push(page.url);
         continue;
       }
-      if (!isAllowedPublicResearchHostname(hostname, allowedHosts)) {
+      if (!isAllowedPublicResearchHostname(hostname, allowedHosts) || isPrivateDomainHost(hostname)) {
         rejectedUrls.push(page.url);
         continue;
       }
-      accepted.push(page);
+      accepted.push({ ...page, text: wrapUntrustedPublicPageText(page.text) });
     }
 
     this.cache.set(parsedTarget.data, accepted);

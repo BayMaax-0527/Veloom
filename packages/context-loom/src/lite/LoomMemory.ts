@@ -91,12 +91,18 @@ export function hasHighNarrativeSubjectOverlap(left: string, right: string): boo
 // Verify identity, chronology and literal provenance. Authority and the meaning of
 // a change are judgments for the model, never inferred from the wording here.
 function evidenceError(ctx: Context, f: Memory) {
+  if ((f.op === "withdraw" || (f.op as string) === "retract") && !f.previousFactId) {
+    return "撤回记忆需要指定原记忆编号";
+  }
   const prev = f.previousFactId
     ? !ctx.evidenceScope || ctx.evidenceScope.hasFact(f.previousFactId)
       ? shown(ctx.facts, ctx.shownFacts, "F", f.previousFactId)
       : undefined
     : undefined;
   if (f.previousFactId && !prev) return "未展示该记忆";
+  if ((f.op === "withdraw" || (f.op as string) === "retract") && prev && prev.recorded_until != null) {
+    return "待撤回的记忆版本无效";
+  }
   if (
     prev &&
     ((f.scopeTarget && f.scopeTarget !== prev.scope_target) ||
@@ -111,9 +117,10 @@ function evidenceError(ctx: Context, f: Memory) {
         ? shown(ctx.os, ctx.shownOriginals, "O", r.originalId)
         : undefined;
     if (!o) return "未展示该原件";
+    const isOwnerOrig = currentOwner(ctx, o);
     const quote = r.quote?.trim();
     if (r.quote != null && (!quote || !shownQuote(ctx, o, quote, r.originalId))) return "引文与原件不符";
-    if (currentOwner(ctx, o)) owner = true;
+    if (isOwnerOrig) owner = true;
     if (
       prev &&
       o.active &&
@@ -271,7 +278,10 @@ function workOpError(
   if (!citedOrigIds.length) return { code: "missing_work_evidence", reason: "工作缺少可核对的依据" };
   if (
     !["done", "cancelled"].includes(item.progressState) &&
-    !citedOrigIds.some((oid) => original(store.db, oid, ctx.domain)?.active)
+    !citedOrigIds.some((oid) => {
+      const allowLocal = Boolean(ctx.os[0] && currentOwner(ctx, ctx.os[0]) && ctx.os[0].original_id === oid);
+      return original(store.db, oid, ctx.domain, allowLocal ? false : undefined)?.active;
+    })
   )
     return { code: "inactive_work_evidence", reason: "不能仅根据失效版本执行工作" };
   if (item.counterpartyRef && !shownOrig(ctx, item.counterpartyRef)?.active)
@@ -377,7 +387,7 @@ export async function repairBatchAssertions(
   if ((opts.remainingCalls?.() ?? Infinity) > (opts.reserve ?? 0)) {
     const valid =
       ctx.os.every((o) => {
-        const live = original(store.db, o.original_id, ctx.domain);
+        const live = original(store.db, o.original_id, ctx.domain, currentOwner(ctx, o) ? false : undefined);
         return live && live.active === o.active && live.version_stamp === o.version_stamp;
       }) && [...ctx.facts, ...ctx.works].every((row) => permitted(store.db, row));
     check(valid, "核对引文时材料或授权已变化");
@@ -544,7 +554,7 @@ export async function repairMemoryEvidence(
 export function commitMemory(store: LoomLiteDb, ctx: Context, out: Outcome, collect: typeof collectRefs) {
   const { db } = store;
   const { now, domain } = ctx;
-  const external = ctx.evidenceScope?.external ?? true;
+  const external = ctx.evidenceScope?.external ?? ctx.external ?? true;
   for (const f of out.memoryOps) {
     if (evidenceError(ctx, f)) {
       ctx.evidenceIssue = "部分记忆的引文或适用范围未通过核对，已保留原件和原记录";

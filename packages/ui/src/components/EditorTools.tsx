@@ -56,6 +56,7 @@ export function EditorMenu({
   const root = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const pendingFocusRef = useRef<"first" | "last" | null>(null);
   const submenu = useHoverSubmenuController<string>(140);
   const menuGroupId = `editor-menu-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const menuContextValue = useMemo<EditorMenuContextValue>(
@@ -80,8 +81,16 @@ export function EditorMenu({
 
   useEffect(() => {
     if (!open) {
+      pendingFocusRef.current = null;
       submenu.closeSubmenuImmediate();
       return;
+    }
+    if (pendingFocusRef.current && popoverRef.current) {
+      const targetMode = pendingFocusRef.current;
+      pendingFocusRef.current = null;
+      const buttons = Array.from(popoverRef.current.querySelectorAll<HTMLButtonElement>("button:enabled"));
+      const targetBtn = targetMode === "last" ? buttons[buttons.length - 1] : buttons[0];
+      targetBtn?.focus();
     }
     const close = (e: PointerEvent) => {
       if (!isWithinCascadingGroup(e.target, root.current, menuGroupId)) setOpen(false);
@@ -127,7 +136,24 @@ export function EditorMenu({
         aria-expanded={open}
         data-active-indicator={activeIndicator || undefined}
         onMouseDown={(e) => e.preventDefault()}
-        onClick={() => setOpen((v) => !v)}
+        onClick={(e) => {
+          if (e.detail === 0 && !open) {
+            pendingFocusRef.current = "first";
+          }
+          setOpen((v) => !v);
+        }}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            pendingFocusRef.current = "first";
+            setOpen(true);
+          } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            pendingFocusRef.current = "last";
+            setOpen(true);
+          }
+        }}
       >
         {format ? <ChevronDown size={14} /> : <Ellipsis size={15} />}
       </button>

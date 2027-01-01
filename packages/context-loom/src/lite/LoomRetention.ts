@@ -1,6 +1,6 @@
-import { surfaceRequest } from "@veloom/shared/surface/SurfaceStorage.js";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { surfaceRequest } from "@veloom/shared/surface/SurfaceStorage.js";
 import { check, hash } from "../core/Contracts.js";
 import { normalizeRetirements } from "./LoomOriginalVersions.js";
 import { sanitizePreferenceMetaForBackup } from "./LoomPreference.js";
@@ -200,7 +200,11 @@ export function backupLite(db: DatabaseSync, includePanels = false): LiteBackup 
             "SELECT turn_id,citations_json FROM agent_turns WHERE role IN ('assistant_reply','assistant_proactive') AND domain=? AND turn_id IN (SELECT owner_id FROM surface_states)"
           )
           .iterate(domain)) {
-          if (grants(String(turn.citations_json))?.every((s) => s.access_tier === "full"))
+          if (
+            grants(String(turn.citations_json))?.every(
+              (s) => s.access_tier === "full" && s.collection_state !== "restored"
+            )
+          )
             allowed.add(String(turn.turn_id));
         }
       }
@@ -253,6 +257,32 @@ export function combineHistory(current: LiteBackup, incoming: LiteBackup): LiteB
   // implicitly reactivated for external sends, while local `owner:*` stays cleanly addressable.
   for (const row of [...incomingData.sources_cursor, ...incomingData.originals]) {
     if (String(row.source_id).startsWith("owner:")) row.source_id = "restored:" + row.source_id;
+  }
+  const rewriteOwnerCitationsJson = (row: RecordRow) => {
+    if (typeof row.citations_json !== "string") return;
+    try {
+      const parsed = JSON.parse(row.citations_json);
+      if (!Array.isArray(parsed)) return;
+      let changed = false;
+      const next = parsed.map((c) => {
+        if (c && typeof c === "object" && typeof c.sourceId === "string" && c.sourceId.startsWith("owner:")) {
+          changed = true;
+          return { ...c, sourceId: "restored:" + c.sourceId };
+        }
+        return c;
+      });
+      if (changed) row.citations_json = JSON.stringify(next);
+    } catch {
+      // malformed JSON validated on restore
+    }
+  };
+  for (const row of [
+    ...incomingData.narrative_facts,
+    ...incomingData.work_items,
+    ...incomingData.work_cards,
+    ...incomingData.agent_turns,
+  ]) {
+    rewriteOwnerCitationsJson(row);
   }
   const cardRemap = new Map<string, string>();
   for (const table of tables) {
@@ -339,16 +369,22 @@ export function restoreLite(db: DatabaseSync, snapshot: unknown, merging = false
               .join(",") +
             " WHERE originals.external_object='' AND excluded.external_object<>''"
           : table === "sources_cursor"
-            ? ` ON CONFLICT(source_id) DO UPDATE SET collection_state=excluded.collection_state,
-              access_tier=excluded.access_tier,cursor_token=excluded.cursor_token,
+            ? ` ON CONFLICT(source_id) DO UPDATE SET
+              collection_state=CASE WHEN sources_cursor.collection_state='restored' OR excluded.collection_state='restored' THEN 'restored' ELSE excluded.collection_state END,
+              access_tier=CASE WHEN sources_cursor.access_tier='local_only' OR excluded.access_tier='local_only' THEN 'local_only' ELSE 'full' END,
+              cursor_token=excluded.cursor_token,
               last_synced_at=0,plan_cache_json=NULL,last_gap_note=''
-              WHERE sources_cursor.category!='agent_decision' AND sources_cursor.collection_state!='removed'`
-            : " ON CONFLICT(" +
-              columns
-                .filter((c) => c.pk)
-                .map((c) => c.name)
-                .join(",") +
-              ") DO NOTHING";
+              WHERE sources_cursor.category!='agent_decision' AND sources_cursor.collection_state!='removed'
+                AND sources_cursor.domain=excluded.domain AND sources_cursor.category=excluded.category
+                AND sources_cursor.project_scope_id IS excluded.project_scope_id`
+            : table === "work_cards"
+              ? " ON CONFLICT DO NOTHING"
+              : " ON CONFLICT(" +
+                columns
+                  .filter((c) => c.pk)
+                  .map((c) => c.name)
+                  .join(",") +
+                ") DO NOTHING";
     const insert = db.prepare(
       "INSERT INTO " + table + " VALUES(" + columns.map(() => "?").join(",") + ")" + conflict
     );
@@ -404,6 +440,21 @@ export function restoreLite(db: DatabaseSync, snapshot: unknown, merging = false
         );
       }
       const row = snapshotRow(table, rawRow);
+      if (merging && table === "sources_cursor") {
+        const existingSrc = db
+          .prepare("SELECT domain, category, project_scope_id FROM sources_cursor WHERE source_id=?")
+          .get(String(row.source_id)) as
+          | { domain?: string; category?: string; project_scope_id?: string | null }
+          | undefined;
+        if (existingSrc) {
+          check(
+            existingSrc.domain === row.domain &&
+              existingSrc.category === row.category &&
+              (existingSrc.project_scope_id ?? null) === (row.project_scope_id ?? null),
+            "备份来源与本机范围冲突"
+          );
+        }
+      }
       const values = columns.map((c) => {
         const key = String(c.name);
         return key in row ? row[key] : null;
@@ -554,9 +605,10 @@ export function clearOriginals(
     for (const c of refs) if (c.originalId && !removed.has(c.originalId)) remaining.add(c.originalId);
   };
   const factRows = db
-    .prepare("SELECT fact_id,citations_json FROM narrative_facts")
+    .prepare("SELECT fact_id,citations_json,recorded_until FROM narrative_facts")
     .all()
-    .map((r) => ({ id: String(r.fact_id), refs: refs(r) }));
+    .map((r) => ({ id: String(r.fact_id), refs: refs(r), active: r.recorded_until == null }));
+  const activeBeforeClear = new Set(factRows.filter((r) => r.active).map((r) => r.id));
   let before = 0;
   do {
     before = facts.size;
@@ -654,11 +706,15 @@ export function clearOriginals(
     }
   }
   if (facts.size > 0) {
-    const factIdList = [...facts];
-    if (onRecoverFolded) {
-      onRecoverFolded(factIdList, removed, now);
-    } else {
-      recoverFoldedChildrenDirectly(db, factIdList, now, removed, facts);
+    // Only pass previously ACTIVE consolidated parents to folded recovery so clearing an already-retired
+    // parent's original never clones duplicate recovered child rows.
+    const activeFactsToRecover = [...facts].filter((id) => activeBeforeClear.has(id));
+    if (activeFactsToRecover.length > 0) {
+      if (onRecoverFolded) {
+        onRecoverFolded(activeFactsToRecover, removed, now);
+      } else {
+        recoverFoldedChildrenDirectly(db, activeFactsToRecover, now, removed, facts);
+      }
     }
   }
   db.prepare("DELETE FROM narrative_facts WHERE fact_id IN (SELECT value FROM json_each(?))").run(
