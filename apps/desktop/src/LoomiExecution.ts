@@ -883,7 +883,8 @@ async function executeLoomiRound(
           late,
           output.facets,
           signal,
-          verify
+          verify,
+          { forcePrivacyShield: loomiPrivacyShieldEnabled, hasLocalOnlyMaterial: hasLocalOnlySelectedOrCtx() }
         );
       } catch {
         signal.throwIfAborted();

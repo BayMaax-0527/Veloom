@@ -195,6 +195,7 @@ export function SettingsLoomiSection({
                 domain={preferences.agent?.defaultTodoDomain ?? "work"}
                 loomiName={loomiName}
                 active={memoryDisclosureOpen}
+                enabled={options ? loomiEnabled : true}
                 onChanged={() => void loomi?.refresh?.()}
               />
             </div>

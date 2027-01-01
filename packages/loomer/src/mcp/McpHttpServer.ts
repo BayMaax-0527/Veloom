@@ -8,6 +8,7 @@ import type { LoomerMcpServer, McpToolExecutionOutcome } from "./McpTools.js";
 export const DEFAULT_MCP_HTTP_HOST = "127.0.0.1";
 export const DEFAULT_MCP_HTTP_PORT = 4318;
 export const DEFAULT_MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MiB
+export const MAX_JSON_RPC_BATCH_SIZE = 32;
 
 const ALLOWED_LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
 
@@ -305,6 +306,18 @@ export async function startMcpHttpServer(
             res,
             400,
             jsonRpcError(null, JSON_RPC_ERROR_CODES.INVALID_REQUEST, "Empty JSON-RPC batch is not allowed")
+          );
+          return;
+        }
+        if (parsedJson.length > MAX_JSON_RPC_BATCH_SIZE) {
+          writeJson(
+            res,
+            400,
+            jsonRpcError(
+              null,
+              JSON_RPC_ERROR_CODES.INVALID_REQUEST,
+              `JSON-RPC batch size exceeds maximum of ${MAX_JSON_RPC_BATCH_SIZE}`
+            )
           );
           return;
         }

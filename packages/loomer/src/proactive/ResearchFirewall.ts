@@ -222,9 +222,42 @@ const STANDALONE_MOBILE_RE = /^(?:\+?86)?1[3-9]\d{9}$/;
 const STANDALONE_ID_CARD_RE = /^\d{17}[\dxX]$/;
 const HEX_SECRET_RE = /^(?=.*\d)(?=.*[a-f])[0-9a-f]{10,}$/i;
 
+const CJK_GENERIC_BIGRAMS = new Set([
+  "我们",
+  "他们",
+  "项目",
+  "方案",
+  "会议",
+  "公司",
+  "合同",
+  "报告",
+  "时间",
+  "工作",
+  "系统",
+  "文件",
+  "客户",
+  "产品",
+  "问题",
+  "进行",
+  "需要",
+  "可以",
+  "关于",
+  "今天",
+  "明天",
+  "邮件",
+  "消息",
+  "通知",
+  "公告",
+  "数据",
+  "信息",
+  "内容",
+  "记录",
+  "确认",
+]);
+
 const wordSegmenter =
   typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
-    ? new Intl.Segmenter("zh", { granularity: "word" })
+    ? new Intl.Segmenter("zh-CN", { granularity: "word" })
     : null;
 
 function norm(raw: string | null | undefined): string {
@@ -319,6 +352,30 @@ function addLexiconTerm(lexicon: ResearchPrivateLexicon, raw: string | null | un
   }
   if (HAN_CHAR_RE.test(cleaned) && cleaned.length >= 2 && cleaned.length <= 48) {
     lexicon.phrases.add(cleaned);
+    if (wordSegmenter) {
+      for (const seg of wordSegmenter.segment(cleaned)) {
+        if (!seg.isWordLike) continue;
+        const word = seg.segment.trim();
+        if (
+          HAN_CHAR_RE.test(word) &&
+          [...word].length >= 2 &&
+          !PUBLIC_SAFE_STOPWORDS.has(word) &&
+          !CJK_GENERIC_BIGRAMS.has(word)
+        ) {
+          lexicon.phrases.add(word);
+        }
+      }
+      // Also capture adjacent 2-word CJK compounds (e.g. "星河"+"科技" -> "星河科技").
+      const cjkWords = [...wordSegmenter.segment(cleaned)]
+        .filter((s) => s.isWordLike && HAN_CHAR_RE.test(s.segment))
+        .map((s) => s.segment.trim());
+      for (let i = 0; i + 1 < cjkWords.length; i += 1) {
+        const pair = cjkWords[i]! + cjkWords[i + 1]!;
+        if ([...pair].length >= 3 && [...pair].length <= 16 && !PUBLIC_SAFE_STOPWORDS.has(pair)) {
+          lexicon.phrases.add(pair);
+        }
+      }
+    }
     for (const part of cleaned.split(/[\s._-]+/)) {
       if (
         PURE_ASCII_RE.test(part) &&
@@ -443,15 +500,35 @@ export function buildResearchPrivateLexicon(
 
     for (const row of driver
       .prepare(
-        "SELECT o.title, o.locator, o.actor_id, o.actor_name FROM originals o JOIN sources_cursor s USING(source_id) WHERE o.active=1 AND s.access_tier='local_only' ORDER BY o.observed_at DESC LIMIT 500"
+        "SELECT o.title, o.locator, o.actor_id, o.actor_name, o.recipient_scope, o.raw_text FROM originals o JOIN sources_cursor s USING(source_id) WHERE o.active=1 AND s.access_tier='local_only' ORDER BY o.observed_at DESC LIMIT 500"
       )
-      .all<{ title?: string; locator?: string; actor_id?: string; actor_name?: string }>()) {
+      .all<{
+        title?: string;
+        locator?: string;
+        actor_id?: string;
+        actor_name?: string;
+        recipient_scope?: string;
+        raw_text?: string;
+      }>()) {
       addLexiconTerm(lexicon, String(row.title ?? ""));
       addFilenameStem(lexicon, String(row.locator ?? ""));
       for (const field of [row.actor_id, row.actor_name]) {
         if (typeof field !== "string" || !field) continue;
         if (field.includes("@")) addEmailIdentity(lexicon, field);
         else if (field.length <= 32) addLexiconTerm(lexicon, field);
+      }
+      if (typeof row.recipient_scope === "string" && row.recipient_scope) {
+        for (const recip of row.recipient_scope.split(/[,;]/)) {
+          const cleanRecip = recip.trim();
+          if (!cleanRecip) continue;
+          if (cleanRecip.includes("@")) addEmailIdentity(lexicon, cleanRecip);
+          else if (cleanRecip.length <= 32) addLexiconTerm(lexicon, cleanRecip);
+        }
+      }
+      if (typeof row.raw_text === "string" && row.raw_text) {
+        for (const m of row.raw_text.slice(0, 1000).matchAll(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi)) {
+          addEmailIdentity(lexicon, m[0]);
+        }
       }
     }
 

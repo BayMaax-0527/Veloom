@@ -20,6 +20,7 @@ import { registerTypedIpc } from "./SecureIpc.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { cancelLoomiPopupSpeechSession } from "./SpeechIpc.js";
 import { guardSurfaceNavigation } from "./SurfaceSandbox.js";
+import { collectMatchedProtectedPaths } from "./TurnPrivacyRouter.js";
 import { readWinExternalSelection } from "./WinExternalSelection.js";
 
 interface PopupSelectionState {
@@ -52,9 +53,37 @@ export function clearLoomiExternalSelection(rt: MainRuntime): void {
   }
 }
 
+async function resolveAuthorizedPopupProject(
+  rt: MainRuntime,
+  domain: "work" | "personal"
+): Promise<{ id: string; name: string; path: string } | null> {
+  const policy = await rt.loomCore.surfacePolicy().catch(() => null);
+  const authorizedIds = policy?.auth?.bindings
+    ? new Set(
+        policy.auth.bindings
+          .filter((b) => b.category === "workspace" && b.domain === domain)
+          .map((b) => b.account)
+      )
+    : null;
+  if (authorizedIds && authorizedIds.size === 0) return null;
+  const activeProject = rt.activeProjectId
+    ? rt.db.listProjects().find((p) => p.id === rt.activeProjectId)
+    : null;
+  if (activeProject && (!authorizedIds || authorizedIds.has(activeProject.id))) {
+    return activeProject;
+  }
+  if (authorizedIds) {
+    const fallback = rt.db.listProjects().find((p) => authorizedIds.has(p.id));
+    if (fallback) return fallback;
+    return null;
+  }
+  return ensureDefaultPersonalProject(rt).catch(() => null);
+}
+
 async function collectPopupProjectFiles(
   root: string,
-  limit = 160
+  limit = 160,
+  protectedPatterns?: readonly string[]
 ): Promise<Array<{ name: string; relativePath: string }>> {
   const out: Array<{ name: string; relativePath: string }> = [];
   const queue: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
@@ -71,6 +100,7 @@ async function collectPopupProjectFiles(
       if (entry.name.startsWith(".") || entry.name === "node_modules" || entry.name === "dist") continue;
       const fullPath = join(current.dir, entry.name);
       if (entry.isFile()) {
+        if (collectMatchedProtectedPaths([fullPath], protectedPatterns).length > 0) continue;
         out.push({ name: entry.name, relativePath: relative(root, fullPath).replaceAll("\\", "/") });
       } else if (entry.isDirectory() && current.depth < 2) {
         queue.push({ dir: fullPath, depth: current.depth + 1 });
@@ -185,9 +215,8 @@ export function registerLoomiPopup(
     "veloom:loomi:context",
     async () => {
       const prefs = rt.cachedPreferences;
-      const project =
-        (rt.activeProjectId ? rt.db.listProjects().find((p) => p.id === rt.activeProjectId) : null) ??
-        (await ensureDefaultPersonalProject(rt).catch(() => null));
+      const domain = prefs.agent?.defaultTodoDomain ?? "work";
+      const project = await resolveAuthorizedPopupProject(rt, domain);
       const skills = await rt.configStore
         .listSkills(project?.path)
         .then((list) =>
@@ -354,11 +383,13 @@ export function registerLoomiPopup(
     rt,
     "veloom:loomi:listProjectFiles",
     async () => {
-      const project =
-        (rt.activeProjectId ? rt.db.listProjects().find((p) => p.id === rt.activeProjectId) : null) ??
-        (await ensureDefaultPersonalProject(rt).catch(() => null));
+      const domain = rt.cachedPreferences.agent?.defaultTodoDomain ?? "work";
+      const project = await resolveAuthorizedPopupProject(rt, domain);
       if (!project) return [];
-      return collectPopupProjectFiles(project.path);
+      const protectedPatterns = rt.configStore.getPermissionPolicy
+        ? (await rt.configStore.getPermissionPolicy().catch(() => null))?.protectedFilePatterns
+        : undefined;
+      return collectPopupProjectFiles(project.path, 160, protectedPatterns);
     },
     { scope: "loomi-only" }
   );

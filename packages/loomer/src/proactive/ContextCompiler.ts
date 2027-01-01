@@ -144,12 +144,13 @@ function sortPriorityConstraintsDeterministically(
 }
 
 function serializeStableProfileBlock(dataPlane: ForegroundDataPlane): string {
+  const esc = (v: unknown) => JSON.stringify(v).replaceAll("<", "\\u003c");
   return [
     "<principal_profile>",
-    JSON.stringify(dataPlane.principalProfile),
+    esc(dataPlane.principalProfile),
     "</principal_profile>",
     "<priority_constraints>",
-    JSON.stringify(dataPlane.priorityConstraints),
+    esc(dataPlane.priorityConstraints),
     "</priority_constraints>",
   ].join("\n");
 }
@@ -158,12 +159,13 @@ function serializeDynamicTurnTail(
   dataPlane: ForegroundDataPlane,
   options: { locale: LocaleCode; maxOriginalChars: number }
 ): string {
+  const esc = (v: unknown) => JSON.stringify(v).replaceAll("<", "\\u003c");
   const parts = [
     "<turn_clock>",
-    JSON.stringify(dataPlane.turnClock),
+    esc(dataPlane.turnClock),
     "</turn_clock>",
     "<working_state>",
-    JSON.stringify(dataPlane.workingState),
+    esc(dataPlane.workingState),
     "</working_state>",
   ];
   if (dataPlane.untrustedOriginals.length > 0) {

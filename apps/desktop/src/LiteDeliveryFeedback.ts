@@ -224,7 +224,9 @@ export function recordDeliveryFeedback(
         }
         if (!hasRemainingDeliverables) {
           if (draft) {
-            s.checkAt = Math.min(s.checkAt ?? Infinity, now + 24 * 3600_000);
+            if (!s.outboundFollowUp?.expectedBy && !draft.followUpExpectation?.expectsReply) {
+              s.checkAt = Math.min(s.checkAt ?? Infinity, now + 24 * 3600_000);
+            }
           } else if (plan && !s.waitingOnWorkId && !s.condition) {
             s.checkAt = Math.min(s.checkAt ?? Infinity, now);
           }

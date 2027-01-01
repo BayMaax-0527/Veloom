@@ -246,13 +246,32 @@ export function recordFactRow(
 
   const external =
     sources.length > 0 && sources.every((s) => s.access_tier === "full" && s.collection_state !== "restored");
-  const projects = new Set(sources.map((s) => s.project_scope_id ?? null));
+  const newProjects = new Set(
+    sources.map((s) => s.project_scope_id).filter((p): p is string => typeof p === "string" && p.length > 0)
+  );
+  const newIsGlobal = newProjects.size === 0;
   const current = rows.filter((row) => {
     if (row.fact_id === correctedId) return true;
-    const grants = citedSources(driver, row.citations_json, { domain, external });
-    return Boolean(
-      grants && grants.every((s) => !s.project_scope_id || !projects.size || projects.has(s.project_scope_id))
+    const grants = citedSources(driver, row.citations_json, { domain, external: false });
+    if (!grants || grants.length === 0) return false;
+    const existingIsExternal = grants.every(
+      (s) => s.access_tier === "full" && s.collection_state !== "restored"
     );
+    // Prevent local_only/restored facts from superseding and blacking out full-access facts
+    if (!external && existingIsExternal) return false;
+    const existingProjects = new Set(
+      grants.map((s) => s.project_scope_id).filter((p): p is string => typeof p === "string" && p.length > 0)
+    );
+    const existingIsGlobal = existingProjects.size === 0;
+    // Prevent project-scoped facts from superseding global facts
+    if (!newIsGlobal && existingIsGlobal) return false;
+    if (!newIsGlobal && !existingIsGlobal) {
+      if (existingProjects.size !== newProjects.size) return false;
+      for (const p of existingProjects) {
+        if (!newProjects.has(p)) return false;
+      }
+    }
+    return true;
   });
 
   const next = current.find((row) => row.valid_from > start)?.valid_from;
@@ -462,9 +481,9 @@ export function undoPrincipalCorrection(host: FactMutationHost, factId: string, 
     const source = citedSources(driver, old.citations_json, { domain: old.domain })?.[0];
     driver
       .prepare(
-        "UPDATE originals SET active=0,ingest_status='processed' WHERE original_id IN (SELECT value FROM json_each(?))"
+        "UPDATE originals SET active=0,ingest_status='processed',metadata_json=json_set(metadata_json,'$.retiredAt',?,'$.retiredReason','withdrawn') WHERE original_id IN (SELECT value FROM json_each(?))"
       )
-      .run(JSON.stringify(originals));
+      .run(now, JSON.stringify(originals));
     for (const origId of originals) {
       syncOriginalShortTokens(driver, { original_id: origId, active: 0 }, host.shortFtsOptions);
     }

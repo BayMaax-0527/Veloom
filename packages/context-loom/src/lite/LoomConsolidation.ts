@@ -64,7 +64,8 @@ function isImmutableFoldableEvent(
   const cites = refsOf(fact);
   if (!cites.length) return false;
   for (const c of cites) {
-    if (!c.originalId) return false;
+    // Reject events citing nested facts because upstream mutable dependencies cannot be folded safely.
+    if (!c.originalId || c.factId) return false;
     const row = origStmt.get(c.originalId, fact.domain) as
       | { active: number; category: string; access_tier: string; collection_state: string }
       | undefined;
@@ -246,7 +247,11 @@ function mergeUniqueCitations(facts: readonly Fact[]): LiteCitation[] {
       const k = key(c.originalId, c.factId);
       const prev = map.get(k);
       if (!prev || (!prev.quote && c.quote))
-        map.set(k, { originalId: c.originalId, ...(c.quote ? { quote: c.quote } : {}) });
+        map.set(k, {
+          originalId: c.originalId,
+          ...(c.factId ? { factId: c.factId } : {}),
+          ...(c.quote ? { quote: c.quote } : {}),
+        });
     }
   }
   return [...map.values()];
@@ -449,6 +454,10 @@ export async function consolidateDomainMemory(
           if (liveRetire.scope_target !== liveKeep.scope_target) continue;
           if (factProjectScopeKey(db, liveRetire) !== factProjectScopeKey(db, liveKeep)) continue;
 
+          // Preserve bi-temporal valid-time history for [liveRetire.valid_from, liveKeep.valid_from)
+          if (liveRetire.valid_from < liveKeep.valid_from) {
+            store.sliceFact(liveRetire, liveRetire.valid_from, liveKeep.valid_from, io.now);
+          }
           db.prepare(
             "UPDATE narrative_facts SET recorded_until=max(created_at,?), review_at=NULL, superseded_by=? WHERE fact_id=? AND recorded_until IS NULL"
           ).run(io.now, liveKeep.fact_id, liveRetire.fact_id);
@@ -460,7 +469,15 @@ export async function consolidateDomainMemory(
         }
 
         if (retiredIds.length > 0) {
-          const nextSupKey = liveKeep.supersession_key || rec.supersessionKey?.trim() || null;
+          let nextSupKey = liveKeep.supersession_key || rec.supersessionKey?.trim() || null;
+          if (nextSupKey && !liveKeep.supersession_key) {
+            const collision = db
+              .prepare(
+                "SELECT 1 FROM narrative_facts WHERE domain=? AND supersession_key=? AND scope_target=? AND recorded_until IS NULL AND fact_id<>? LIMIT 1"
+              )
+              .get(liveKeep.domain, nextSupKey, liveKeep.scope_target, liveKeep.fact_id);
+            if (collision) nextSupKey = null;
+          }
           const cleanedReviewJson = clearConflictDrift(liveKeep.review_json);
           const nextReviewAt = nextFactReview(
             liveKeep.valid_from,

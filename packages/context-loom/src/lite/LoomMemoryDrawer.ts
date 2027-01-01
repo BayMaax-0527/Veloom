@@ -90,8 +90,37 @@ export function buildMemoryDrawerView(
       .prepare(
         `SELECT * FROM narrative_facts
          WHERE domain=? AND recorded_until IS NULL AND (invalid_at IS NULL OR invalid_at>?)
+           AND coalesce(supersession_key,'') NOT LIKE 'alias_unbind:%'
+           AND NOT (fact_kind='preference' AND (scope_target LIKE 'notify:%' OR coalesce(preference_json,'') LIKE '%"notification"%'))
          ORDER BY CASE WHEN basis_kind='owner' THEN 0 ELSE 1 END, valid_from DESC, created_at DESC
          LIMIT 240`
+      )
+      .all(domain, now) as unknown as Fact[]
+  ).filter((row) => permitted(db, row, false));
+
+  // Query unbound aliases and downgraded notification topics independently so >240 active facts
+  // never hide them from the Memory Drawer UI.
+  const unboundRows = (
+    db
+      .prepare(
+        `SELECT * FROM narrative_facts
+         WHERE domain=? AND recorded_until IS NULL AND (invalid_at IS NULL OR invalid_at>?)
+           AND supersession_key LIKE 'alias_unbind:%'
+         ORDER BY created_at DESC
+         LIMIT 120`
+      )
+      .all(domain, now) as unknown as Fact[]
+  ).filter((row) => permitted(db, row, false));
+
+  const downgradedRows = (
+    db
+      .prepare(
+        `SELECT * FROM narrative_facts
+         WHERE domain=? AND recorded_until IS NULL AND (invalid_at IS NULL OR invalid_at>?)
+           AND fact_kind='preference'
+           AND (scope_target LIKE 'notify:%' OR coalesce(preference_json,'') LIKE '%"notification"%')
+         ORDER BY valid_from DESC, created_at DESC
+         LIMIT 120`
       )
       .all(domain, now) as unknown as Fact[]
   ).filter((row) => permitted(db, row, false));
@@ -101,7 +130,7 @@ export function buildMemoryDrawerView(
   const downgradedTopics: LiteFactView[] = [];
   const unboundAliases: LiteUnboundAliasView[] = [];
 
-  for (const row of rows) {
+  for (const row of unboundRows) {
     if (isUnbindTombstone(row)) {
       const pair = parseUnbindPair(row);
       if (pair) {
@@ -112,17 +141,15 @@ export function buildMemoryDrawerView(
           createdAt: row.created_at,
         });
       }
-      continue;
     }
-    if (
-      row.fact_kind === "preference" &&
-      (isNotificationPreference(row) || row.scope_target.startsWith("notify:"))
-    ) {
-      if (!isPreferenceStopped(row)) {
-        downgradedTopics.push(toFactView(db, row));
-      }
-      continue;
+  }
+  for (const row of downgradedRows) {
+    if (isNotificationPreference(row) || row.scope_target.startsWith("notify:")) {
+      if (!isPreferenceStopped(row)) downgradedTopics.push(toFactView(db, row));
     }
+  }
+
+  for (const row of rows) {
     if (row.fact_kind === "constraint" || row.fact_kind === "preference") {
       if (row.fact_kind === "preference" && isPreferenceStopped(row)) continue;
       if (rulesAndPreferences.length < 80) rulesAndPreferences.push(toFactView(db, row));
@@ -148,7 +175,7 @@ export function buildMemoryDrawerView(
   const mutedWorks = (
     db
       .prepare(
-        `SELECT work_id, revision, title, item_kind, counterparty_name, updated_at
+        `SELECT work_id, domain, revision, title, item_kind, counterparty_name, citations_json, updated_at
          FROM work_items
          WHERE domain=? AND muted=1 AND progress_state NOT IN ('done','cancelled')
          ORDER BY updated_at DESC
@@ -156,22 +183,26 @@ export function buildMemoryDrawerView(
       )
       .all(domain) as Array<{
       work_id: string;
+      domain: LiteDomain;
       revision: number;
       title: string;
       item_kind: "owner_todo" | "awaiting_other" | "standing_watch";
       counterparty_name: string | null;
+      citations_json: string;
       updated_at: number;
     }>
-  ).map(
-    (w): LiteMutedWorkView => ({
-      workId: w.work_id,
-      revision: w.revision,
-      title: w.title,
-      kind: w.item_kind,
-      ...(w.counterparty_name ? { counterpartyName: w.counterparty_name } : {}),
-      updatedAt: w.updated_at,
-    })
-  );
+  )
+    .filter((w) => permitted(db, w, false))
+    .map(
+      (w): LiteMutedWorkView => ({
+        workId: w.work_id,
+        revision: w.revision,
+        title: w.title,
+        kind: w.item_kind,
+        ...(w.counterparty_name ? { counterpartyName: w.counterparty_name } : {}),
+        updatedAt: w.updated_at,
+      })
+    );
 
   return {
     domain,

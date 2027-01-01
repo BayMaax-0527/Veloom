@@ -15,6 +15,7 @@ import {
   original,
   parse,
   permitted,
+  refreshUnread,
   refsOf,
   saveSteps,
   steps,
@@ -85,6 +86,7 @@ export async function actOnCard(store: LoomLiteDb, r: CardActionRequest, io: Lit
         );
       }
       if (c.work_id) db.prepare("UPDATE work_items SET muted=1 WHERE work_id=?").run(c.work_id);
+      if (c.turn_id) refreshUnread(db, c.turn_id);
       recordNotificationDismiss(store, c, io.now, { muteTopic: r.muteTopic });
     });
     return;

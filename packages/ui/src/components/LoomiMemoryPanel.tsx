@@ -14,6 +14,7 @@ export interface LoomiMemoryPanelProps {
   domain?: LiteDomain;
   loomiName?: string;
   active?: boolean;
+  enabled?: boolean;
   onChanged?: () => void;
 }
 
@@ -33,6 +34,7 @@ export function LoomiMemoryPanel({
   domain: defaultDomain = "work",
   loomiName = "Loomi",
   active = true,
+  enabled = true,
   onChanged,
 }: LoomiMemoryPanelProps) {
   const { t } = useT();
@@ -108,7 +110,7 @@ export function LoomiMemoryPanel({
   );
 
   useEffect(() => {
-    if (!active) {
+    if (!active || !enabled) {
       loadSeqRef.current += 1;
       setLoading(false);
       return;
@@ -118,7 +120,7 @@ export function LoomiMemoryPanel({
     setTarget(null);
     setReceipt(null);
     void load(domain);
-  }, [active, domain, load]);
+  }, [active, enabled, domain, load]);
 
   const mutate = async (
     keyId: string,
@@ -215,6 +217,14 @@ export function LoomiMemoryPanel({
   const downgradedTopics = data?.downgradedTopics ?? [];
   const quietCount = mutedWorks.length + downgradedTopics.length;
 
+  if (!enabled) {
+    return (
+      <div className={styles.root}>
+        <div className={styles.empty}>{t("lt.mem.loomiDisabledGate", { loomiName })}</div>
+      </div>
+    );
+  }
+
   return (
     <div className={styles.root}>
       <div className={styles.quickAddRow}>
@@ -263,6 +273,7 @@ export function LoomiMemoryPanel({
           {t("lt.mem.quickAddBtn")}
         </Button>
       </div>
+      <div className={styles.empty}>{t("lt.mem.styleRuleHint")}</div>
 
       {target !== null && (
         <Input

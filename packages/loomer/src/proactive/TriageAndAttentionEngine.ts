@@ -209,7 +209,7 @@ export class TriageAndAttentionEngine {
       `SELECT o.*, s.category, s.project_scope_id
        FROM originals o JOIN sources_cursor s USING(source_id)
        WHERE o.original_id=? AND o.domain=? AND s.domain=o.domain
-         AND s.collection_state!='removed'
+         AND s.collection_state!='removed' AND o.external_object<>''
          AND (?=0 OR (s.access_tier='full' AND s.collection_state!='restored'))`
     );
     for (const ref of citations) {
@@ -263,13 +263,17 @@ export class TriageAndAttentionEngine {
     if (threadKey && maxTriggerTime > 0) {
       const followUps = this.driver
         .prepare(
-          `SELECT original_id, origin_class, metadata_json, occurred_at
-           FROM originals
-           WHERE domain=? AND thread_key=? AND active=1 AND occurred_at>? AND occurred_at<=?
-           ORDER BY occurred_at DESC LIMIT 20`
+          `SELECT o.original_id, o.origin_class, o.metadata_json, o.occurred_at
+           FROM originals o JOIN sources_cursor s USING(source_id)
+           WHERE o.domain=? AND s.domain=o.domain AND s.collection_state!='removed'
+             AND o.external_object<>'' AND (?=0 OR (s.access_tier='full' AND s.collection_state!='restored'))
+             AND coalesce(json_extract(o.metadata_json,'$.captureRole'),'')!='external_clip'
+             AND o.thread_key=? AND o.active=1 AND o.occurred_at>? AND o.occurred_at<=?
+           ORDER BY o.occurred_at DESC LIMIT 20`
         )
         .all<{ original_id: string; origin_class: string; metadata_json: string; occurred_at: number }>(
           namespace,
+          Number(this.externalModel),
           threadKey,
           maxTriggerTime,
           now
@@ -651,13 +655,14 @@ export class TriageAndAttentionEngine {
         ? (nextQuietEndMs(now, this.quietHours?.end) ?? now + 15 * MINUTE_MS)
         : 0;
     const meetingDefer = isUrgent ? 0 : (activeBusyMeetingDeferUntil(this.driver, now) ?? 0);
-
+    const deferWindowActive = quietDefer > now || meetingDefer > now;
     const impact = candidate.impactScore ?? (isUrgent ? 0.95 : 0.7);
     const baseInterruptionCost =
       candidate.interruptionCost ??
       (inQuiet && !effectiveQuietOverride ? 0.65 : meetingDefer > now ? 0.55 : 0.25);
-    const netVoi = Number((impact - baseInterruptionCost).toFixed(4));
-
+    const immediateNetVoi = Number((impact - baseInterruptionCost).toFixed(4));
+    const deferredNetVoi = deferWindowActive ? Number((impact - 0.25).toFixed(4)) : immediateNetVoi;
+    const netVoi = deferWindowActive && immediateNetVoi < this.minNetVoi ? deferredNetVoi : immediateNetVoi;
     if (!isForeground && !isUrgent && !dampenedByDismissStrikes && netVoi < this.minNetVoi) {
       return this.emit({
         kind: "ObserveOnly",
@@ -671,88 +676,102 @@ export class TriageAndAttentionEngine {
       });
     }
 
-    const workRow = this.upsertWorkItem(existing, {
-      workId,
-      namespace: ns,
-      itemKind,
-      progressState: candidate.progressState ?? existing?.progress_state ?? "open",
-      title: candidate.title,
-      topicKey,
-      counterpartyId,
-      counterpartyName,
-      threadKey,
-      targetFilePath: candidate.targetFilePath ?? existing?.target_file_path ?? "",
-      dueAt,
-      dueText: candidate.dueText ?? existing?.due_text ?? "",
-      timeZone: candidate.timeZone ?? existing?.time_zone ?? null,
-      progressNote: candidate.summary ?? existing?.progress_note ?? "",
-      steps: nextSteps,
-      citationsJson,
-      evidenceOrigId: cited[0]?.original_id ?? null,
-      now,
-    });
-
-    const todayPriority = isUrgent || this.isTodayPriority(workRow, now);
-    const sentToday = this.dailyProactiveCount(ns, now);
-    const budgetLimit = todayPriority ? this.dailyPriorityBudget : this.dailyNormalBudget;
-    const budgetDefer =
-      !isUrgent && sentToday >= budgetLimit ? nextMorningReleaseMs(now, this.quietHours?.end) : 0;
-
-    let delivery: "immediate" | "next_digest" | "later" = "immediate";
-    let notifyAt = now;
-    if (dampenedByDismissStrikes) {
-      delivery = "next_digest";
-      notifyAt = Math.max(nextDigestAnchorMs(now), quietDefer, meetingDefer);
-    } else {
-      const deferredUntil = Math.max(quietDefer, meetingDefer, budgetDefer);
-      if (deferredUntil > now) {
-        delivery = "later";
-        notifyAt = deferredUntil;
-      }
-    }
-
-    nextSteps.notifyAt = notifyAt;
-    this.driver
-      .prepare("UPDATE work_items SET next_steps_json=?, next_check_at=? WHERE work_id=?")
-      .run(JSON.stringify(nextSteps), computeNextCheckAt(nextSteps), workId);
-
-    if (delivery === "immediate") {
-      recordWorkTurn(this.driver, {
+    const nestedTx = this.driver.isTransaction;
+    this.driver.exec(nestedTx ? "SAVEPOINT triage_commit" : "BEGIN IMMEDIATE");
+    let proposedEventBase: ActionProposedEvent;
+    let cardProjectionResult: ReturnType<WorkCardProjectionPlugin["projectEvent"]> = null;
+    try {
+      const workRow = this.upsertWorkItem(existing, {
+        workId,
         namespace: ns,
-        role: "assistant_proactive",
-        content: candidate.reason || candidate.summary || candidate.title,
-        citations: candidate.citations,
-        unread: true,
+        itemKind,
+        progressState: candidate.progressState ?? existing?.progress_state ?? "open",
+        title: candidate.title,
+        topicKey,
+        counterpartyId,
+        counterpartyName,
+        threadKey,
+        targetFilePath: candidate.targetFilePath ?? existing?.target_file_path ?? "",
+        dueAt,
+        dueText: candidate.dueText ?? existing?.due_text ?? "",
+        timeZone: candidate.timeZone ?? existing?.time_zone ?? null,
+        progressNote: candidate.summary ?? existing?.progress_note ?? "",
+        steps: nextSteps,
+        citationsJson,
+        evidenceOrigId: cited[0]?.original_id ?? null,
         now,
       });
+      const todayPriority = isUrgent || this.isTodayPriority(workRow, now);
+      const sentToday = this.dailyProactiveCount(ns, now);
+      const budgetLimit = todayPriority ? this.dailyPriorityBudget : this.dailyNormalBudget;
+      const budgetDefer =
+        !isUrgent && sentToday >= budgetLimit ? nextMorningReleaseMs(now, this.quietHours?.end) : 0;
+      const cooldownUntil =
+        !isForeground && workRow.last_notified_at != null && workRow.notify_count > 0
+          ? workRow.last_notified_at + (isUrgent ? 5 : 30) * MINUTE_MS
+          : 0;
+      const maxNotifyCap = isUrgent ? 6 : 3;
+      const capDefer = !isForeground && workRow.notify_count >= maxNotifyCap ? nextDigestAnchorMs(now) : 0;
+
+      let delivery: "immediate" | "next_digest" | "later" = "immediate";
+      let notifyAt = now;
+      if (dampenedByDismissStrikes || (!isForeground && workRow.notify_count >= maxNotifyCap)) {
+        delivery = "next_digest";
+        notifyAt = Math.max(nextDigestAnchorMs(now), quietDefer, meetingDefer, capDefer);
+      } else {
+        const deferredUntil = Math.max(quietDefer, meetingDefer, budgetDefer, cooldownUntil);
+        if (deferredUntil > now) {
+          delivery = "later";
+          notifyAt = deferredUntil;
+        }
+      }
+      // Clear notifyAt once delivered immediately so wake queries never spin on this work item.
+      nextSteps.notifyAt = delivery === "immediate" ? undefined : notifyAt;
       this.driver
-        .prepare("UPDATE work_items SET last_notified_at=?, notify_count=notify_count+1 WHERE work_id=?")
-        .run(now, workId);
+        .prepare("UPDATE work_items SET next_steps_json=?, next_check_at=? WHERE work_id=?")
+        .run(JSON.stringify(nextSteps), computeNextCheckAt(nextSteps), workId);
+      if (delivery === "immediate") {
+        recordWorkTurn(this.driver, {
+          namespace: ns,
+          role: "assistant_proactive",
+          content: candidate.reason || candidate.summary || candidate.title,
+          citations: candidate.citations,
+          unread: true,
+          now,
+        });
+        this.driver
+          .prepare("UPDATE work_items SET last_notified_at=?, notify_count=notify_count+1 WHERE work_id=?")
+          .run(now, workId);
+      }
+      proposedEventBase = {
+        kind: "ActionProposed",
+        namespace: ns,
+        workId,
+        revision: nextRevision,
+        title: candidate.title,
+        summary: candidate.summary || candidate.reason || candidate.title,
+        itemKind,
+        urgency,
+        delivery,
+        notifyAt,
+        quietOverride: effectiveQuietOverride,
+        dampenedByDismissStrikes,
+        netVoi,
+        ...(candidate.reason ? { reason: candidate.reason } : {}),
+        ...(candidate.facets ? { facets: candidate.facets } : {}),
+        citations: candidate.citations,
+        decidedAt: now,
+      };
+      cardProjectionResult = this.cardProjection?.enabled
+        ? this.cardProjection.projectEvent(this.driver, proposedEventBase, now)
+        : null;
+      this.driver.exec(nestedTx ? "RELEASE triage_commit" : "COMMIT");
+    } catch (err) {
+      if (this.driver.isTransaction) {
+        this.driver.exec(nestedTx ? "ROLLBACK TO triage_commit; RELEASE triage_commit" : "ROLLBACK");
+      }
+      throw err;
     }
-
-    const proposedEventBase: ActionProposedEvent = {
-      kind: "ActionProposed",
-      namespace: ns,
-      workId,
-      revision: nextRevision,
-      title: candidate.title,
-      summary: candidate.summary || candidate.reason || candidate.title,
-      itemKind,
-      urgency,
-      delivery,
-      notifyAt,
-      quietOverride: effectiveQuietOverride,
-      dampenedByDismissStrikes,
-      netVoi,
-      ...(candidate.reason ? { reason: candidate.reason } : {}),
-      ...(candidate.facets ? { facets: candidate.facets } : {}),
-      citations: candidate.citations,
-      decidedAt: now,
-    };
-
-    const cardProjectionResult = this.cardProjection?.enabled
-      ? this.cardProjection.projectEvent(this.driver, proposedEventBase, now)
-      : null;
 
     return this.emit<ActionProposedEvent>({
       ...proposedEventBase,

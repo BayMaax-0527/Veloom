@@ -88,8 +88,9 @@ test("VEL-DEEP-02: outbound reply with followUpExpectation tracks awaiting_other
   const cardRow = store.db.prepare("SELECT work_id FROM work_cards WHERE card_id=?").get(cardId) as {
     work_id?: string | null;
   };
-  assert.ok(cardRow.work_id);
-  const trackedWork = getWork(store.db, cardRow.work_id!);
+  assert.equal(cardRow.work_id ?? null, null);
+  assert.ok(reg.workId);
+  const trackedWork = getWork(store.db, reg.workId!);
   assert.ok(trackedWork);
   assert.equal(trackedWork.item_kind, "awaiting_other");
   assert.equal(trackedWork.progress_state, "open");

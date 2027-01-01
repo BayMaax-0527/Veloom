@@ -59,6 +59,7 @@ export function LoomiExportDialog({
   const [preview, setPreview] = useState<LoomBriefExportPreview | null>(null);
   const [include, setInclude] = useState<LoomBriefExportInclude>({ ...DEFAULT_LOOM_BRIEF_EXPORT_INCLUDE });
   const [format, setFormat] = useState<LoomBriefExportFormat>("markdown");
+  const [sensitiveAck, setSensitiveAck] = useState(false);
   const [result, setResult] = useState<LoomBriefExportResult | null>(null);
   const mountedRef = useRef(true);
   const scopeGenRef = useRef(0);
@@ -87,6 +88,7 @@ export function LoomiExportDialog({
     }
     setLoading(true);
     setResult(null);
+    setSensitiveAck(false);
     setInclude({ ...DEFAULT_LOOM_BRIEF_EXPORT_INCLUDE });
     void client.loom2.core
       .previewBriefExport({ scope: currentScope })
@@ -107,11 +109,13 @@ export function LoomiExportDialog({
       });
   }, [client.loom2.core, scopeKey]);
 
+  const needsSensitiveAck = Boolean(preview?.ok && preview.sensitiveNotices.length > 0);
   const canExport =
     Boolean(scope) &&
     Boolean(preview?.ok) &&
     !loading &&
     !exporting &&
+    (!needsSensitiveAck || sensitiveAck) &&
     ((include.body && (preview?.ok ? preview.counts.body > 0 : false)) ||
       (include.tables && (preview?.ok ? preview.counts.tables > 0 : false)) ||
       (include.artifacts && (preview?.ok ? preview.counts.artifacts > 0 : false)) ||
@@ -279,6 +283,15 @@ export function LoomiExportDialog({
                     {preview.sensitiveNotices.map((notice) => (
                       <span key={notice}>{notice}</span>
                     ))}
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={sensitiveAck}
+                        disabled={exporting}
+                        onChange={(e) => setSensitiveAck(e.target.checked)}
+                      />{" "}
+                      {t("export.sensitiveAck")}
+                    </label>
                   </div>
                 )}
 

@@ -106,11 +106,27 @@ export const researchFields = {
   researchReview: reviewResult.nullish().catch(undefined),
 };
 
+const HAN_COUNT_RE = /\p{Script=Han}/gu;
+const CONTROL_OR_XML_DELIM_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f<>]/g;
+
+function sanitizeEvidenceQuote(raw: string): string {
+  return raw.replace(CONTROL_OR_XML_DELIM_RE, "").trim();
+}
+
+const publicEvidenceQuote = z
+  .string()
+  .transform(sanitizeEvidenceQuote)
+  .refine((s) => {
+    if (s.length > 320) return false;
+    const hanCount = (s.match(HAN_COUNT_RE) ?? []).length;
+    return hanCount >= 4 || [...s].length >= 6;
+  }, "publicEvidence.quote must be at least 6 chars (or 4 CJK chars) and at most 320 chars");
+
 export const publicEvidence = z.object({
   url: z.url({ protocol: /^https$/ }).max(1024),
   readAt: instant,
   published: z.string().max(80).nullable(),
-  quote: note,
+  quote: publicEvidenceQuote,
   scope: evidenceScopeNote,
   relation: z.enum(["supports", "contradicts", "context"]),
   question: note,

@@ -13,6 +13,7 @@ import {
   nextFactReview,
   recordFactRow,
   recoverFoldedFactsOnRetire,
+  sliceFactRow,
   undoOwnerCorrection,
   withdrawFactById,
 } from "./LoomFactMutations.js";
@@ -444,6 +445,9 @@ export class LoomLiteDb {
     return this.tx(() =>
       recordFactRow(this.mutationHost, input, now, undefined, undefined, opts?.invalidate ?? true)
     );
+  }
+  sliceFact(row: FactRow, from: number, to: number | null, now = Date.now()): string {
+    return this.tx(() => sliceFactRow(this.mutationHost, row, from, to, now));
   }
   correct(factId: string, narrative: string, validFrom?: number, now = Date.now()): string {
     return correctFactByOwner(this.mutationHost, factId, narrative, validFrom, now);

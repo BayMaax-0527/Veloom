@@ -225,7 +225,13 @@ function factCitationRefs(fact: Pick<FactRow, "citations_json">): Array<{ origin
  */
 export function validateMemoryOpEvidence(ctx: MemoryExtractContext, op: MemoryOpWire): string | undefined {
   const zh = (ctx.locale ?? DEFAULT_LOCALE) === "zh-CN";
+  const canonical = canonicalizeMemoryOp(op.op);
   const prev = op.previousFactId ? resolveShownFact(ctx, op.previousFactId) : undefined;
+  if (canonical === "retract" && !op.previousFactId) {
+    return zh
+      ? "撤回记忆（retract/withdraw）必须提供已展示的 previousFactId"
+      : "Retract/withdraw memory op requires an active shown previousFactId";
+  }
   if (op.previousFactId && !prev) {
     return zh ? "未展示该记忆" : `Referenced previous fact ${op.previousFactId} was not shown in this turn`;
   }
@@ -242,12 +248,18 @@ export function validateMemoryOpEvidence(ctx: MemoryExtractContext, op: MemoryOp
   let hasPrincipalUtterance = false;
   let hasNewLocatableEvidence = false;
 
+  const requiresVerbatimQuote = op.basisKind !== PRINCIPAL_BASIS_KIND && canonical !== "retract";
   for (const r of op.citations) {
     const o = resolveShownOriginal(ctx, r.originalId);
     if (!o) {
       return zh ? "未展示该原件" : `Referenced original ${r.originalId} was not shown in this turn`;
     }
     const quote = r.quote?.trim();
+    if (requiresVerbatimQuote && !quote) {
+      return zh
+        ? `引用原件 ${r.originalId} 必须附带非空逐字引文`
+        : `Citation for ${r.originalId} requires a non-empty verbatim quote`;
+    }
     if (r.quote != null && (!quote || !isShownQuote(ctx, o, quote, r.originalId))) {
       return zh ? "引文与原件不符" : `Verbatim quote does not match displayed original ${r.originalId}`;
     }

@@ -157,12 +157,24 @@ export function turnAuthority(
       scope.owner === principalDigest(auth, namespace),
     msgs.unavailable
   );
-  const turns = requireItem(
-    driver
+  const hasTable = (name: string) =>
+    Boolean(driver.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=? LIMIT 1").get(name));
+  const turnTable = hasTable("agent_turns") ? "agent_turns" : hasTable("work_turns") ? "work_turns" : null;
+  let turns:
+    | {
+        request: unknown;
+        started: unknown;
+        inputs: unknown;
+        sources: unknown;
+        replied: unknown;
+      }
+    | undefined;
+  if (turnTable) {
+    turns = driver
       .prepare(
         `SELECT u.content_md AS request,u.created_at AS started,u.citations_json AS inputs,
       r.citations_json AS sources,r.created_at AS replied
-      FROM agent_turns r JOIN agent_turns u ON u.domain=r.domain
+      FROM ${turnTable} r JOIN ${turnTable} u ON u.domain=r.domain
       WHERE r.turn_id=? AND r.domain=? AND r.role='assistant_reply'
       AND u.turn_id=? AND u.role='user' AND u.created_at<=r.created_at`
       )
@@ -172,9 +184,27 @@ export function turnAuthority(
         inputs: unknown;
         sources: unknown;
         replied: unknown;
-      }>(scope.turnId, namespace, scope.userTurnId),
-    msgs.unavailable
-  );
+      }>(scope.turnId, namespace, scope.userTurnId);
+  }
+  if (!turns && hasTable("conversation_turns")) {
+    turns = driver
+      .prepare(
+        `SELECT u.content_md AS request,u.created_at AS started,u.citations_json AS inputs,
+      r.citations_json AS sources,r.created_at AS replied
+      FROM conversation_turns r JOIN conversation_turns u
+        ON u.conversation_id=r.conversation_id AND u.domain=r.domain
+      WHERE r.turn_id=? AND r.domain=? AND r.role='assistant'
+      AND u.turn_id=? AND u.role='user' AND u.created_at<=r.created_at`
+      )
+      .get<{
+        request: unknown;
+        started: unknown;
+        inputs: unknown;
+        sources: unknown;
+        replied: unknown;
+      }>(scope.turnId, namespace, scope.userTurnId);
+  }
+  const verifiedTurns = requireItem(turns, msgs.unavailable);
   check(!("deliveryAvailable" in product && product.deliveryAvailable === false), msgs.verifyLatest);
   const initial = [...(snapshot.filePlans ?? []), ...(snapshot.replyDrafts ?? [])].filter(
     (p) => p.id === product.id
@@ -200,13 +230,15 @@ export function turnAuthority(
   // product on this card does not consume or invalidate this product's review.
   const proof = hash(
     scope,
-    turns,
+    verifiedTurns,
     targetOf(product),
     "fileRef" in product ? undefined : { cc: product.cc ?? [], attachmentRefs: product.attachmentRefs ?? [] }
   );
-  const citations: DeliveryCitation[] = [turns.inputs, turns.sources, card.citations_json].flatMap((s) =>
-    JSON.parse(String(s))
-  );
+  const citations: DeliveryCitation[] = [
+    verifiedTurns.inputs,
+    verifiedTurns.sources,
+    card.citations_json,
+  ].flatMap((s) => JSON.parse(String(s)));
   const known = new Set(citations.map((c) => c.originalId).filter(Boolean));
   if ("fileRef" in product) {
     check(known.has(product.fileRef), msgs.notCited);
@@ -236,7 +268,7 @@ export function turnAuthority(
   check(
     product.channel === "email" &&
       product.recipient &&
-      standaloneRecipient(String(turns.request), product.recipient),
+      standaloneRecipient(String(verifiedTurns.request), product.recipient),
     msgs.explicitRecipient
   );
   const sent = sentBindings(auth, sender)[0]!;

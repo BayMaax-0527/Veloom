@@ -183,14 +183,47 @@ export class MemoryDb {
             void rotateBackupFiles(backupDir, /^loomer-pre-v\d+-.+\.sqlite$/, 3, this.fileDisposal).catch(
               () => {}
             );
-          } catch {
-            // Non-fatal if VACUUM INTO is unavailable on host SQLite build
+          } catch (err) {
+            console.warn(
+              `[MemoryDb] Pre-v${MEMORY_CORE_SCHEMA_VERSION} VACUUM INTO backup failed: ${
+                err instanceof Error ? err.message : String(err)
+              }`
+            );
           }
         }
       }
 
       this.tx(() => {
+        // Pre-v3 migrations MUST run before initMemoryCoreSchema creates idx_facts_review on review_at.
+        const hasFactsTable = Boolean(
+          this.driver
+            .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='narrative_facts' LIMIT 1")
+            .get()
+        );
+        if (hasFactsTable) {
+          if (
+            !this.driver
+              .prepare("SELECT 1 FROM pragma_table_info('narrative_facts') WHERE name='review_at'")
+              .get()
+          ) {
+            this.driver.exec(`
+              ALTER TABLE narrative_facts ADD COLUMN review_at INTEGER;
+              ALTER TABLE narrative_facts ADD COLUMN review_json TEXT;
+              UPDATE narrative_facts SET review_at=CASE WHEN valid_from>created_at THEN valid_from ELSE invalid_at END WHERE recorded_until IS NULL;
+            `);
+          }
+          if (
+            !this.driver
+              .prepare("SELECT 1 FROM pragma_table_info('narrative_facts') WHERE name='preference_json'")
+              .get()
+          ) {
+            this.driver.exec("ALTER TABLE narrative_facts ADD COLUMN preference_json TEXT;");
+          }
+        }
         initMemoryCoreSchema(this.driver);
+        this.driver.exec(
+          "UPDATE sources_cursor SET category='agent_decision' WHERE source_id LIKE 'owner:%' AND category='owner_override';"
+        );
         for (const ext of this.extensions) {
           ext.initSchema(this.driver);
         }
@@ -578,8 +611,22 @@ export class MemoryDb {
     return memoryStorageUsage(this.driver);
   }
 
+  notifyFactsInvalidated(
+    factIds: string[],
+    originalIds: string[],
+    now = Date.now(),
+    replacement?: string
+  ): void {
+    if (factIds.length === 0 && originalIds.length === 0) return;
+    for (const ext of this.extensions) {
+      ext.onFactsInvalidated?.(this.driver, factIds, originalIds, now, replacement);
+    }
+  }
+
   prune(now = Date.now()): { prunedHypotheses: number; compactedOriginals: number } {
-    const res = this.tx(() => pruneMemory(this.driver, now, { shortFtsOptions: this.shortFtsOptions }));
+    const res = this.tx(() =>
+      pruneMemory(this.driver, now, { shortFtsOptions: this.shortFtsOptions, extensions: this.extensions })
+    );
     if (!this.driver.isTransaction) {
       this.driver.exec("PRAGMA incremental_vacuum(512)");
     }

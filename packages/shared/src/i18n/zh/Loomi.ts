@@ -112,6 +112,7 @@ export const ZH_LOOMI = {
   "export.compiledTitle": "按时间顺序离线汇编",
   "export.compiledDesc": "当日未找到现成每日简报，已将 {turns} 条可见记录按时间汇编，不会调用模型改写。",
   "export.sensitiveTitle": "敏感信息提示（与正文隔离，不写入导出文件）",
+  "export.sensitiveAck": "我已了解以上敏感提示，仍确认导出",
   "export.redactedNotice": "已自动过滤 {count} 处潜在密钥或凭据片段，不会写入导出文件。",
   "export.selectContent": "选择导出内容",
   "export.selectFormat": "选择导出格式",

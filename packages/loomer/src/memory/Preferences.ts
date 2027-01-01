@@ -618,8 +618,10 @@ export async function learnStylePreference(
     }
 
     const nextEvidenceKeys = [...priorMeta.evidenceKeys, dedupKey].slice(-64);
-    const hasCounterexamples = (priorMeta.counterexampleKeys?.length ?? 0) > 0;
-    const nextConfidence = nextEvidenceKeys.length >= 2 && !hasCounterexamples ? 0.55 : 0.25;
+    const counterCount = priorMeta.counterexampleKeys?.length ?? 0;
+    const netSupport = nextEvidenceKeys.length - counterCount;
+    const nextConfidence =
+      nextEvidenceKeys.length >= 2 && (counterCount === 0 || netSupport >= 2) ? 0.55 : 0.25;
     const nextMeta: PreferenceMeta = {
       ...priorMeta,
       kind: priorMeta.kind ?? "style",

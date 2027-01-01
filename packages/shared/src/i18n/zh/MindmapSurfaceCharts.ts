@@ -404,6 +404,7 @@ export const ZH_MINDMAP_SURFACE_CHARTS = {
   "ms.surface.mailSubject": "主题",
   "ms.surface.mailBody": "邮件正文",
   "ms.surface.trackReply": "跟进对方回复",
+  "ms.surface.trackReplyRequiresLoomi": "开启 Loomi 后可登记跟进对方回复提醒",
   "ms.surface.replyBy": "回复期限",
   "ms.surface.outboundBlocked": "已禁止 Loomi 外发，可复制草稿",
   "ms.surface.copyInstead": "暂无可用发件邮箱，可复制草稿",

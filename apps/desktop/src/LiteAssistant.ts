@@ -9,7 +9,7 @@ import {
   requireItem,
 } from "@veloom/context-loom/core/Contracts";
 import { type CoreBackup, parseSnapshot } from "@veloom/context-loom/core/SnapshotSchema";
-import { base, command, type TaskOperation } from "@veloom/context-loom/core/TaskContract";
+import { command, type TaskOperation } from "@veloom/context-loom/core/TaskContract";
 import { runSleepConsolidation } from "@veloom/context-loom/lite/LoomConsolidation";
 import {
   actOnCard,
@@ -17,21 +17,10 @@ import {
   createManual,
   learnPreference,
   parseCommand,
-  stopPreference,
   updateWork,
 } from "@veloom/context-loom/lite/LoomConversation";
 import { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
-import {
-  buildMemoryDrawerView,
-  rebindEntityAlias,
-  unbindEntityAlias,
-  withdrawMemoryFact,
-} from "@veloom/context-loom/lite/LoomMemoryDrawer";
-import {
-  createManualStylePreference,
-  surfaceOverdueFollowUpDrafts,
-} from "@veloom/context-loom/lite/LoomOutboundFollowUp";
-import { buildPreMeetingBrief, listUpcomingMeetings } from "@veloom/context-loom/lite/LoomPreMeetingBrief";
+import { surfaceOverdueFollowUpDrafts } from "@veloom/context-loom/lite/LoomOutboundFollowUp";
 import { dispatchPreMeetingBrief } from "@veloom/context-loom/lite/LoomPreMeetingPush";
 import { nextResearchCheck } from "@veloom/context-loom/lite/LoomResearch";
 import { combineHistory, restoreLite } from "@veloom/context-loom/lite/LoomRetention";
@@ -47,7 +36,6 @@ import { viewLoom, visibleWork } from "@veloom/context-loom/lite/LoomView";
 import { getWork, permitted, saveSteps, steps, type Work } from "@veloom/context-loom/lite/LoomWork";
 import type { CoreProgress, CoreState, RunTrigger } from "@veloom/shared/LoomCoreTypes.js";
 import type { LiteRequest } from "@veloom/shared/LoomLite.js";
-import type { LoomActionItem } from "@veloom/shared/LoomTypes.js";
 import { isLocalOnlyModelEndpoint } from "@veloom/shared/PrivacyRouting.js";
 import type { AppliedProduct } from "./ActionDelivery.js";
 import { isWithinQuietHours } from "./BackupDiagnostics.js";
@@ -82,6 +70,13 @@ import { purgeLegacyTemporaryBuffers, releaseTemporaryBuffers } from "./LiteTemp
 import { handleTemporaryScope, nextTemporaryWake, runTemporaryScopes } from "./LiteTemporaryScope.js";
 import { collectWatched, watchTargets } from "./LiteWatch.js";
 import { extractLiteGlossaryTerms } from "./LoomGlossaryTerms.js";
+import {
+  handleMemoryAndBriefCommand,
+  hasDuePreMeetingBrief,
+  hasOverdueOutboundFollowUp,
+  isMemoryOrBriefRequest,
+  mapWorkToAction as action,
+} from "./LiteAssistantOps.js";
 import { executeLoomi, foregroundModel, foregroundModels } from "./LoomiExecution.js";
 import { handleProduct } from "./LoomiFiles.js";
 import { LoomiRuns } from "./LoomiRuns.js";
@@ -91,24 +86,6 @@ import type { MainRuntime } from "./MainRuntime.js";
 import { isRuntimeQuiescing } from "./RuntimeQuiesceState.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 
-function action(w: Work): LoomActionItem {
-  const v = base(w.work_id, w.title, w.domain, iso(w.created_at), iso(w.updated_at));
-  const s = steps(w);
-  v.origin = w.origin === "manual" ? "user" : "ai";
-  v.reasoningView.origin = v.origin === "user" ? "本人添加" : "智能体";
-  v.reasoningView.goal = w.progress_note;
-  v.dueAt = w.due_at ? iso(w.due_at) : null;
-  v.draftText = w.progress_note;
-  v.snoozedUntil = s.deferred ? iso(s.deferred) : null;
-  v.status =
-    w.progress_state === "done"
-      ? "completed_manually"
-      : w.progress_state === "cancelled"
-        ? "dismissed"
-        : "pending";
-  if (s.sensitive) v.reasoningView.risks = [s.sensitive];
-  return v;
-}
 export class LiteAssistant {
   readonly store: LoomLiteDb;
   delivery?: import("./ActionDelivery.js").ActionDelivery;
@@ -480,57 +457,20 @@ export class LiteAssistant {
       this.notify("supplement");
     } else {
       check(access.enabled, "请先开启智能体");
-      if (r.op === "read")
-        store.db
-          .prepare("UPDATE agent_turns SET unread=0 WHERE turn_id IN (SELECT value FROM json_each(?))")
-          .run(JSON.stringify(r.turnIds));
-      else if (r.op === "memoryDrawer") {
-        return { ...(await view()), memoryDrawer: buildMemoryDrawerView(store, r.domain ?? "work") };
-      } else if (r.op === "upcomingMeetings") {
-        const nowMs = Date.now();
-        const meetings = r.domain
-          ? listUpcomingMeetings(store.db, r.domain, nowMs)
-          : [
-              ...listUpcomingMeetings(store.db, "work", nowMs),
-              ...listUpcomingMeetings(store.db, "personal", nowMs),
-            ].sort((a, b) => a.startAt - b.startAt);
-        return { ...(await view()), upcomingMeetings: meetings };
-      } else if (r.op === "preMeetingBrief") {
-        return {
-          ...(await view()),
-          preMeetingBrief: buildPreMeetingBrief(store, {
-            domain: r.domain ?? "work",
-            meetingOriginalId: r.meetingOriginalId,
-            personQuery: r.personQuery,
-          }),
-        };
-      } else if (r.op === "publishPreMeetingBrief") {
+      if (isMemoryOrBriefRequest(r)) {
+        const extra = handleMemoryAndBriefCommand({
+          store,
+          r,
+          notify: this.notify,
+          recordAdopted: (applied) => void this.preference(applied),
+        });
+        return extra ? { ...(await view()), ...extra } : await view();
+      }
+      if (r.op === "publishPreMeetingBrief") {
         return {
           ...(await view()),
           publishedBriefTurnId: (await this.runBrief(access, Date.now(), r)).turnId,
         };
-      } else if (r.op === "withdrawFact") {
-        withdrawMemoryFact(store, r.factId, Date.now(), r.domain);
-        this.notify("correction");
-      } else if (r.op === "unbindAlias") {
-        unbindEntityAlias(store, r.domain ?? "work", r.left, r.right, Date.now());
-        this.notify("correction");
-      } else if (r.op === "rebindAlias") {
-        rebindEntityAlias(store, r.factId, Date.now(), r.domain);
-        this.notify("correction");
-      } else if (r.op === "addStyleRule") {
-        createManualStylePreference(store, {
-          domain: r.domain ?? "work",
-          scopeTarget: r.scopeTarget,
-          styleCategory: r.styleCategory,
-          text: r.text,
-        });
-        this.notify("correction");
-      } else if (r.op === "recordDraftAdopted") {
-        void this.preference({ cardId: r.cardId, productId: r.productId, revision: r.revision });
-      } else if (r.op === "stopPreference") {
-        stopPreference(store, r.factId, Date.now());
-        this.notify("correction");
       } else if (r.op === "correct" || r.op === "undo") {
         const changed = r.op === "correct" ? store.correct(r.factId, r.text, r.validFrom) : undefined;
         if (!changed) store.undoCorrection(r.factId);
@@ -663,8 +603,8 @@ export class LiteAssistant {
         { urgent, turnIds }
       );
   }
-  private runBrief(access: Access, now: number, req?: LiteRequest, io?: LiteIO) {
-    const useModel = !access.options.unavailable;
+  private runBrief(access: Access, now: number, req?: LiteRequest, io?: LiteIO, localOnly = false) {
+    const useModel = !localOnly && !access.options.unavailable;
     return dispatchPreMeetingBrief(this.store, {
       now,
       io,
@@ -677,6 +617,21 @@ export class LiteAssistant {
           this.banner(now, access.auth.selection.automation, false, false, ids);
       },
     });
+  }
+  runDeferredLocalTasks(access: Access) {
+    if (
+      !access.enabled ||
+      this.rt.isQuitting ||
+      isWithinQuietHours(this.rt.cachedPreferences.quietHours) ||
+      !this.store.db.isOpen
+    ) {
+      return;
+    }
+    syncLiteSources(this.store, access);
+    const now = Date.now();
+    const surfacedFollowUps = surfaceOverdueFollowUpDrafts(this.store, now);
+    if (surfacedFollowUps.length > 0) this.notify("digest");
+    void this.runBrief(access, now, undefined, undefined, true);
   }
   alarms(access: Access) {
     const settings = access.auth.selection.automation;
@@ -717,10 +672,13 @@ export class LiteAssistant {
     return true;
   }
   directDue(now: number): boolean {
+    const quiet = isWithinQuietHours(this.rt.cachedPreferences.quietHours);
     return (
       nextTemporaryWake(this.store.db) <= now ||
       nextResearchCheck(this.store, now) <= now ||
-      !!this.delivery?.delegations.due(now)
+      Boolean(this.delivery?.delegations.due(now)) ||
+      (!quiet && hasOverdueOutboundFollowUp(this.store.db, now)) ||
+      (!quiet && hasDuePreMeetingBrief(this.store.db, now))
     );
   }
   due(digestTime?: string) {
@@ -898,8 +856,12 @@ export class LiteAssistant {
           progress.issues.push(err instanceof Error ? err.message : "记忆整合未完成");
         }
       }
-      response.published +=
-        temporary.published + (await this.runBrief(access, working.now, undefined, working)).turnIds.length;
+      if (!working.quiet) {
+        const surfacedFollowUps = surfaceOverdueFollowUpDrafts(this.store, working.now);
+        if (surfacedFollowUps.length > 0) this.notify("digest");
+        response.published += (await this.runBrief(access, working.now, undefined, working)).turnIds.length;
+      }
+      response.published += temporary.published;
       progress.issues.push(...temporary.issues, ...response.issues);
       if (this.delivery)
         progress.issues.push(

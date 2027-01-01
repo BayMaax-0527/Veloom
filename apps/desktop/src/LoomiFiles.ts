@@ -272,8 +272,19 @@ export async function turnProject(
     rt.db.listProjects().find((p) => p.id === projectId),
     "原项目不可用，未访问其他同名项目"
   );
-  if (!execution?.projectId && rt.activeProjectId !== null) {
-    check(projectId === rt.activeProjectId, "当前项目已变化，请重新选择");
+  if (!execution?.projectId && rt.activeProjectId !== null && projectId !== rt.activeProjectId) {
+    const hasAttachmentInProject = Boolean(
+      r.attachments?.some((a) => {
+        if (a.kind !== "file" || !a.path) return false;
+        try {
+          resolveProjectPath(project.path, a.path);
+          return true;
+        } catch {
+          return false;
+        }
+      })
+    );
+    check(hasAttachmentInProject, "当前项目已变化，请重新选择");
   }
   return project;
 }

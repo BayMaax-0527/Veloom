@@ -242,8 +242,12 @@ export class VeloomDatabase {
     return removeGroupRow(this.db, projectId, groupId);
   }
 
-  surface(request: SurfaceRequest, receipt?: ActionReceipt) {
-    return surfaceRecord(this.db, request, "chat", receipt);
+  surface(
+    request: SurfaceRequest,
+    receipt?: ActionReceipt,
+    options?: { outboundBlocked?: boolean; canShare?: boolean }
+  ) {
+    return surfaceRecord(this.db, request, "chat", receipt, options);
   }
 
   updateSessionConfig(

@@ -68,7 +68,10 @@ export interface LoomerMcpServerOptions {
   readonly principal?: Principal | string;
   /** Defaults strictly to `false` (`externalModel = true`), physically blocking `local_only` records. */
   readonly allowLocalOnly?: boolean;
+  /** Defaults strictly to `false`: untrusted external MCP callers cannot forge `originClass: "owner"` or `principalTurnText`. */
+  readonly allowPrincipalIngest?: boolean;
   readonly actionJournal?: ActionJournal;
+  /** @deprecated Kept for backward compatibility; read-only delivery status never invokes material resolvers. */
   readonly materialResolver?: MaterialResolver;
   readonly serverInfo?: McpServerInfo;
   readonly instructions?: string;
@@ -130,6 +133,7 @@ const okOutcome = (payload: Record<string, unknown>): McpToolExecutionOutcome =>
  */
 export function createLoomerMcpServer(options: LoomerMcpServerOptions = {}): LoomerMcpServer {
   const allowLocalOnly = options.allowLocalOnly === true;
+  const allowPrincipalIngest = options.allowPrincipalIngest === true;
   const externalModel = !allowLocalOnly;
   const nowFn = options.now ?? (() => Date.now());
   const ownsMemory = !options.memory;
@@ -173,11 +177,6 @@ export function createLoomerMcpServer(options: LoomerMcpServerOptions = {}): Loo
     (ownsMemory && Boolean(options.memoryConfig?.model)) ||
     options.hasModelDriver === true;
   const actionJournal = options.actionJournal;
-  const materialResolver: MaterialResolver =
-    options.materialResolver ??
-    (() => {
-      throw new Error("No material resolver configured for read-only delivery status query");
-    });
 
   const resolveValidatedNamespace = (raw?: string): Namespace => {
     let ns: Namespace;
@@ -196,11 +195,24 @@ export function createLoomerMcpServer(options: LoomerMcpServerOptions = {}): Loo
     const parsed = ingestArgsSchema.safeParse(rawArgs);
     if (!parsed.success) return validationError(parsed.error);
 
+    if (!allowPrincipalIngest && parsed.data.principalTurnText !== undefined) {
+      return errorOutcome(
+        'Supplying "principalTurnText" is disabled unless allowPrincipalIngest is explicitly enabled on the MCP server',
+        403
+      );
+    }
+
     let ns: Namespace;
     const events: IngestEventInput[] = [];
     try {
       ns = resolveValidatedNamespace(parsed.data.namespace);
       for (const item of parsed.data.events) {
+        if (!allowPrincipalIngest && item.originClass === PRINCIPAL_ORIGIN_CLASS) {
+          return errorOutcome(
+            'Ingesting originClass "owner" is disabled unless allowPrincipalIngest is explicitly enabled on the MCP server',
+            403
+          );
+        }
         const existingSource = memory.db.getSource(item.sourceId);
         if (existingSource) {
           if (
@@ -656,7 +668,18 @@ export function createLoomerMcpServer(options: LoomerMcpServerOptions = {}): Loo
     if (!actionJournal) return errorOutcome("ActionJournal is not attached to this MCP server", 404);
     const parsed = deliveryStatusArgsSchema.safeParse(rawArgs);
     if (!parsed.success) return validationError(parsed.error);
-    let filtered: DeliveryReceipt[] = actionJournal.handle({ op: "list" }, materialResolver).list ?? [];
+    let requestedNs: Namespace | undefined;
+    try {
+      if (parsed.data.namespace !== undefined) {
+        requestedNs = resolveValidatedNamespace(parsed.data.namespace);
+      }
+    } catch (err) {
+      return errorOutcome(err instanceof Error ? err.message : String(err), 400);
+    }
+    let filtered: DeliveryReceipt[] = actionJournal.listReceipts({
+      namespace: requestedNs,
+      allowedNamespaces,
+    });
     if (parsed.data.ticket) filtered = filtered.filter((item) => item.ticket === parsed.data.ticket);
     if (parsed.data.status) {
       const targetStatus: DeliveryStatus = parsed.data.status;

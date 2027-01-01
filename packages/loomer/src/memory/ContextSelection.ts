@@ -184,6 +184,7 @@ export function selectApplicableFacts(
       `SELECT * FROM narrative_facts
        WHERE domain=? AND created_at<=? AND (recorded_until IS NULL OR recorded_until>?)
          AND valid_from<=? AND (invalid_at IS NULL OR invalid_at>?)
+         AND coalesce(supersession_key,'') NOT GLOB 'alias_unbind:*'
          AND (
            (basis_kind=? AND (fact_kind IN ('constraint','preference','decision') OR correction_note<>''))
            OR (basis_kind='inferred' AND fact_kind='preference' AND confidence>=0.55)
@@ -232,7 +233,14 @@ export function selectApplicableFacts(
   for (const hit of hits) {
     if (hit.kind !== "fact" || seen.has(hit.id)) continue;
     const row = byId.get<FactRow>(hit.id);
-    if (!row || !visible(row) || isPreferenceStopped(row) || isNotificationPreference(row)) continue;
+    if (
+      !row ||
+      row.supersession_key?.startsWith("alias_unbind:") ||
+      !visible(row) ||
+      isPreferenceStopped(row) ||
+      isNotificationPreference(row)
+    )
+      continue;
     if (!isFactEligibleForTargetContext(row, targetSet, aliasIndex)) continue;
     selected.push(row);
     seen.add(row.fact_id);
@@ -249,6 +257,7 @@ export function selectApplicableFacts(
         `SELECT * FROM narrative_facts
          WHERE domain=? AND recorded_until IS NULL AND valid_from<=?
            AND (invalid_at IS NULL OR invalid_at>?) AND created_at<=?
+           AND coalesce(supersession_key,'') NOT GLOB 'alias_unbind:*'
          ORDER BY (fact_kind IN ('constraint','decision','preference')) DESC, created_at DESC
          LIMIT 24`
       )

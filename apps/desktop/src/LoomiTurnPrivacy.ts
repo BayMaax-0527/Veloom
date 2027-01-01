@@ -1,3 +1,5 @@
+import { realpathSync } from "node:fs";
+import { isAbsolute, relative, resolve } from "node:path";
 import { extractApiProfileId, isApiProviderId } from "@veloom/acp-gateway";
 import { requireItem } from "@veloom/context-loom/core/Contracts";
 import type { Preparation } from "@veloom/context-loom/lite/ConversationProducts";
@@ -40,15 +42,30 @@ export async function resolveLoomiAuthorizedProject(params: {
   const { rt, r, focus, access, domain, popup } = params;
   const candidateProjectId =
     focus?.execution?.projectId ?? (focus?.execution?.workspace ? undefined : r.projectId);
+  const isPathInsideRoot = (candidatePath: string, rootPath: string): boolean => {
+    const canonical = (p: string) => {
+      const abs = resolve(p);
+      try {
+        return realpathSync(abs);
+      } catch {
+        return abs;
+      }
+    };
+    const normRoot = canonical(rootPath);
+    const normPath = canonical(candidatePath);
+    const rel = relative(
+      process.platform === "win32" ? normRoot.toLowerCase() : normRoot,
+      process.platform === "win32" ? normPath.toLowerCase() : normPath
+    );
+    return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+  };
   const hasExplicitProjectAttachment = Boolean(
     candidateProjectId &&
       r.attachments?.some((a) => {
         if (a.kind !== "file" || !a.path) return false;
         const proj = rt.db.listProjects().find((p) => p.id === candidateProjectId);
         if (!proj?.path) return false;
-        const normRoot = proj.path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
-        const normPath = a.path.replace(/\\/g, "/").toLowerCase();
-        return normPath.startsWith(`${normRoot}/`);
+        return isPathInsideRoot(a.path, proj.path);
       })
   );
   const projectAuthorizedInDomain = Boolean(
@@ -57,12 +74,11 @@ export async function resolveLoomiAuthorizedProject(params: {
         (b) => b.category === "workspace" && b.account === candidateProjectId && b.domain === domain
       )
   );
-  // Prevent Loomi sidebar/popup from silently mounting Chat's active project across excluded scopes or domains.
+  // Prevent Loomi sidebar/popup or stale cards from mounting excluded or cross-domain projects.
   const explicitProjectId =
-    focus?.execution?.projectId ??
-    (candidateProjectId && (projectAuthorizedInDomain || hasExplicitProjectAttachment)
+    candidateProjectId && (projectAuthorizedInDomain || hasExplicitProjectAttachment)
       ? candidateProjectId
-      : undefined);
+      : undefined;
   const explicitProject = explicitProjectId
     ? await turnProject(rt, { ...r, projectId: explicitProjectId }, focus, popup)
     : undefined;

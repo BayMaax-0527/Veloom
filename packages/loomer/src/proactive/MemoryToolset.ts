@@ -1,10 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { DEFAULT_LOCALE, type LocaleCode, toStandardToolJsonSchema } from "../ldce/Index.js";
-import { isVisible, searchMemoryDetailed } from "../memory/Index.js";
+import { calendarIntersectsWindow, isVisible, searchMemoryDetailed } from "../memory/Index.js";
 import { type Namespace, normalizeNamespace, type OriginalRow } from "../storage/MemoryPrimitives.js";
 import type { SyncSqliteDriver } from "../storage/SyncSqliteDriver.js";
-import { computeNextCheckAt, type WorkItemRow, type WorkSteps } from "./WorkSchemaExtension.js";
+import {
+  computeNextCheckAt,
+  type WorkCardRow,
+  type WorkItemRow,
+  type WorkSteps,
+} from "./WorkSchemaExtension.js";
 
 const isoDateTimeOffset = z.iso.datetime({ offset: true });
 
@@ -343,6 +348,108 @@ export function createProactiveToolset(options: ProactiveToolsetOptions): Proact
           occurredAt: new Date(orig.occurred_at).toISOString(),
           text: orig.raw_text,
         };
+      }
+
+      if (parsed.mode === "calendar" || parsed.calendarFrom || parsed.calendarUntil) {
+        const fromMs = parsed.calendarFrom ? Date.parse(parsed.calendarFrom) : nowFn();
+        const untilMs = parsed.calendarUntil ? Date.parse(parsed.calendarUntil) : fromMs + 7 * 86_400_000;
+        if (!Number.isFinite(fromMs) || !Number.isFinite(untilMs) || untilMs < fromMs) {
+          return { ok: false, error: "Invalid calendar window timestamps", events: [] };
+        }
+        const rows = options.driver
+          .prepare(
+            `SELECT o.* FROM originals o JOIN sources_cursor s USING(source_id)
+             WHERE o.domain=? AND o.domain=s.domain AND s.category='calendar'
+               AND s.collection_state!='removed' AND o.active=1 AND o.external_object<>''
+               AND (?=0 OR (s.access_tier='full' AND s.collection_state!='restored'))
+             ORDER BY o.occurred_at DESC LIMIT 200`
+          )
+          .all<OriginalRow>(ns, Number(externalModel));
+        const events = rows
+          .filter((row) => calendarIntersectsWindow(row.metadata_json, fromMs, untilMs))
+          .slice(0, parsed.limit ?? 20)
+          .map((row) => {
+            let cal: Record<string, unknown> = {};
+            try {
+              const meta = JSON.parse(row.metadata_json || "{}") as { calendar?: Record<string, unknown> };
+              cal = meta.calendar ?? {};
+            } catch {
+              cal = {};
+            }
+            return {
+              originalId: row.original_id,
+              title: row.title,
+              start: cal.start ?? new Date(row.occurred_at).toISOString(),
+              end: cal.end ?? null,
+              allDay: Boolean(cal.allDay),
+              cancelled: Boolean(cal.cancelled),
+              text: row.raw_text,
+            };
+          });
+        return { ok: true, mode: "calendar", namespace: ns, count: events.length, events };
+      }
+
+      if (parsed.mode === "card" || parsed.card) {
+        const cardId = (parsed.card ?? "").trim();
+        const card = options.driver
+          .prepare("SELECT * FROM work_cards WHERE card_id=? AND domain=?")
+          .get<WorkCardRow>(cardId, ns);
+        if (!card) return { found: false, error: "Card not found" };
+        const visibleCard =
+          card.citations_json === "[]"
+            ? !externalModel &&
+              Boolean(
+                card.work_id &&
+                  options.driver
+                    .prepare("SELECT 1 FROM work_items WHERE work_id=? AND origin='manual' LIMIT 1")
+                    .get(card.work_id)
+              )
+            : isVisible(options.driver, card.citations_json, { domain: ns, external: externalModel });
+        if (!visibleCard) {
+          return { found: false, error: "Card not found or blocked by privacy scope" };
+        }
+        return {
+          found: true,
+          cardId: card.card_id,
+          workId: card.work_id,
+          title: card.title,
+          state: card.card_state,
+          summary: card.prepared_summary,
+          facets: JSON.parse(card.facets_json || "{}"),
+          updatedAt: new Date(card.updated_at).toISOString(),
+        };
+      }
+
+      if (parsed.mode === "products" || parsed.productSearch !== undefined) {
+        const q = (parsed.productSearch ?? "").trim().toLowerCase();
+        const cards = options.driver
+          .prepare(
+            "SELECT * FROM work_cards WHERE domain=? AND card_state NOT IN ('superseded') ORDER BY updated_at DESC LIMIT 100"
+          )
+          .all<WorkCardRow>(ns);
+        const products = cards
+          .filter((card) => {
+            if (
+              card.citations_json !== "[]" &&
+              !isVisible(options.driver, card.citations_json, { domain: ns, external: externalModel })
+            ) {
+              return false;
+            }
+            if (card.citations_json === "[]" && externalModel) return false;
+            if (!q) return true;
+            return `${card.title}\n${card.prepared_summary}\n${card.facets_json}`.toLowerCase().includes(q);
+          })
+          .slice(0, parsed.limit ?? 20)
+          .map((card) => ({
+            cardId: card.card_id,
+            workId: card.work_id,
+            title: card.title,
+            state: card.card_state,
+            summary: card.prepared_summary,
+            facets: JSON.parse(card.facets_json || "{}"),
+            updatedAt: new Date(card.updated_at).toISOString(),
+          }));
+        return { ok: true, mode: "products", namespace: ns, count: products.length, products };
       }
 
       const canonicalQuery = serializeSearchInputToCanonicalQuery(parsed);

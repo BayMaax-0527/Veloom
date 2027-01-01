@@ -202,10 +202,13 @@ export function commitMemoryOps(
     };
 
     if (canonicalOp === "retract") {
-      check(
-        prev && prev.recorded_until == null,
-        zh ? "待撤回的记忆版本无效" : "Fact to retract is not active"
-      );
+      if (!prev || prev.recorded_until != null) {
+        evidenceIssue = zh
+          ? "待撤回的记忆版本无效或缺失 previousFactId"
+          : "Retract op skipped because previousFactId is missing or inactive";
+        skippedCount += 1;
+        continue;
+      }
       store.withdrawFact(prev.fact_id, now);
       withdrawnFactIds.push(prev.fact_id);
       recordNotice();

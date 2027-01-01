@@ -21,7 +21,7 @@ import {
   syncTurnCardSearchIndex,
 } from "./LoomTurnSearchIndex.js";
 import { hydrateLiteViewFromTurnRows, type RawTurnRow } from "./LoomView.js";
-import { permitted, type Card } from "./LoomWork.js";
+import { type Card, permitted } from "./LoomWork.js";
 
 export {
   compactCjkSpaces,
@@ -29,9 +29,9 @@ export {
   getTurnCardSearchIndexStatus,
   initTurnCardSearchIndex,
   rebuildTurnCardSearchIndex,
-  syncTurnCardSearchIndex,
   type SearchableCardFields,
   type SearchableProductSegment,
+  syncTurnCardSearchIndex,
 };
 
 const MAX_FALLBACK_SCAN_ROWS = 4000;
@@ -63,7 +63,7 @@ function parseQuery(rawInput: string): ParsedQuery | null {
   if (!raw || raw.includes("\u0000")) return null;
   const compact = compactCjkSpaces(raw);
   const requiredTerms = compact.split(/\s+/).filter(Boolean);
-  const allTerms = new Set<string>([compact, ...requiredTerms]);
+  const allTerms = new Set<string>(requiredTerms.length === 1 ? [compact, ...requiredTerms] : requiredTerms);
   if ([...compact].length >= 4) {
     for (const { segment, isWordLike } of wordSegments.segment(compact)) {
       if (isWordLike && [...segment].length >= 2) allTerms.add(segment);
@@ -275,7 +275,10 @@ export function searchLoomHistory(db: DatabaseSync, options: LiteTurnSearchQuery
         [...cardBound, matchExpr]
       );
     }
-    if (parsed.trigramTerms.length === 0 && parsed.shortTerms.length === 0) {
+    const needsCardFallback =
+      (parsed.trigramTerms.length === 0 && parsed.shortTerms.length === 0) ||
+      parsed.requiredTerms.some((t) => [...t].length < 3 && !shortQueryToken(t));
+    if (needsCardFallback) {
       collectCardRows(
         `SELECT c.*, t.created_at AS turn_created_at
          FROM work_cards c
@@ -430,7 +433,10 @@ export function searchLoomHistory(db: DatabaseSync, options: LiteTurnSearchQuery
           [...turnBound, matchExpr]
         );
       }
-      if (parsed.trigramTerms.length === 0 && parsed.shortTerms.length === 0) {
+      const needsTurnFallback =
+        (parsed.trigramTerms.length === 0 && parsed.shortTerms.length === 0) ||
+        parsed.requiredTerms.some((t) => [...t].length < 3 && !shortQueryToken(t));
+      if (needsTurnFallback) {
         collectTurnRows(
           `SELECT t.turn_id, t.domain, t.role, t.content_md, t.citations_json, t.created_at
            FROM agent_turns t

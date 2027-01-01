@@ -77,7 +77,7 @@ export function buildCliInferencePrompt(request: Request, thoughtLevel?: string 
       "</output_contract>",
       "",
       "<untrusted_evidence_json>",
-      request.input,
+      request.input.replaceAll("<", "\\u003c"),
       "</untrusted_evidence_json>",
     ].join("\n");
   }

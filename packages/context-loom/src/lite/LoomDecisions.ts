@@ -1,41 +1,43 @@
 import { commitMemory } from "./LoomMemory.js";
+
 export { repairBatchAssertions, repairMemoryEvidence } from "./LoomMemory.js";
+
+import type { LiteCitation, LiteDomain } from "@veloom/shared/LoomLite.js";
+import { z } from "zod";
+import { check, key } from "../core/Contracts.js";
 import type { LoomEvidenceScope } from "./LoomEvidenceScope.js";
 import {
   computeGroupSettlingWindow,
   findTwinActiveWork,
   getSettling,
   nextDigestAnchorMs,
-  verifyWorkAttribution,
   type SettlingSteps,
+  verifyWorkAttribution,
 } from "./LoomInterruptibility.js";
+import type { LoomLiteDb } from "./LoomLiteDb.js";
 import { resolveNotificationTupleFromWorkInput, shouldDowngradeToDigest } from "./LoomPreference.js";
 import type { LiteSearchDetailedResult } from "./LoomSearch.js";
 import type { LoomTurnSearchCache } from "./LoomSearchQuery.js";
-import { scheduleDownstreamRecheck, validateWaitingLink } from "./LoomWorkWaiting.js";
-import { researchFields } from "./ResearchContract.js";
-import { z } from "zod";
 import { setting } from "./LoomSettings.js";
-import { check, key } from "../core/Contracts.js";
-import type { LiteCitation, LiteDomain } from "@veloom/shared/LoomLite.js";
-import type { LoomLiteDb } from "./LoomLiteDb.js";
 import {
-  getWork,
+  type Card,
   currentCard,
+  type Fact,
+  getWork,
   handEdits,
-  sensitivityNotes,
-  refreshUnread,
   nextCheck,
+  type Original,
   original,
   permitted,
+  refreshUnread,
   refsOf,
   scheduleDue,
+  sensitivityNotes,
   steps,
-  type Fact,
-  type Original,
   type Work,
-  type Card,
 } from "./LoomWork.js";
+import { scheduleDownstreamRecheck, validateWaitingLink } from "./LoomWorkWaiting.js";
+import { researchFields } from "./ResearchContract.js";
 
 const id = z.string().min(1).max(128),
   text = z.string().trim().min(1).max(3000);
@@ -590,7 +592,12 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
         db.prepare(
           "UPDATE work_cards SET card_state=?,updated_at=? WHERE work_id=? AND card_state IN ('open','prepared')"
         ).run(terminal ? "handled" : "superseded", now, id);
-        if (published && !terminal && ((published.turn_id && !ctx.user && !prev.invalidated) || edits)) {
+        // Re-open the updated work card when this batch freshly updated the item and cleared invalidation.
+        if (
+          published &&
+          !terminal &&
+          ((published.turn_id && !ctx.user && (!prev.invalidated || !s.invalidated)) || edits)
+        ) {
           const revision = old.revision + 1;
           store.card(
             {

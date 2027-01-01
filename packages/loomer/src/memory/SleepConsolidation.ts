@@ -180,6 +180,7 @@ function isImmutableFoldableEvent(
   const cites = parseRefs(fact);
   if (!cites.length) return false;
   for (const c of cites) {
+    if (c.factId) return false;
     if (!c.originalId) return false;
     const row = origStmt.get<{
       active: number;
@@ -357,7 +358,11 @@ function mergeUniqueCitations(facts: readonly FactRow[]): CitationRef[] {
       const k = key(c.originalId, c.factId);
       const prev = map.get(k);
       if (!prev || (!prev.quote && c.quote)) {
-        map.set(k, { originalId: c.originalId, ...(c.quote ? { quote: c.quote } : {}) });
+        map.set(k, {
+          originalId: c.originalId,
+          ...(c.factId ? { factId: c.factId } : {}),
+          ...(c.quote ? { quote: c.quote } : {}),
+        });
       }
     }
   }
@@ -549,7 +554,8 @@ export async function consolidateNamespaceMemory(
         const keepScope = scopeKeyOf(
           citedSources(driver, liveKeep.citations_json, { domain, external: true })
         );
-        let retiredCount = 0;
+        const retiredFactIds: string[] = [];
+        const retiredOrigIds: string[] = [];
 
         for (const rRef of rec.retireFactIds) {
           if (rRef === rec.keepFactId) continue;
@@ -571,12 +577,64 @@ export async function consolidateNamespaceMemory(
               "UPDATE narrative_facts SET recorded_until=max(created_at,?), review_at=NULL, superseded_by=? WHERE fact_id=? AND recorded_until IS NULL"
             )
             .run(io.now, liveKeep.fact_id, liveRetire.fact_id);
-          retiredCount += 1;
+          // Preserve bi-temporal valid-time slice when retired decision predates replacement.
+          if (liveRetire.valid_from < liveKeep.valid_from) {
+            const sliceEnd =
+              liveRetire.invalid_at == null
+                ? liveKeep.valid_from
+                : Math.min(liveRetire.invalid_at, liveKeep.valid_from);
+            if (sliceEnd > liveRetire.valid_from) {
+              const sliceId = key(
+                "reconciled-slice",
+                liveRetire.fact_id,
+                liveRetire.valid_from,
+                sliceEnd,
+                io.now
+              );
+              store.fact(
+                {
+                  fact_id: sliceId,
+                  domain: liveRetire.domain,
+                  fact_kind: liveRetire.fact_kind,
+                  basis_kind: liveRetire.basis_kind,
+                  confidence: liveRetire.confidence,
+                  topic_key: liveRetire.topic_key,
+                  scope_target: liveRetire.scope_target,
+                  supersession_key: liveRetire.supersession_key,
+                  narrative: liveRetire.narrative,
+                  tags_text: liveRetire.tags_text,
+                  valid_from: liveRetire.valid_from,
+                  invalid_at: sliceEnd,
+                  correction_note: liveRetire.correction_note,
+                  citations_json: liveRetire.citations_json,
+                  review_json: liveRetire.review_json,
+                  preference_json: liveRetire.preference_json,
+                },
+                io.now,
+                { invalidate: false }
+              );
+            }
+          }
+          retiredFactIds.push(liveRetire.fact_id);
+          for (const c of parseRefs(liveRetire)) {
+            if (c.originalId) retiredOrigIds.push(c.originalId);
+          }
           result.reconciledDecisionCount += 1;
         }
 
-        if (retiredCount > 0) {
-          const nextSupKey = liveKeep.supersession_key || rec.supersessionKey?.trim() || null;
+        if (retiredFactIds.length > 0) {
+          let nextSupKey = liveKeep.supersession_key;
+          if (!nextSupKey && rec.supersessionKey?.trim()) {
+            const candidateSupKey = rec.supersessionKey.trim();
+            const keyTaken = Boolean(
+              driver
+                .prepare(
+                  "SELECT 1 FROM narrative_facts WHERE domain=? AND supersession_key=? AND scope_target=? AND fact_id<>? AND recorded_until IS NULL LIMIT 1"
+                )
+                .get(domain, candidateSupKey, liveKeep.scope_target, liveKeep.fact_id)
+            );
+            if (!keyTaken) nextSupKey = candidateSupKey;
+          }
           const cleanedReviewJson = clearConflictDrift(liveKeep.review_json);
           const nextReviewAt = nextFactReview(
             liveKeep.valid_from,
@@ -590,6 +648,12 @@ export async function consolidateNamespaceMemory(
             )
             .run(nextSupKey, cleanedReviewJson, nextReviewAt, liveKeep.fact_id);
           syncFactShortTokens(driver, { fact_id: liveKeep.fact_id }, store.shortFtsOptions);
+          store.notifyFactsInvalidated(
+            retiredFactIds,
+            [...new Set(retiredOrigIds)],
+            io.now,
+            liveKeep.fact_id
+          );
         }
       }
 

@@ -216,7 +216,11 @@ export interface WorkCardProjectionPlugin {
     now?: number,
     state?: "superseded" | "handled" | "dismissed"
   ): number;
-  getOpenCards(driver: SyncSqliteDriver, namespace: Namespace): WorkCardRow[];
+  getOpenCards(
+    driver: SyncSqliteDriver,
+    namespace: Namespace,
+    options?: { external?: boolean }
+  ): WorkCardRow[];
 }
 
 export interface WorkCardProjectionOptions {

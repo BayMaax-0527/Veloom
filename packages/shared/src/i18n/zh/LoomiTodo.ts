@@ -229,6 +229,8 @@ export const ZH_LOOMI_TODO = {
   "lt.mem.restoreAction": "恢复",
   "lt.mem.emptyList": "还没有记住的内容，在上方写一句即可让它记住。",
   "lt.mem.loading": "正在读取记忆…",
+  "lt.mem.loomiDisabledGate": "请先开启 {loomiName} 后再查看或管理记忆。",
+  "lt.mem.styleRuleHint": "此处仅记录写作风格与沟通偏好；对外发送红线与硬性限制请在「范围与规则」中配置。",
   "lt.brief.title": "会前简报",
   "lt.brief.subtitle": "让 {loomiName} 在对话中整理即将开始会议的重点、待办与准备清单。",
   "lt.brief.upcomingBanner": "即将开始 · {title}",

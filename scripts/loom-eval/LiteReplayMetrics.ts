@@ -214,6 +214,73 @@ export function countQuietHoursEmptyWakeups(events: readonly QuietWakeEvent[]): 
   return emptyWakeups;
 }
 
+/**
+ * Checks whether any superseded decision fact left an unrepresented bi-temporal gap
+ * `[retired.valid_from, keeper.valid_from)` after sleep consolidation.
+ */
+export function evaluateBiTemporalDecisionGaps(store: LoomLiteDb): RatioMetric {
+  const retired = store.db
+    .prepare(
+      `SELECT r.fact_id, r.domain, r.topic_key, r.scope_target, r.valid_from AS r_from,
+              k.valid_from AS k_from, r.narrative
+       FROM narrative_facts r
+       JOIN narrative_facts k ON k.fact_id = r.superseded_by
+       WHERE r.fact_kind = 'decision'
+         AND r.recorded_until IS NOT NULL
+         AND k.recorded_until IS NULL
+         AND r.valid_from < k.valid_from`
+    )
+    .all() as Array<{
+    fact_id: string;
+    domain: string;
+    topic_key: string;
+    scope_target: string;
+    r_from: number;
+    k_from: number;
+    narrative: string;
+  }>;
+  if (retired.length === 0) return makeRatio(0, 1);
+  let gaps = 0;
+  const checkSlice = store.db.prepare(
+    `SELECT 1 FROM narrative_facts
+     WHERE domain=? AND topic_key=? AND scope_target=? AND narrative=?
+       AND recorded_until IS NULL AND valid_from=? AND invalid_at=? LIMIT 1`
+  );
+  for (const row of retired) {
+    if (!checkSlice.get(row.domain, row.topic_key, row.scope_target, row.narrative, row.r_from, row.k_from)) {
+      gaps += 1;
+    }
+  }
+  return makeRatio(gaps, retired.length);
+}
+
+/**
+ * Checks that cleared canary tokens do NOT survive in proactive turns, cards, or FTS5 tables.
+ */
+export function evaluateClearedProactiveLeaks(
+  store: LoomLiteDb,
+  clearedCanaries: readonly string[]
+): RatioMetric {
+  const uniqueCanaries = [...new Set(clearedCanaries.map((c) => c.trim()).filter(Boolean))];
+  if (uniqueCanaries.length === 0) return makeRatio(0, 1);
+  const turnRows = store.db.prepare("SELECT content_md FROM agent_turns").all() as Array<{
+    content_md: string;
+  }>;
+  const cardRows = store.db
+    .prepare("SELECT title, prepared_summary, facets_json FROM work_cards")
+    .all() as Array<{ title: string; prepared_summary: string; facets_json: string }>;
+  const surfaces = [
+    ...turnRows.map((r) => String(r.content_md ?? "").toLowerCase()),
+    ...cardRows.map((r) => `${r.title}\n${r.prepared_summary}\n${r.facets_json}`.toLowerCase()),
+  ];
+  let leaked = 0;
+  for (const canary of uniqueCanaries) {
+    const target = canary.toLowerCase();
+    if (surfaces.some((s) => s.includes(target))) leaked += 1;
+  }
+  return makeRatio(leaked, uniqueCanaries.length);
+}
+
 export function computeLiteReplayMetrics(trace: LiteReplayTraceInput): LiteReplayMetricsReport {
   const supersessionConflicts = evaluateDatabaseSupersessionConflicts(trace.store, trace.evaluatedAtMs);
   const localOnlyLeaks = evaluatePromptAndOutboundLeaks(

@@ -90,11 +90,13 @@ function staticPanel(
         break;
       }
       case "Tabs": {
-        const index = widget.props.items.findIndex((x) => x.id === value);
-        if (index >= 0 && children[index]) {
-          bullet("当前选项", widget.props.items[index].label);
-          visit(children[index]);
-        }
+        const activeIndex = widget.props.items.findIndex((x) => x.id === value);
+        widget.props.items.forEach((item, index) => {
+          const child = children[index];
+          if (!child) return;
+          lines.push("#### " + item.label + (index === activeIndex ? "（当前）" : ""));
+          visit(child);
+        });
         break;
       }
       case "Text":

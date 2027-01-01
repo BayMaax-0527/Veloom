@@ -202,6 +202,37 @@ export function backupMemory(
   return { format, data, digest: hash(data) };
 }
 
+function rewriteOwnerCitationsJson(raw: unknown): unknown {
+  if (typeof raw !== "string") return raw;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return raw;
+    let changed = false;
+    const rewritten = parsed.map((entry) => {
+      if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+        const obj = entry as Record<string, unknown>;
+        if (typeof obj.sourceId === "string" && obj.sourceId.startsWith("owner:")) {
+          changed = true;
+          return { ...obj, sourceId: `restored:${obj.sourceId}` };
+        }
+      }
+      return entry;
+    });
+    return changed ? JSON.stringify(rewritten) : raw;
+  } catch {
+    return raw;
+  }
+}
+
+const EXTENSION_PK_CANDIDATES: Readonly<Record<string, string>> = {
+  work_items: "work_id",
+  work_cards: "card_id",
+  work_turns: "turn_id",
+  agent_turns: "turn_id",
+  conversations: "conversation_id",
+  conversation_turns: "turn_id",
+};
+
 /**
  * Merge two memory snapshots without overwriting local sources or silently reactivating
  * imported owner records on external channels.
@@ -232,6 +263,11 @@ export function combineMemoryBackups(
       row.source_id = `restored:${String(row.source_id)}`;
     }
   }
+  for (const row of incomingData.narrative_facts) {
+    if ("citations_json" in row) {
+      row.citations_json = rewriteOwnerCitationsJson(row.citations_json) as number | string | null;
+    }
+  }
 
   const merged: MemoryBackupData = {
     sources_cursor: [],
@@ -259,6 +295,51 @@ export function combineMemoryBackups(
       }
     }
     merged[table] = [...keep.values()];
+  }
+
+  const coreSet = new Set<string>(MEMORY_CORE_TABLES);
+  const extraTables = new Set<string>([
+    ...Object.keys(current.data).filter((k) => !coreSet.has(k)),
+    ...Object.keys(incoming.data).filter((k) => !coreSet.has(k)),
+  ]);
+  for (const table of extraTables) {
+    const curRows = Array.isArray(current.data[table]) ? current.data[table]!.map((r) => ({ ...r })) : [];
+    const incRows = Array.isArray(incoming.data[table])
+      ? incoming.data[table]!.map((r) => {
+          const copy = { ...r };
+          if ("citations_json" in copy) {
+            copy.citations_json = rewriteOwnerCitationsJson(copy.citations_json) as number | string | null;
+          }
+          return copy;
+        })
+      : [];
+    const pkCol = EXTENSION_PK_CANDIDATES[table];
+    if (pkCol) {
+      const keep = new Map<unknown, RecordRow>(curRows.map((row) => [row[pkCol], row]));
+      const dedupeKeys =
+        table === "work_cards"
+          ? new Set(curRows.map((row) => row.dedupe_key).filter((v) => v != null))
+          : null;
+      for (const item of incRows) {
+        const keyVal = item[pkCol];
+        if (keep.has(keyVal)) continue;
+        if (dedupeKeys && item.dedupe_key != null && dedupeKeys.has(item.dedupe_key)) continue;
+        keep.set(keyVal, item);
+        if (dedupeKeys && item.dedupe_key != null) dedupeKeys.add(item.dedupe_key);
+      }
+      merged[table] = [...keep.values()];
+    } else {
+      const seen = new Set(curRows.map((r) => JSON.stringify(r)));
+      const combined = [...curRows];
+      for (const item of incRows) {
+        const sig = JSON.stringify(item);
+        if (!seen.has(sig)) {
+          seen.add(sig);
+          combined.push(item);
+        }
+      }
+      merged[table] = combined;
+    }
   }
 
   return { format, data: merged, digest: hash(merged) };
@@ -404,8 +485,10 @@ export function restoreMemory(
             .map((c) => `${String(c.name)}=excluded.${String(c.name)}`)
             .join(",")} WHERE originals.external_object='' AND excluded.external_object<>''`
         : table === "sources_cursor"
-          ? ` ON CONFLICT(source_id) DO UPDATE SET collection_state=excluded.collection_state,
-              access_tier=excluded.access_tier,cursor_token=excluded.cursor_token,
+          ? ` ON CONFLICT(source_id) DO UPDATE SET
+              collection_state=CASE WHEN sources_cursor.collection_state='restored' OR excluded.collection_state='restored' THEN 'restored' ELSE excluded.collection_state END,
+              access_tier=CASE WHEN sources_cursor.access_tier='local_only' OR excluded.access_tier='local_only' THEN 'local_only' ELSE 'full' END,
+              cursor_token=excluded.cursor_token,
               last_synced_at=0,plan_cache_json=NULL,last_gap_note=''
               WHERE sources_cursor.category!='agent_decision' AND sources_cursor.collection_state!='removed'`
           : ` ON CONFLICT(${columns
@@ -453,6 +536,21 @@ export function restoreMemory(
         }
       }
       const sanitized = sanitizeCoreSnapshotRow(table, rawRow);
+      if (merging && table === "sources_cursor") {
+        const existingSource = driver
+          .prepare("SELECT domain, category, project_scope_id FROM sources_cursor WHERE source_id=?")
+          .get<{ domain: string; category: string; project_scope_id: string | null }>(
+            String(sanitized.source_id)
+          );
+        if (existingSource) {
+          check(
+            existingSource.domain === sanitized.domain &&
+              existingSource.category === sanitized.category &&
+              existingSource.project_scope_id === (sanitized.project_scope_id ?? null),
+            "Backup source conflicts with local namespace or project scope"
+          );
+        }
+      }
       const values: SqlValue[] = columns.map((c) => {
         const colName = String(c.name);
         const val = colName in sanitized ? sanitized[colName] : null;
@@ -464,7 +562,7 @@ export function restoreMemory(
 
   for (const ext of options?.extensions ?? []) {
     if (!ext.restoreTables) continue;
-    ext.restoreTables(driver, b.data as Record<string, unknown[]>);
+    ext.restoreTables(driver, b.data as Record<string, unknown[]>, { merging });
   }
 
   const retired = normalizeRetirements(driver);
@@ -528,12 +626,13 @@ export function clearMemoryOriginals(
   };
 
   const factRows = driver
-    .prepare("SELECT rowid, fact_id, citations_json FROM narrative_facts")
-    .all<{ rowid: number | bigint; fact_id: string; citations_json: string }>()
+    .prepare("SELECT rowid, fact_id, citations_json, recorded_until FROM narrative_facts")
+    .all<{ rowid: number | bigint; fact_id: string; citations_json: string; recorded_until: number | null }>()
     .map((r) => ({
       rowid: r.rowid,
       id: String(r.fact_id),
       refs: JSON.parse(String(r.citations_json)) as CitationRef[],
+      activeBeforeClear: r.recorded_until == null,
     }));
 
   let before = 0;
@@ -548,11 +647,14 @@ export function clearMemoryOriginals(
   } while (facts.size !== before);
 
   const factIdList = [...facts];
+  // Only previously active consolidated parents may trigger folded-child recovery;
+  // passing already-retired parents duplicates recovered children on retire->clear sequences.
+  const activeFactIdList = factRows.filter((r) => r.activeBeforeClear && facts.has(r.id)).map((r) => r.id);
   if (factIdList.length > 0) {
     if (options?.onRecoverFolded) {
-      options.onRecoverFolded(factIdList, removed, now);
+      options.onRecoverFolded(activeFactIdList, removed, now);
     } else {
-      recoverFoldedChildrenDirectly(driver, factIdList, now, removed, facts, options?.shortFtsOptions);
+      recoverFoldedChildrenDirectly(driver, activeFactIdList, now, removed, facts, options?.shortFtsOptions);
     }
     for (const r of factRows) {
       if (facts.has(r.id)) {
@@ -595,6 +697,7 @@ export function clearMemoryOriginals(
   }
 
   for (const ext of options?.extensions ?? []) {
+    ext.onOriginalsCleared?.(driver, ids, factIdList, now);
     for (const origId of ids) {
       ext.onOriginalMutated?.(driver, origId, keepMarker ? "retire" : "delete", now);
     }
@@ -639,8 +742,15 @@ const DAY_MS = 86400000;
 export function pruneMemory(
   driver: SyncSqliteDriver,
   now = Date.now(),
-  options?: { shortFtsOptions?: ShortFtsOptions }
+  options?: { shortFtsOptions?: ShortFtsOptions; extensions?: readonly StorageExtensionPort[] }
 ): { prunedHypotheses: number; compactedOriginals: number } {
+  const protectedIds = new Set<string>();
+  for (const ext of options?.extensions ?? []) {
+    for (const oid of ext.getProtectedOriginalIds?.(driver) ?? []) {
+      if (oid) protectedIds.add(oid);
+    }
+  }
+  const protectedJson = JSON.stringify([...protectedIds]);
   const stale = driver
     .prepare(
       `SELECT rowid, fact_id FROM narrative_facts AS f
@@ -681,6 +791,7 @@ export function pruneMemory(
                FROM narrative_facts, json_each(citations_json)
                WHERE json_type(value,'$.originalId')='text'
              )
+             AND o.original_id NOT IN (SELECT value FROM json_each(?))
            ORDER BY o.observed_at LIMIT 256
          ),
          batch AS (
@@ -699,7 +810,7 @@ export function pruneMemory(
         active: number;
         external_object: string;
         origin_class: string;
-      }>(coldCutoff);
+      }>(coldCutoff, protectedJson);
 
     if (coldCandidates.length > 0) {
       const compactStmt = driver.prepare(

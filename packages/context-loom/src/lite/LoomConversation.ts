@@ -406,7 +406,7 @@ export async function chat(
         .prepare(
           `SELECT domain, access_tier, collection_state
            FROM sources_cursor
-           WHERE category='chat' AND collection_state!='removed'
+           WHERE category='chat'
              AND (source_id IN (?,?) OR json_extract(cursor_token,'$.physical')=?)`
         )
         .all(`chat:${chatSessionId}`, `chat:personal:${chatSessionId}`, physical) as Array<{
@@ -415,6 +415,10 @@ export async function chat(
         collection_state: string;
       }>;
       if (chatRows.length > 0) {
+        check(
+          !chatRows.some((row) => row.collection_state === "removed"),
+          "所引用对话的来源权限已撤回或已清除，请移除引用后重试"
+        );
         check(
           chatRows.some((row) => row.domain === domain),
           "所引用内容不属于当前域，请移除引用后重试"
@@ -428,7 +432,9 @@ export async function chat(
       }
     }
   }
-  const o = ownerOriginal(store, domain, "本人对话", r.text, io.now, userId);
+  // Stage the user prompt under local_only while execution is in flight so crashes or concurrent
+  // cloud runs can never observe a localOnly prompt on owner:${domain}:shared.
+  const o = ownerOriginal(store, domain, "本人对话", r.text, io.now, userId, undefined, true);
   const dropOrphanOwnerOriginal = () => {
     db.prepare("DELETE FROM originals WHERE original_id=?").run(o);
   };
@@ -452,7 +458,7 @@ export async function chat(
     db.prepare(
       "UPDATE originals SET metadata_json=json_set(metadata_json,'$.question',1) WHERE original_id=?"
     ).run(o);
-    const item = requireItem(original(db, o, domain));
+    const item = requireItem(original(db, o, domain, false));
     ctx = { ...makeContext(store, io, domain, [item], r.text), user: r.text, pending: [] };
     if (r.text.trim() && initialSearchQuery !== r.text && ctx.searchCache) {
       const relatedExternal = searchLoomDetailed(db, initialSearchQuery, {
@@ -637,6 +643,19 @@ export async function chat(
   let changed: string[];
   try {
     changed = store.tx(() => {
+      // Promote staged prompt from local_only -> full only at commit time when neither offline nor localOnly.
+      if (!offline && !result?.localOnly) {
+        const sharedSourceId = `owner:${domain}:shared`;
+        store.source({
+          source_id: sharedSourceId,
+          domain,
+          category: "agent_decision",
+          collection_state: "active",
+          access_tier: "full",
+          project_scope_id: null,
+        });
+        db.prepare("UPDATE originals SET source_id=? WHERE original_id=?").run(sharedSourceId, o);
+      }
       const liveContext = { ...ctx, pending: [], user: r.text };
       let ids: string[];
       if (driver && brief && out.workOps.length) {
@@ -657,7 +676,7 @@ export async function chat(
         db.prepare(
           "UPDATE originals SET metadata_json=json_remove(metadata_json,'$.question') WHERE original_id=?"
         ).run(o);
-      if (result?.localOnly) {
+      if (offline || result?.localOnly) {
         const localSourceId = `owner:${domain}:local`;
         store.source({
           source_id: localSourceId,

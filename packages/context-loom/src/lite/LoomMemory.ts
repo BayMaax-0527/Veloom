@@ -91,12 +91,18 @@ export function hasHighNarrativeSubjectOverlap(left: string, right: string): boo
 // Verify identity, chronology and literal provenance. Authority and the meaning of
 // a change are judgments for the model, never inferred from the wording here.
 function evidenceError(ctx: Context, f: Memory) {
+  if ((f.op === "withdraw" || (f.op as string) === "retract") && !f.previousFactId) {
+    return "撤回记忆需要指定原记忆编号";
+  }
   const prev = f.previousFactId
     ? !ctx.evidenceScope || ctx.evidenceScope.hasFact(f.previousFactId)
       ? shown(ctx.facts, ctx.shownFacts, "F", f.previousFactId)
       : undefined
     : undefined;
   if (f.previousFactId && !prev) return "未展示该记忆";
+  if ((f.op === "withdraw" || (f.op as string) === "retract") && prev && prev.recorded_until != null) {
+    return "待撤回的记忆版本无效";
+  }
   if (
     prev &&
     ((f.scopeTarget && f.scopeTarget !== prev.scope_target) ||
@@ -111,9 +117,19 @@ function evidenceError(ctx: Context, f: Memory) {
         ? shown(ctx.os, ctx.shownOriginals, "O", r.originalId)
         : undefined;
     if (!o) return "未展示该原件";
+    const isOwnerOrig = currentOwner(ctx, o);
     const quote = r.quote?.trim();
+    if (
+      !isOwnerOrig &&
+      f.basisKind !== "owner" &&
+      f.op !== "withdraw" &&
+      (f.op as string) !== "retract" &&
+      (r.quote == null || !quote)
+    ) {
+      return "非本人原件引文必须提供逐字引文";
+    }
     if (r.quote != null && (!quote || !shownQuote(ctx, o, quote, r.originalId))) return "引文与原件不符";
-    if (currentOwner(ctx, o)) owner = true;
+    if (isOwnerOrig) owner = true;
     if (
       prev &&
       o.active &&

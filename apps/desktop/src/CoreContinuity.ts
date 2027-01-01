@@ -28,6 +28,7 @@ export interface BackgroundPort {
   alarmWake?(): number;
   alarms?(access: Access): void;
   directDue?(now: number): boolean;
+  localTasks?(access: Access): void;
   due?(access: Access, retryJudgment?: boolean): Promise<boolean>;
   digest?(access: Access, at: number): boolean;
   statusChanged?(): void;
@@ -470,6 +471,7 @@ export class CoreContinuity {
         check(!access.options.unavailable, "模型不可用");
       } catch (error) {
         await publishDueDigest();
+        if (!quiet()) this.port.localTasks?.(access);
         const deferred = await this.port.pulse({ op: "defer", revision, localClock });
         signal.throwIfAborted();
         const reason =

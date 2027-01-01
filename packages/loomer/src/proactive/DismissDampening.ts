@@ -14,6 +14,7 @@ import {
   type Namespace,
   normalizeNamespace,
 } from "../storage/MemoryPrimitives.js";
+import { syncFactShortTokens } from "../storage/AdaptiveShortFts.js";
 import type { SyncSqliteDriver } from "../storage/SyncSqliteDriver.js";
 
 export interface DismissRecordInput {
@@ -100,6 +101,15 @@ export function recordNotificationDismissal(
       status: "active" as const,
       evidenceKeys: [],
     };
+    if (prevMeta.status === "stopped") {
+      return {
+        tuple,
+        scopeTarget,
+        dismissCount: prevMeta.evidenceKeys.length,
+        dampened: false,
+        factId: existing.fact_id,
+      };
+    }
     const nextEvidenceKeys = [...prevMeta.evidenceKeys, strikeKey].slice(-64);
     const nextCount = nextEvidenceKeys.length;
     const dampened = nextCount >= threshold;
@@ -107,13 +117,31 @@ export function recordNotificationDismissal(
       ...prevMeta,
       kind: "notification",
       applicability: "target",
-      status: "active",
+      status: prevMeta.status ?? "active",
       evidenceKeys: nextEvidenceKeys,
     };
+    let mergedCitations: CitationRef[] = [];
+    try {
+      const prevCites = JSON.parse(existing.citations_json) as CitationRef[];
+      const newCites = JSON.parse(citationsJson) as CitationRef[];
+      const seen = new Set<string>();
+      for (const c of [
+        ...(Array.isArray(prevCites) ? prevCites : []),
+        ...(Array.isArray(newCites) ? newCites : []),
+      ]) {
+        const k = `${c.originalId ?? ""}|${c.factId ?? ""}|${c.sourceId ?? ""}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        mergedCitations.push(c);
+      }
+    } catch {
+      mergedCitations = JSON.parse(citationsJson) as CitationRef[];
+    }
     const nextConfidence = dampened ? 0.75 : Math.min(0.45, 0.15 * nextCount);
     driver
       .prepare("UPDATE narrative_facts SET confidence=?, preference_json=?, citations_json=? WHERE fact_id=?")
-      .run(nextConfidence, JSON.stringify(nextMeta), citationsJson, existing.fact_id);
+      .run(nextConfidence, JSON.stringify(nextMeta), JSON.stringify(mergedCitations), existing.fact_id);
+    syncFactShortTokens(driver, { fact_id: existing.fact_id });
     return { tuple, scopeTarget, dismissCount: nextCount, dampened, factId: existing.fact_id };
   }
 
@@ -147,5 +175,11 @@ export function recordNotificationDismissal(
       now,
       JSON.stringify(meta)
     );
+  syncFactShortTokens(driver, {
+    fact_id: factId,
+    topic_key: input.topicKey || input.title || "notification",
+    tags_text: "notification_dampen",
+    narrative: `Downgrade non-urgent notifications for ${tuple.topicKey || scopeTarget} to digest after repeated dismissals.`,
+  });
   return { tuple, scopeTarget, dismissCount: 1, dampened, factId };
 }

@@ -24,11 +24,12 @@ export function surfaceRecord(
   db: DatabaseSync,
   request: SurfaceRequest,
   kind: "chat" | "loomi",
-  receipt?: ActionReceipt
+  receipt?: ActionReceipt,
+  options?: { outboundBlocked?: boolean; canShare?: boolean }
 ): SurfaceRecord {
   const { owner, slot, digest, save } = request;
   if (owner.kind !== kind) throw Error("面板所属范围不符");
-  let canShare = true;
+  let canShare = options?.canShare ?? true;
   if (owner.kind === "chat") {
     const message = db
       .prepare("SELECT 1 FROM messages WHERE session_id=? AND id=? AND role='assistant'")
@@ -43,7 +44,7 @@ export function surfaceRecord(
     if (!turn) throw Error("回复已失效");
     const source = { domain: owner.domain, citations_json: String(turn.citations_json) };
     if (!permitted(db, source, false)) throw Error("该回复已不可用");
-    canShare = permitted(db, source, true);
+    canShare = permitted(db, source, true) && (options?.canShare ?? true);
   }
   const key = owner.kind === "chat" ? [owner.messageId, owner.blockId, slot] : [owner.turnId, "", slot];
   const current = db
@@ -58,7 +59,10 @@ export function surfaceRecord(
     if (receipt.result) receipts[receipt.key] = receipt.result;
     else delete receipts[receipt.key];
   }
-  const extra = Object.keys(receipts).length ? { receipts } : {};
+  const extra: Partial<SurfaceRecord> = {
+    ...(Object.keys(receipts).length ? { receipts } : {}),
+    ...(options?.outboundBlocked !== undefined ? { outboundBlocked: options.outboundBlocked } : {}),
+  };
   if (!save && !receipt) return { revision, changes, canShare, ...extra };
   if (save && save.revision !== revision) throw Error("面板已在另一个窗口更新，请重新加载");
   const result = db

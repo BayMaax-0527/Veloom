@@ -128,7 +128,7 @@ class SurfaceSession {
     }
   }
   async promoteChat(title: string, domain: "work" | "personal") {
-    if (!this.request || this.request.owner.kind !== "chat" || !this.client) return false;
+    if (!this.request || !this.client) return false;
     return this.client.promote({ ...this.request, title, domain });
   }
   private record(key: string, result: SurfaceActionResult) {
