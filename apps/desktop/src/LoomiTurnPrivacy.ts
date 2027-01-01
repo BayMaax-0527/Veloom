@@ -15,6 +15,7 @@ import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import {
   collectAttachmentTexts,
   collectMatchedProtectedPaths,
+  extractAttachmentPrivacySnippets,
   resolveConfiguredPrivacyTarget,
 } from "./TurnPrivacyRouter.js";
 import { hasLocalOnlyTurnMaterial } from "./WebSearchTurnRuntime.js";
@@ -113,10 +114,18 @@ export async function resolveLoomiTurnPrivacyRoute<TModel extends LoomiTurnModel
     (privacyModeEnabled &&
       initialAttachments.length > 0 &&
       (await hasLocalOnlyTurnMaterial(rt, explicitProject?.id ?? "", initialAttachments)));
+  const attachmentFileSnippets = privacyModeEnabled
+    ? await extractAttachmentPrivacySnippets(initialAttachments)
+    : [];
   const loomiNeedsPrivacy =
     privacyModeEnabled &&
     evaluatePrivacySignals({
-      texts: [r.text, ...collectAttachmentTexts(initialAttachments), ...(extraTexts ?? [])],
+      texts: [
+        r.text,
+        ...collectAttachmentTexts(initialAttachments),
+        ...attachmentFileSnippets,
+        ...(extraTexts ?? []),
+      ],
       hasLocalOnlyMaterial: initialHasLocalOnly,
       matchedProtectedPaths: collectMatchedProtectedPaths(initialAttachPaths, initialProtectedPatterns),
       explicitMarked: Boolean((r as { privacyProtected?: boolean }).privacyProtected),

@@ -39,10 +39,11 @@ export function verifyHistoryScopeForTarget(params: {
   targetProviderId: ProviderId;
   targetProfile?: ApiProviderProfile | null;
   localOnly?: boolean;
+  privacyModeEnabled?: boolean;
 }): { ok: true } | { ok: false; error: string } {
-  const { scope, hasHistory, targetProviderId, targetProfile, localOnly } = params;
+  const { scope, hasHistory, targetProviderId, targetProfile, localOnly, privacyModeEnabled } = params;
 
-  if (localOnly) {
+  if (localOnly && privacyModeEnabled !== false) {
     if (!targetProfile) {
       return {
         ok: false,

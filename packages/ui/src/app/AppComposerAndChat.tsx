@@ -111,25 +111,26 @@ function AppChatComposerSeat({
   const planMode = Boolean(workflow?.planMode);
   const teamMode = Boolean(agentCollab?.teamBoard?.enabled);
   const privacyModeEnabled = isPrivacyModeEnabled(prefs.preferences);
-  const [turnPrivacyProtected, setTurnPrivacyProtected] = useState(false);
+  const [turnPrivacyOverride, setTurnPrivacyOverride] = useState<boolean | undefined>(undefined);
+  const turnPrivacyProtected = turnPrivacyOverride === true;
 
   useEffect(() => {
-    if (!privacyModeEnabled && turnPrivacyProtected) {
-      setTurnPrivacyProtected(false);
+    if (!privacyModeEnabled && turnPrivacyOverride !== undefined) {
+      setTurnPrivacyOverride(undefined);
     }
-  }, [privacyModeEnabled, turnPrivacyProtected]);
+  }, [privacyModeEnabled, turnPrivacyOverride]);
 
   const prevPrivacyScopeRef = useRef<string>(`${activeProjectId ?? ""}::${activeSessionId ?? ""}`);
   useEffect(() => {
     const nextScope = `${activeProjectId ?? ""}::${activeSessionId ?? ""}`;
     if (prevPrivacyScopeRef.current === nextScope) return;
     prevPrivacyScopeRef.current = nextScope;
-    setTurnPrivacyProtected(false);
+    setTurnPrivacyOverride(undefined);
   }, [activeSessionId, activeProjectId]);
 
   const handleTogglePrivacyProtected = useCallback(() => {
     const next = !turnPrivacyProtected;
-    setTurnPrivacyProtected(next);
+    setTurnPrivacyOverride(next);
     pushFloatingToast(next ? tr("composer.privacyToastOn") : tr("composer.privacyToastOff"));
   }, [turnPrivacyProtected, tr]);
 
@@ -286,10 +287,13 @@ function AppChatComposerSeat({
         return;
       }
       const hasLoomNoteAttachments = attachments.some((a) => a.kind === "loom_note");
+      // Privacy-marked follow-ups must wait for a fresh privacy-routed turn rather than steering into an active turn.
+      const privacyProtectedBusy = Boolean(privacyModeEnabled && turnPrivacyProtected);
       const canRouteNativeInbox = Boolean(
         activeSessionId &&
           agentWorkflow &&
           !hasLoomNoteAttachments &&
+          !privacyProtectedBusy &&
           (trimmed.length > 0 || attachments.length > 0)
       );
       if (!canRouteNativeInbox || !agentWorkflow) {
@@ -367,6 +371,8 @@ function AppChatComposerSeat({
       app.handleStartSidechat,
       app.handleControlSlashCommand,
       tr,
+      privacyModeEnabled,
+      turnPrivacyProtected,
     ]
   );
 
@@ -553,8 +559,10 @@ function AppChatComposerSeat({
           }}
           onSend={() => {
             const flags =
-              !inline && privacyModeEnabled && turnPrivacyProtected ? { privacyProtected: true } : undefined;
-            if (flags) setTurnPrivacyProtected(false);
+              privacyModeEnabled && turnPrivacyOverride !== undefined
+                ? { privacyProtected: turnPrivacyOverride }
+                : undefined;
+            if (turnPrivacyOverride !== undefined) setTurnPrivacyOverride(undefined);
             void actions.handleSend(inline, replay ? { ...flags, replay } : flags);
           }}
           onQueueSend={!inline ? handleBusySubmit : undefined}
@@ -571,8 +579,8 @@ function AppChatComposerSeat({
           }
           teamMode={!inline && teamMode}
           onToggleTeamMode={!inline && activeSessionId && agentCollab ? handleToggleTeamMode : undefined}
-          privacyProtected={!inline && privacyModeEnabled && turnPrivacyProtected}
-          onTogglePrivacyProtected={!inline && privacyModeEnabled ? handleTogglePrivacyProtected : undefined}
+          privacyProtected={privacyModeEnabled && turnPrivacyProtected}
+          onTogglePrivacyProtected={privacyModeEnabled ? handleTogglePrivacyProtected : undefined}
           minimizedQuestion={!inline && isQuestionMinimized}
           onReopenQuestion={!inline && pendingQuestion ? () => setMinimizedQuestionId(null) : undefined}
           busySubmitMode={!inline ? effectiveBusyMode : undefined}

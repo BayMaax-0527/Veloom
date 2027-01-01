@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { readFile, stat } from "node:fs/promises";
+import { extname } from "node:path";
 import type { ContentBlock } from "@agentclientprotocol/sdk";
 import { extractApiProfileId, isApiProviderId } from "@veloom/acp-gateway";
+import { readOffice } from "@veloom/shared/DocumentOffice.js";
+import { readPdf } from "@veloom/shared/DocumentVisual.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import {
   evaluatePrivacySignals,
@@ -100,8 +104,99 @@ export interface ChatTurnPrivacyDecision {
   reasons: PrivacyTriggerReason[];
   routedToPrivacyModel: boolean;
   enablePiiShield: boolean;
+  hasLocalOnlyMaterial?: boolean;
+  hasUnmaskedImages?: boolean;
   targetOverride: PrivacyRouteTargetOverride | null;
   unavailableError?: string;
+}
+
+const MAX_PRIVACY_SNIPPET_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_PRIVACY_SNIPPET_PER_FILE_CHARS = 16_000;
+const MAX_PRIVACY_SNIPPET_TOTAL_CHARS = 48_000;
+const TEXT_PRIVACY_EXTS = new Set([
+  ".txt",
+  ".md",
+  ".markdown",
+  ".csv",
+  ".tsv",
+  ".json",
+  ".yaml",
+  ".yml",
+  ".xml",
+  ".html",
+  ".htm",
+  ".log",
+  ".env",
+  ".ini",
+  ".toml",
+  ".conf",
+  ".cfg",
+  ".sql",
+  ".ts",
+  ".tsx",
+  ".js",
+  ".jsx",
+  ".py",
+  ".sh",
+  ".rb",
+  ".go",
+  ".java",
+  ".kt",
+  ".rs",
+  ".c",
+  ".cpp",
+  ".h",
+  ".cs",
+  ".php",
+  ".tex",
+  ".rtf",
+]);
+const OFFICE_PRIVACY_EXTS = new Set([".docx", ".xlsx", ".xls", ".pptx", ".xlsm"]);
+
+/**
+ * Extracts bounded text snippets from attached `kind === "file"` documents BEFORE privacy routing
+ * so strong PII inside attached spreadsheets/Word/PDF/text files triggers Privacy Model routing
+ * and disables Web Search rather than leaking to the default cloud model.
+ */
+export async function extractAttachmentPrivacySnippets(
+  attachments: readonly PromptAttachment[],
+  signal?: AbortSignal
+): Promise<string[]> {
+  const out: string[] = [];
+  let totalChars = 0;
+  for (const att of attachments) {
+    if (signal?.aborted || totalChars >= MAX_PRIVACY_SNIPPET_TOTAL_CHARS) break;
+    if (att.kind !== "file" || !att.path) continue;
+    const ext = extname(att.path).toLowerCase();
+    try {
+      const info = await stat(att.path).catch(() => null);
+      if (!info?.isFile() || info.size <= 0) continue;
+      let snippet = "";
+      if (OFFICE_PRIVACY_EXTS.has(ext) && info.size <= 16 * 1024 * 1024) {
+        const parsed = await readOffice({ filePath: att.path }, ext).catch(() => null);
+        snippet = (parsed?.text ?? "").slice(0, MAX_PRIVACY_SNIPPET_PER_FILE_CHARS);
+      } else if (ext === ".pdf" && info.size <= 16 * 1024 * 1024) {
+        const pdfText = await readPdf({ filePath: att.path }, async (content) => content.text ?? "").catch(
+          () => ""
+        );
+        snippet = pdfText.slice(0, MAX_PRIVACY_SNIPPET_PER_FILE_CHARS);
+      } else if ((TEXT_PRIVACY_EXTS.has(ext) || !ext) && info.size <= MAX_PRIVACY_SNIPPET_FILE_BYTES) {
+        const buf = await readFile(att.path);
+        if (!buf.subarray(0, Math.min(buf.length, 4096)).includes(0)) {
+          snippet = buf.toString("utf8").slice(0, MAX_PRIVACY_SNIPPET_PER_FILE_CHARS);
+        }
+      }
+      if (snippet) {
+        const remaining = MAX_PRIVACY_SNIPPET_TOTAL_CHARS - totalChars;
+        const slice = snippet.slice(0, remaining);
+        out.push(slice);
+        totalChars += slice.length;
+      }
+    } catch {
+      // Ignore unreadable attachments during best-effort pre-routing scan.
+    }
+  }
+  return out;
 }
 
 export function collectAttachmentTexts(attachments: readonly PromptAttachment[]): string[] {
@@ -279,12 +374,17 @@ export async function resolveChatTurnPrivacyDecision(params: {
     }
   }
   const priorTurnPrivacyMarked =
-    hasSessionPrivacyTainted(params.rt, params.sessionId) || persistedPrivacyNotice;
+    params.turnFlags?.privacyProtected === false
+      ? false
+      : hasSessionPrivacyTainted(params.rt, params.sessionId) || persistedPrivacyNotice;
+  const attachmentFileSnippets = await extractAttachmentPrivacySnippets(params.attachments);
+  const hasImageAttachment = params.attachments.some((a) => a.kind === "image");
 
   const evaluation = evaluatePrivacySignals({
     texts: [
       params.text,
       ...collectAttachmentTexts(params.attachments),
+      ...attachmentFileSnippets,
       ...priorTexts,
       ...(params.extraTexts ?? []),
     ],
@@ -301,6 +401,8 @@ export async function resolveChatTurnPrivacyDecision(params: {
       reasons: [],
       routedToPrivacyModel: false,
       enablePiiShield: false,
+      hasLocalOnlyMaterial: false,
+      hasUnmaskedImages: false,
       targetOverride: null,
     };
   }
@@ -320,6 +422,8 @@ export async function resolveChatTurnPrivacyDecision(params: {
       reasons: evaluation.reasons,
       routedToPrivacyModel: false,
       enablePiiShield: false,
+      hasLocalOnlyMaterial: hasLocalOnly,
+      hasUnmaskedImages: hasImageAttachment,
       targetOverride: null,
       unavailableError: resolved.unavailableError,
     };
@@ -345,6 +449,8 @@ export async function resolveChatTurnPrivacyDecision(params: {
     reasons: evaluation.reasons,
     routedToPrivacyModel,
     enablePiiShield: !effectiveIsLocal,
+    hasLocalOnlyMaterial: hasLocalOnly,
+    hasUnmaskedImages: hasImageAttachment && !effectiveIsLocal,
     targetOverride,
   };
 }
@@ -354,13 +460,16 @@ export function createTurnPrivacyNoticeBlock(decision: ChatTurnPrivacyDecision):
   const targetLabel = decision.targetOverride
     ? [decision.targetOverride.providerLabel, decision.targetOverride.modelId].filter(Boolean).join(" · ")
     : "";
+  const imageCaveat = decision.hasUnmaskedImages
+    ? "（图片/扫描页像素未自动脱敏，发往云端前请确认已手动打码或改用本机隐私模型）"
+    : "";
   if (decision.routedToPrivacyModel && decision.enablePiiShield) {
     return {
       id: `privacy-${randomUUID()}`,
       type: "notice",
-      severity: "info",
+      severity: decision.hasUnmaskedImages ? "warning" : "info",
       title: t("rt.privacy.noticeTitle"),
-      description: t("rt.privacy.routedAndShielded", { model: targetLabel }),
+      description: `${t("rt.privacy.routedAndShielded", { model: targetLabel })}${imageCaveat}`,
     };
   }
   if (decision.routedToPrivacyModel) {
@@ -376,9 +485,9 @@ export function createTurnPrivacyNoticeBlock(decision: ChatTurnPrivacyDecision):
     return {
       id: `privacy-${randomUUID()}`,
       type: "notice",
-      severity: "info",
+      severity: decision.hasUnmaskedImages ? "warning" : "info",
       title: t("rt.privacy.noticeTitle"),
-      description: t("rt.privacy.shieldedOnly"),
+      description: `${t("rt.privacy.shieldedOnly")}${imageCaveat}`,
     };
   }
   return undefined;

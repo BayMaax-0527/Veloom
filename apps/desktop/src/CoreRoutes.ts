@@ -131,9 +131,10 @@ export function sameRouteLane(left: CoreRoute, right: CoreRoute): boolean {
  * routes share identical `laneIdentity` (preventing cross-endpoint leakage under P1-7).
  */
 export function pairedReaderSources(routes: ReadRoutes, bindings: readonly Binding[]): Map<string, string[]> {
+  const privacyEnabled = routes.primary.privacyModeEnabled !== false;
   const groups = new Map<string, Binding[]>();
   for (const b of bindings) {
-    if (b.localOnly || (b.category !== "mail" && b.category !== "sent")) continue;
+    if ((privacyEnabled && b.localOnly) || (b.category !== "mail" && b.category !== "sent")) continue;
     const accountKey = key(b.domain, b.fingerprint, b.account);
     const list = groups.get(accountKey) ?? [];
     list.push(b);
@@ -162,9 +163,11 @@ export function pairedReaderSources(routes: ReadRoutes, bindings: readonly Bindi
 export function primaryLaneReaderSources(routes: ReadRoutes, bindings?: readonly Binding[]): Set<string> {
   const primaryRoute = coreRoute(routes.primary, "S2");
   if (primaryRoute.unavailable) return new Set();
-  const localOnlySources = bindings
-    ? new Set(bindings.filter((b) => b.localOnly).map((b) => b.source))
-    : undefined;
+  const privacyEnabled = routes.primary.privacyModeEnabled !== false;
+  const localOnlySources =
+    privacyEnabled && bindings
+      ? new Set(bindings.filter((b) => b.localOnly).map((b) => b.source))
+      : undefined;
   const matched = new Set<string>();
   for (const [source, readerRoute] of routes.approved) {
     if (localOnlySources?.has(source)) continue;
@@ -176,8 +179,9 @@ export function primaryLaneReaderSources(routes: ReadRoutes, bindings?: readonly
 export function routeReceipt(routes: ReadRoutes, bindings: Binding[]): RunOptions {
   const readers: NonNullable<RunOptions["readers"]> = {};
   const lanes = new Map<string, string>();
+  const privacyEnabled = routes.primary.privacyModeEnabled !== false;
   for (const binding of bindings) {
-    if (binding.localOnly) continue;
+    if (privacyEnabled && binding.localOnly) continue;
     const route = selectedReader(routes, binding.source);
     const identity = laneIdentity(route);
     // Only an opaque number minted for this batch crosses the worker boundary.

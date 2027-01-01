@@ -25,9 +25,11 @@ import { SessionRecoveryManager } from "./SessionRecovery.js";
 import { SessionWorkflowManager } from "./SessionWorkflowState.js";
 import { SidechatService } from "./SidechatService.js";
 import { SubagentService } from "./SubagentService.js";
+import { hasSessionPrivacyTainted } from "./TurnPrivacyRouter.js";
 
 async function isProjectLocalOnly(rt: MainRuntime, projectId: string): Promise<boolean> {
   if (!projectId) return false;
+  if (rt.cachedPreferences?.privacyModeEnabled === false) return false;
   try {
     const overview = await rt.loomCore?.overview?.();
     return Boolean(
@@ -155,6 +157,8 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
     listMessages: (sessionId) => rt.db?.listMessages(sessionId) ?? [],
     getHistoryScope: (sessionId) => rt.db?.historyScope?.(sessionId) ?? null,
     isProjectLocalOnly: (projectId) => isProjectLocalOnly(rt, projectId),
+    isPrivacyModeEnabled: () => rt.cachedPreferences?.privacyModeEnabled !== false,
+    isSessionPrivacyTainted: (sessionId) => hasSessionPrivacyTainted(rt, sessionId),
     listApiProfiles: () => rt.configStore?.listApiProfiles() ?? Promise.resolve([]),
     getDefaultProviderId: () => rt.cachedPreferences?.defaultProviderId ?? null,
     recordUsageEvent: (input) => {
@@ -246,6 +250,8 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
     listMessages: (sessionId) => rt.db?.listMessages(sessionId) ?? [],
     getHistoryScope: (sessionId) => rt.db?.historyScope?.(sessionId) ?? null,
     isProjectLocalOnly: (projectId) => isProjectLocalOnly(rt, projectId),
+    isPrivacyModeEnabled: () => rt.cachedPreferences?.privacyModeEnabled !== false,
+    isSessionPrivacyTainted: (sessionId) => hasSessionPrivacyTainted(rt, sessionId),
     listApiProfiles: () => rt.configStore?.listApiProfiles() ?? Promise.resolve([]),
     getDefaultProviderId: () => rt.cachedPreferences?.defaultProviderId ?? null,
     getMaxConcurrent: () => rt.cachedPreferences?.agentRuntime?.subagentMaxConcurrent ?? 4,

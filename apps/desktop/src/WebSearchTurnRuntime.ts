@@ -1,5 +1,6 @@
 import { type ApiNativeSearchTurnOptions, isApiProviderId } from "@veloom/acp-gateway";
 import { permitted } from "@veloom/context-loom/lite/LoomWork";
+import { isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
 import type {
   ApiProviderProfile,
   PromptAttachment,
@@ -60,6 +61,7 @@ export async function hasLocalOnlyTurnMaterial(
   projectId: string,
   attachments: readonly PromptAttachment[] = []
 ): Promise<boolean> {
+  if (!isPrivacyModeEnabled(rt.cachedPreferences)) return false;
   try {
     const overview = await rt.loomCore?.overview?.();
     const sources = overview?.options?.sources ?? [];

@@ -314,9 +314,10 @@ export async function findAccess(
     selected.paused = ids;
     if (explicit) requested.paused = ids;
   }
+  const privacyEnabled = typeof prefs.privacyModeEnabled === "boolean" ? prefs.privacyModeEnabled : true;
   if (requested.readers) {
     selected.readers = requested.readers.filter((r) =>
-      bindings.some((b) => !b.localOnly && b.source === r.source)
+      bindings.some((b) => (!b.localOnly || !privacyEnabled) && b.source === r.source)
     );
     if (explicit) requested.readers = selected.readers;
   }

@@ -449,6 +449,7 @@ export class SubagentService {
           historyScope,
           hasForkHistory: prefixMessages.length > 0,
           localOnly: effectiveLocalOnly,
+          privacyModeEnabled: this.opts.isPrivacyModeEnabled ? this.opts.isPrivacyModeEnabled() : true,
         });
         if (!resolved.ok) return { ok: false, error: resolved.error };
         resolvedProviderId = resolved.providerId;

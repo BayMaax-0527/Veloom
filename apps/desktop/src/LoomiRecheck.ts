@@ -4,7 +4,14 @@ import { parseWithCompiledSchema } from "@veloom/shared/JsonSchemaTargets.js";
 import type { LiteFacets } from "@veloom/shared/LoomLite.js";
 import type { ApiProviderProfile } from "@veloom/shared/Types.js";
 import { z } from "zod";
+import {
+  evaluatePrivacySignals,
+  isLocalOnlyModelEndpoint,
+  isPrivacyModeEnabled,
+} from "@veloom/shared/PrivacyRouting.js";
+import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 import { budget, cachedAcpProviders } from "./CoreAccess.js";
+import { resolveConfiguredPrivacyTarget } from "./TurnPrivacyRouter.js";
 import { runCoreAcpCompletion } from "./CoreAcpModel.js";
 import { coreEngineCompletion } from "./CoreModel.js";
 import { electronFetch, type MainRuntime } from "./MainRuntime.js";
@@ -119,9 +126,38 @@ export async function recheckAnswer(
   signal: AbortSignal,
   verify: () => Promise<void>
 ) {
-  const provider = model.providerId;
-  const acpProvider = profile ? undefined : (await cachedAcpProviders(rt)).find((p) => p.id === provider);
-  const selected = model.modelId || profile?.defaultModel || profile?.models[0] || "default";
+  let effectiveModel = model;
+  let effectiveProfile = profile;
+  const allAcpProviders = await cachedAcpProviders(rt);
+  const privacyEnabled = isPrivacyModeEnabled(rt.cachedPreferences);
+  const recheckTexts = [request, answer, JSON.stringify(changes ?? "")];
+  const needsPrivacy = privacyEnabled && evaluatePrivacySignals({ texts: recheckTexts }).isPrivate;
+  if (needsPrivacy) {
+    const allProfiles = await rt.configStore.listApiProfiles().catch(() => []);
+    const resolved = resolveConfiguredPrivacyTarget({
+      prefs: rt.cachedPreferences,
+      scope: "loomi",
+      profiles: allProfiles,
+      acpProviders: allAcpProviders,
+    });
+    if (resolved.configured && !resolved.target) {
+      throw new Error(resolved.unavailableError || "隐私信息模型不可用，已停止发送复核内容");
+    }
+    if (resolved.target) {
+      effectiveModel = {
+        providerId: resolved.target.providerId,
+        modelId: resolved.target.modelId,
+        thoughtLevel: resolved.target.thoughtLevel,
+      };
+      effectiveProfile = resolved.target.profile ?? undefined;
+    }
+  }
+  const provider = effectiveModel.providerId;
+  const acpProvider = effectiveProfile ? undefined : allAcpProviders.find((p) => p.id === provider);
+  const selected =
+    effectiveModel.modelId || effectiveProfile?.defaultModel || effectiveProfile?.models[0] || "default";
+  const isLocalEndpoint = Boolean(effectiveProfile && isLocalOnlyModelEndpoint(effectiveProfile.baseUrl));
+  const shield = needsPrivacy && !isLocalEndpoint ? createReversiblePiiShield() : null;
   const recheckCtx: LateEvidenceRecheckContext = {
     hasDrafts: Boolean(facets?.replyDrafts?.length),
     hasPlans: Boolean(facets?.filePlans?.length),
@@ -139,18 +175,22 @@ export async function recheckAnswer(
     { request, answer, changes, products: reviewProducts(facets) },
     { omitOwnerContext: true }
   );
+  const effectiveRequest =
+    shield && compiled.request.input
+      ? { ...compiled.request, input: shield.mask(compiled.request.input).text }
+      : compiled.request;
   const start = Date.now();
   const result = await coreEngineCompletion(
     {
       provider,
       model: selected,
       engine: "loomi",
-      kind: profile ? "api" : "acp",
+      kind: effectiveProfile ? "api" : "acp",
       acpProvider,
-      profile,
-      thoughtLevel: model.thoughtLevel ?? null,
+      profile: effectiveProfile,
+      thoughtLevel: effectiveModel.thoughtLevel ?? null,
     },
-    compiled.request,
+    effectiveRequest,
     signal,
     async (url, init) => {
       await verify();
@@ -181,7 +221,8 @@ export async function recheckAnswer(
   );
   await verify();
   check(!result.rejected && matchesReportedModel(selected, result.reported), "前台复核模型不可用");
-  const parsed = parseWithCompiledSchema(compiled.wireSchema, result.text);
+  const unmaskedText = shield ? shield.unmask(result.text) : result.text;
+  const parsed = parseWithCompiledSchema(compiled.wireSchema, unmaskedText);
   check(parsed.success, parsed.success ? "" : parsed.error);
   return applyReview(facets, parsed.data);
 }

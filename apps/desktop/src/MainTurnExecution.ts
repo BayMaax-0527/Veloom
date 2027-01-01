@@ -28,6 +28,7 @@ import type { MessageInput } from "./Database.js";
 import { type RetryTurn, runDirectTurnBranch } from "./DirectTurnExecution.js";
 import { buildUserSteerMarkerBlocks } from "./DirectTurnSteer.js";
 import { assertMindMapBranches } from "./DocumentPromptCompiler.js";
+import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import {
   assertInsideProject,
   clearTurnPermissions,
@@ -421,6 +422,9 @@ async function executeReservedChatTurn(
     blockAccumulator.apply(event);
     sendEvent(rt, event);
   };
+  const detectedAcpProviders = await detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true }).catch(
+    () => []
+  );
   const privacyDecision = await resolveChatTurnPrivacyDecision({
     rt,
     sessionId,
@@ -428,11 +432,15 @@ async function executeReservedChatTurn(
     currentProviderId: sess.providerId,
     currentModelId: sess.modelId || profile?.defaultModel || profile?.models[0] || null,
     currentProfile: profile ?? null,
+    acpProviders: detectedAcpProviders,
     text: trimmed,
     attachments: allTurnAttachments,
     attachedPaths: [...sessionAuthorizedPaths],
     protectedFilePatterns: imageAccess.protectedFilePatterns,
-    turnFlags: turnOptions?.privacyProtected ? { privacyProtected: true } : undefined,
+    turnFlags:
+      turnOptions?.privacyProtected !== undefined
+        ? { privacyProtected: turnOptions.privacyProtected }
+        : undefined,
     priorMessages: prior,
     resolveLocalOnlyMaterial: resolveTurnLocalOnly,
   });
@@ -458,6 +466,17 @@ async function executeReservedChatTurn(
     privacyDecision.routedToPrivacyModel && privacyDecision.targetOverride
       ? privacyDecision.targetOverride.profile
       : profile;
+  // Never silently carry elevated TaskAccess (full/assist) to a different routed Privacy Model,
+  // and always preserve restrictive TaskAccess flags (readOnly/noCommands/noExtensions/noDesktop).
+  const effectiveAccess: TaskAccess | undefined =
+    privacyDecision.routedToPrivacyModel && access
+      ? {
+          ...access,
+          providerId: effectiveSess.providerId,
+          modelId: effectiveSess.modelId,
+          preset: access.preset === "full" || access.preset === "assist" ? "ask" : access.preset,
+        }
+      : access;
   const privacyNoticePending = createTurnPrivacyNoticeBlock(privacyDecision);
 
   const preparedWebSearch =
@@ -584,8 +603,9 @@ async function executeReservedChatTurn(
       imageAccess,
       resolveMentions,
       preparedWebSearch,
-      access,
+      access: effectiveAccess,
       enablePiiShield: privacyDecision.enablePiiShield,
+      blockRawCloudImages: Boolean(privacyDecision.hasLocalOnlyMaterial && privacyDecision.enablePiiShield),
       turnStartedAt,
       turnId,
       getSavedUserMessageId: () => savedUserMessageId,
@@ -633,6 +653,8 @@ async function executeReservedChatTurn(
     turnId,
     anchorMessageId: savedUserMessageId ?? retry?.messages[retry.fromIndex]?.id ?? null,
     enablePiiShield: privacyDecision.enablePiiShield,
+    blockRawCloudImages: Boolean(privacyDecision.hasLocalOnlyMaterial && privacyDecision.enablePiiShield),
+    access: effectiveAccess,
     privacyTargetOverride:
       privacyDecision.routedToPrivacyModel && privacyDecision.targetOverride
         ? {

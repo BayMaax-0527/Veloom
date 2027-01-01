@@ -9,6 +9,8 @@ import {
 } from "@veloom/acp-gateway";
 import { assertAllowedApiProfile, assertAllowedCliProvider } from "@veloom/shared/BlockedProviders.js";
 import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
+import { evaluatePrivacySignals, isLocalOnlyModelEndpoint } from "@veloom/shared/PrivacyRouting.js";
+import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 import type {
   ApiProviderProfile,
   MessageRecord,
@@ -84,6 +86,17 @@ export interface SidechatServiceOptions {
   listMessages: (sessionId: string) => MessageRecord[];
   getHistoryScope?: (sessionId: string) => HistoryScope | null | undefined;
   isProjectLocalOnly?: (projectId: string) => boolean | Promise<boolean>;
+  isPrivacyModeEnabled?: () => boolean;
+  isSessionPrivacyTainted?: (sessionId: string) => boolean;
+  resolvePrivacyTarget?: (profiles: readonly ApiProviderProfile[]) => Promise<{
+    configured: boolean;
+    target: {
+      providerId: ProviderId;
+      modelId: string | null;
+      profile: ApiProviderProfile | null;
+    } | null;
+    unavailableError?: string;
+  } | null>;
   listApiProfiles: () => Promise<ApiProviderProfile[]>;
   getDefaultProviderId?: () => ProviderId | null | undefined;
   recordUsageEvent?: (input: UsageEventInput) => void;
@@ -323,29 +336,53 @@ export class SidechatService {
     });
     this.emit({ type: "thread_updated", thread: this.toPublicThread(thread) });
 
-    const systemPrompt = buildSidechatSystemPrompt(thread.quoteText);
+    const privacyEnabled = this.opts.isPrivacyModeEnabled ? this.opts.isPrivacyModeEnabled() : true;
+    const allSidechatTexts = [
+      thread.quoteText ?? "",
+      ...thread.parentSnapshot.map((m) => m.content),
+      ...thread.messages.map((m) => m.content),
+    ].filter((s): s is string => typeof s === "string" && s.length > 0);
+    const sidechatPrivacyEval = privacyEnabled
+      ? evaluatePrivacySignals({
+          texts: allSidechatTexts,
+          priorTurnPrivacyMarked: Boolean(this.opts.isSessionPrivacyTainted?.(thread.parentSessionId)),
+        })
+      : { isPrivate: false };
+    const isLocalRunner = runner.kind === "direct" && isLocalOnlyModelEndpoint(runner.profile.baseUrl);
+    const shield =
+      privacyEnabled && sidechatPrivacyEval.isPrivate && !isLocalRunner ? createReversiblePiiShield() : null;
+    const textUnmasker = shield ? shield.createStreamUnmasker() : null;
+    const thoughtUnmasker = shield ? shield.createStreamUnmasker() : null;
+
+    const systemPrompt = buildSidechatSystemPrompt(
+      shield && thread.quoteText ? shield.mask(thread.quoteText).text : thread.quoteText
+    );
     const onTextDelta = (chunk: string) => {
       if (!chunk || controller.signal.aborted) return;
-      assistantMsg.content += chunk;
+      const outChunk = textUnmasker ? textUnmasker.push(chunk) : chunk;
+      if (!outChunk) return;
+      assistantMsg.content += outChunk;
       thread.updatedAt = Date.now();
       this.emit({
         type: "text_delta",
         sidechatId: thread.id,
         parentSessionId: thread.parentSessionId,
         messageId: assistantMsg.id,
-        text: chunk,
+        text: outChunk,
       });
     };
     const onThoughtDelta = (chunk: string) => {
       if (!chunk || controller.signal.aborted) return;
-      assistantMsg.thought = (assistantMsg.thought ?? "") + chunk;
+      const outChunk = thoughtUnmasker ? thoughtUnmasker.push(chunk) : chunk;
+      if (!outChunk) return;
+      assistantMsg.thought = (assistantMsg.thought ?? "") + outChunk;
       thread.updatedAt = Date.now();
       this.emit({
         type: "thought_delta",
         sidechatId: thread.id,
         parentSessionId: thread.parentSessionId,
         messageId: assistantMsg.id,
-        text: chunk,
+        text: outChunk,
       });
     };
 
@@ -360,13 +397,20 @@ export class SidechatService {
           .slice(0, -1)
           .filter((m) => m.status === "completed" && m.content.trim().length > 0)
           .map((m) => ({ role: m.role, content: m.content }));
+        const rawMessages = [...thread.parentSnapshot, ...priorSidechat];
+        const maskedMessages = shield
+          ? rawMessages.map((m) => ({
+              ...m,
+              content: m.content ? shield.mask(m.content).text : m.content,
+            }))
+          : rawMessages;
         try {
           const res = await this.executeDirectRunner({
             profile: runner.profile,
             modelId: runner.modelId,
             thoughtLevel: parentSession?.thoughtLevel ?? null,
             systemPrompt,
-            messages: [...thread.parentSnapshot, ...priorSidechat],
+            messages: maskedMessages,
             signal: controller.signal,
             onTextDelta,
             onThoughtDelta,
@@ -420,7 +464,11 @@ export class SidechatService {
           }
         }
       } else {
-        const transcript = formatAcpSidechatTranscript(thread.parentSnapshot, thread.messages.slice(0, -1));
+        const rawTranscript = formatAcpSidechatTranscript(
+          thread.parentSnapshot,
+          thread.messages.slice(0, -1)
+        );
+        const transcript = shield ? shield.mask(rawTranscript).text : rawTranscript;
         const res = await this.opts.runAcpPrompt!({
           parentSessionId: thread.parentSessionId,
           projectId: thread.projectId,
@@ -434,6 +482,28 @@ export class SidechatService {
           onThoughtDelta,
         });
         stopReason = controller.signal.aborted ? "cancelled" : res.stopReason;
+      }
+      const trailingText = textUnmasker?.flush();
+      if (trailingText && !controller.signal.aborted) {
+        assistantMsg.content += trailingText;
+        this.emit({
+          type: "text_delta",
+          sidechatId: thread.id,
+          parentSessionId: thread.parentSessionId,
+          messageId: assistantMsg.id,
+          text: trailingText,
+        });
+      }
+      const trailingThought = thoughtUnmasker?.flush();
+      if (trailingThought && !controller.signal.aborted) {
+        assistantMsg.thought = (assistantMsg.thought ?? "") + trailingThought;
+        this.emit({
+          type: "thought_delta",
+          sidechatId: thread.id,
+          parentSessionId: thread.parentSessionId,
+          messageId: assistantMsg.id,
+          text: trailingThought,
+        });
       }
       checkTurnCompletion(stopReason);
     } catch (err) {
@@ -593,6 +663,7 @@ export class SidechatService {
           targetProviderId: parentProviderId,
           targetProfile: exact,
           localOnly,
+          privacyModeEnabled: this.opts.isPrivacyModeEnabled ? this.opts.isPrivacyModeEnabled() : true,
         });
         if (!check.ok) return check;
         return {
@@ -632,6 +703,7 @@ export class SidechatService {
         targetProviderId: parentProviderId,
         targetProfile: null,
         localOnly,
+        privacyModeEnabled: this.opts.isPrivacyModeEnabled ? this.opts.isPrivacyModeEnabled() : true,
       });
       if (!check.ok) return check;
       return {

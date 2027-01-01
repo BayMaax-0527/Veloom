@@ -2,6 +2,12 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { resolve } from "node:path";
 import { runApiTurn } from "@veloom/acp-gateway";
 import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
+import {
+  evaluatePrivacySignals,
+  isLocalOnlyModelEndpoint,
+  isPrivacyModeEnabled,
+} from "@veloom/shared/PrivacyRouting.js";
+import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 import type { TaskAccess } from "@veloom/shared/TaskAccess.js";
 import { isContainedPathForPlatform } from "@veloom/shared/WinFsHelpers.js";
 import { buildPlanModeSystemPrompt } from "./AgentWorkflowSchemas.js";
@@ -14,6 +20,8 @@ import { systemCliProxy } from "./MarketplaceActions.js";
 import { loadSkillContext } from "./SkillContext.js";
 import type { SubagentDirectRunParams } from "./SubagentService.js";
 import { taskAuthorization } from "./TaskAuthorization.js";
+import { unmaskToolArgsDeep } from "./EgressLedgerService.js";
+import { hasSessionPrivacyTainted } from "./TurnPrivacyRouter.js";
 import { createTurnCheckpointRecorder } from "./TurnCheckpointService.js";
 import {
   applyTaintGateToPermission,
@@ -247,12 +255,29 @@ export async function runDesktopDirectSubagent(
     },
     signal: params.signal,
   });
+  const privacyEnabled = isPrivacyModeEnabled(rt.cachedPreferences);
+  const subagentIsPrivate =
+    privacyEnabled &&
+    (hasSessionPrivacyTainted(rt, params.rootSessionId) ||
+      evaluatePrivacySignals({
+        texts: [params.systemPrompt, ...params.messages.map((m) => m.content)],
+        hasLocalOnlyMaterial: params.localOnly,
+      }).isPrivate);
+  const piiShield =
+    subagentIsPrivate && !isLocalOnlyModelEndpoint(params.profile.baseUrl)
+      ? createReversiblePiiShield()
+      : null;
+  const textUnmasker = piiShield ? piiShield.createStreamUnmasker() : null;
+
   const toolset = {
     ...rawToolset,
     executeTool: async (toolName: string, toolArgs: Record<string, unknown>, toolSignal?: AbortSignal) => {
+      const actualArgs = piiShield
+        ? (unmaskToolArgsDeep(piiShield, toolArgs) as Record<string, unknown>)
+        : toolArgs;
       const rawPathArg =
-        typeof toolArgs.path === "string"
-          ? toolArgs.path
+        typeof actualArgs.path === "string"
+          ? actualArgs.path
           : typeof toolArgs.outputPath === "string"
             ? toolArgs.outputPath
             : typeof toolArgs.filePath === "string"
@@ -264,12 +289,14 @@ export async function runDesktopDirectSubagent(
       );
       return await runWithActiveTaintGuard(taintGuard, () =>
         toolExecContext.run({ toolName, isOutsideProject }, async () => {
-          const res = await rawToolset.executeTool(toolName, toolArgs, toolSignal);
+          const res = await rawToolset.executeTool(toolName, actualArgs, toolSignal);
           if (!res.isError && isUntrustedExternalTool(toolName)) {
             taintGuard.markTainted(toolName);
             rt.subagents?.recordTaintedSource?.(params.agentId, toolName);
           }
-          return res;
+          return piiShield && res.outputText
+            ? { ...res, outputText: piiShield.mask(res.outputText).text }
+            : res;
         })
       );
     },
@@ -289,6 +316,13 @@ export async function runDesktopDirectSubagent(
       .filter(Boolean)
       .join("\n\n");
 
+    const effectiveSystemPrompt = piiShield ? piiShield.mask(systemPrompt).text : systemPrompt;
+    const effectiveMessages = piiShield
+      ? params.messages.map((m) => ({
+          ...m,
+          content: m.content ? piiShield.mask(m.content).text : m.content,
+        }))
+      : params.messages;
     let text = "";
     const baseRounds = rt.cachedPreferences.agent?.maxToolRounds ?? 12;
     const maxParallelToolCalls = rt.cachedPreferences.agentRuntime?.maxParallelToolCalls ?? 6;
@@ -301,8 +335,8 @@ export async function runDesktopDirectSubagent(
       profile: params.profile,
       modelId: params.modelId,
       thoughtLevel: null,
-      systemPrompt,
-      messages: params.messages,
+      systemPrompt: effectiveSystemPrompt,
+      messages: effectiveMessages,
       tools: toolset.tools,
       getTools: toolset.getTools,
       executeTool: toolset.executeTool,
@@ -318,7 +352,7 @@ export async function runDesktopDirectSubagent(
       signal: runSignal,
       callbacks: {
         onTextDelta: (chunk) => {
-          text += chunk;
+          text += textUnmasker ? textUnmasker.push(chunk) : chunk;
         },
         onUsage: (usage) => {
           usageCounter.add(usage);
@@ -328,6 +362,7 @@ export async function runDesktopDirectSubagent(
         },
       },
     });
+    if (textUnmasker) text += textUnmasker.flush();
     return { text, stopReason: result.stopReason };
   } finally {
     const totals = usageCounter.totals;

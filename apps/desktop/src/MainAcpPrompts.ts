@@ -132,11 +132,10 @@ export async function handleAcpPermissionRequest(
   if (new Set(params.options.map((option) => option.optionId)).size !== params.options.length)
     return { outcome: { outcome: "cancelled" } };
   const { current, cancelSignal, eventSessionId } = promptScope(ctx, clientSessionId, reqSignal);
+  const basePolicy = await rt.configStore.getPermissionPolicy();
   const policy = {
-    ...(await rt.configStore.getPermissionPolicy()),
+    ...basePolicy,
     autoApproveProjectWrites: false,
-    requireConfirmForShell: true,
-    shellAllowPatterns: [],
   };
   if (!current()) return { outcome: { outcome: "cancelled" } };
   try {
