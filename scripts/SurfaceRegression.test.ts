@@ -38,7 +38,7 @@ const reference = { slot: 1, digest: "a".repeat(64) };
 const save = { revision: 0, changes: { years: 15 } };
 test("Surface bundled instructions are loadable by shared API and native paths and disabled with the plugin", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "VeloomSurface"));
-  t.after(() => moveToSystemTrash(root));
+  t.after(() => moveToSystemTrash(root).catch(() => {}));
   const store = new ConfigStore(root, resolve("plugins"));
   const plugins = (await store.listPlugins()).filter((p) => p.id === "veloom.tool.surface");
   assert.equal(plugins.length, 1);

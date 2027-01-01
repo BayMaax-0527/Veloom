@@ -34,7 +34,7 @@ const { resolveAcpWorkspaceHostTools } = await import(
 
 test("P2-R1-A-P0-1: Loomi defaultOfficeDraftMode='apply' edits on omitted mode while explicit propose fails closed", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "vl-w3a-p01-"));
-  t.after(() => moveToSystemTrash(root));
+  t.after(() => moveToSystemTrash(root).catch(() => {}));
   const docPath = join(root, "report.docx");
   const base = await Packer.toBuffer(
     new Document({ sections: [{ children: [new Paragraph("Amount 10")] }] })
@@ -73,7 +73,7 @@ test("P2-R1-A-P0-1: Loomi defaultOfficeDraftMode='apply' edits on omitted mode w
 
 test("P2-R1-A-P0-3: ProviderScopeAdapter carves out plugin-cli-runtime read-only and re-denies dsh-cua", async (t) => {
   const base = await mkdtemp(join(tmpdir(), "vl-w3a-p03-"));
-  t.after(() => moveToSystemTrash(base));
+  t.after(() => moveToSystemTrash(base).catch(() => {}));
   const dataDir = join(base, "veloom-data-test");
   const projDir = join(base, "proj");
   await mkdir(dataDir, { recursive: true });
@@ -108,7 +108,7 @@ test("P2-R1-A-P0-3: ProviderScopeAdapter carves out plugin-cli-runtime read-only
 
 test("P2-R1-A-P0-3 / P2-1: SkillContext parses JSON selectedGroups and supports hideSavePersonalSkill", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "vl-w3a-skill-"));
-  t.after(() => moveToSystemTrash(root));
+  t.after(() => moveToSystemTrash(root).catch(() => {}));
   await mkdir(root, { recursive: true });
   const skillPath = join(root, "SKILL.md");
   await writeFile(skillPath, "# Test Skill\nBody");
@@ -150,7 +150,7 @@ test("P2-R1-A-P0-3 / P2-1: SkillContext parses JSON selectedGroups and supports 
 
 test("P2-R1-A-P1-1 / P1-3 / P2-1 / P2-2: Plan Mode exposed tools, boundWorkspaceTools, ACP subagent prompt, scheduled webSearch", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "vl-w3a-plan-"));
-  t.after(() => moveToSystemTrash(root));
+  t.after(() => moveToSystemTrash(root).catch(() => {}));
   let planMode = true;
   const manager = new SessionWorkflowManager({
     getPlanMode: () => planMode,

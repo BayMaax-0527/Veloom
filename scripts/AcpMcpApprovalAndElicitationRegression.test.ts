@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
 import type * as acp from "@agentclientprotocol/sdk";
 import {
@@ -429,7 +430,7 @@ test("P1 + P2 E2E: AcpGatewaySession negotiates elicitation capability, handles 
     agentScript,
     `
 import { Readable, Writable } from "node:stream";
-import * as acp from ${JSON.stringify(join(process.cwd(), "node_modules/@agentclientprotocol/sdk/dist/v1/acp.js"))};
+import * as acp from ${JSON.stringify(pathToFileURL(join(process.cwd(), "node_modules/@agentclientprotocol/sdk/dist/v1/acp.js")).href)};
 
 let seenCapabilities = null;
 const stream = acp.ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin));

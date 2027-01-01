@@ -534,7 +534,7 @@ test("PDF enhanced ops: multi-color QuadPoints round-trip, free text on rotated 
 
 test("PowerPoint review includes a removed image-only slide and an image replacement alongside table edits", async (t) => {
   const projectRoot = await makeTempDir("ReviewPptx");
-  t.after(() => moveToSystemTrash(projectRoot));
+  t.after(() => moveToSystemTrash(projectRoot).catch(() => {}));
   const data = await createMinimalPptxTwoSlidesSharingImage();
   const rawPath = "deck.pptx";
   await writeFile(join(projectRoot, rawPath), data);

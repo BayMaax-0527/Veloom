@@ -29,7 +29,7 @@ concurrency:
 jobs:
   verify-macos:
     if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'macos'
-    timeout-minutes: 30
+    timeout-minutes: 45
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -59,12 +59,14 @@ jobs:
       - run: npm run visual:baseline
       - run: npm run test:loom-eval
       - run: npm run test:audit
+        env:
+          VELOOM_PREFER_BUILT_WORKERS: "1"
       - run: node --import tsx scripts/RunNodeTests.ts loomer
       - run: npm run loomer:sync -- --verify
 
   verify-cross-platform:
     if: github.event_name != 'workflow_dispatch' || inputs.platform != 'macos'
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -103,7 +105,11 @@ jobs:
         run: node --import tsx scripts/RunNodeTests.ts loomer && npm run loomer:sync -- --verify
       - name: Full audit regression suite (Linux)
         if: runner.os != 'Windows'
+        env:
+          VELOOM_PREFER_BUILT_WORKERS: "1"
         run: npm run test:audit
       - name: Full audit regression suite (Windows)
         if: runner.os == 'Windows'
+        env:
+          VELOOM_PREFER_BUILT_WORKERS: "1"
         run: npm run test:audit

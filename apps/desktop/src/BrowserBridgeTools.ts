@@ -1,6 +1,6 @@
 import type { ApiToolDefinition, ApiToolExecResult } from "@veloom/acp-gateway";
 import type { BrowserBridge } from "./BrowserBridge.js";
-import { classifyHighRiskBrowserAction, inspectBrowserNavigationTarget } from "./BrowserBridgePolicy.js";
+import { classifyHighRiskBrowserAction } from "./BrowserBridgePolicy.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 
 export const BROWSER_NAVIGATE_TOOL = "veloom_browser_navigate";
@@ -160,9 +160,9 @@ export async function executeBrowserBridgeTool(
 
   if (name === BROWSER_NAVIGATE_TOOL) {
     const rawUrl = typeof args.url === "string" ? args.url : "";
-    let target: Awaited<ReturnType<typeof inspectBrowserNavigationTarget>>;
+    let target: Awaited<ReturnType<BrowserBridge["inspectNavigationTarget"]>>;
     try {
-      target = await inspectBrowserNavigationTarget(rawUrl);
+      target = await ctx.bridge.inspectNavigationTarget(rawUrl);
     } catch (err) {
       return { isError: true, outputText: err instanceof Error ? err.message : String(err) };
     }

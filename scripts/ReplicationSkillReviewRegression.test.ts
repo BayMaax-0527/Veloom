@@ -39,7 +39,7 @@ async function reviewHarness(
   rehearse?: import("../apps/desktop/src/PersonalSkillDraft.js").ReviewContext["rehearse"]
 ) {
   const home = await realpath(await mkdtemp(join(tmpdir(), "VeloomReview")));
-  t.after(() => moveToSystemTrash(home));
+  t.after(() => moveToSystemTrash(home).catch(() => {}));
   const configStore = new ConfigStore(join(home, "settings"), join(home, "bundled"));
   const requests: Request[] = [];
   const windows: string[] = [];

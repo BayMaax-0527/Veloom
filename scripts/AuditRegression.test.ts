@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
@@ -17,6 +17,7 @@ import {
   readCanvasDrafts,
   writeCanvasDraft,
 } from "../packages/shared/src/CanvasState.js";
+import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
 import { writeStateJson } from "../packages/shared/src/StateFiles.js";
 import {
   createTextFile,
@@ -44,7 +45,7 @@ import { buildApiWorkspaceToolset } from "../apps/desktop/src/WorkspaceTools.js"
 
 async function fixture(t: TestContext) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "veloom-regression-")));
-  t.after(() => rm(dir, { force: true, recursive: true }));
+  t.after(() => moveToSystemTrash(dir).catch(() => {}));
   return dir;
 }
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { appendFile, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -11,12 +11,13 @@ import { listSearchFiles } from "../apps/desktop/src/DocumentSearch.js";
 import { searchWorkspaceRichDocs } from "../apps/desktop/src/FullTextIndexer.js";
 import { getGitDiff, getGitStatus, searchProjectContent } from "../apps/desktop/src/ProjectDevtools.js";
 import { readSpreadsheetPreview } from "../apps/desktop/src/Spreadsheet.js";
+import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
 
 const run = promisify(execFile);
 
 async function workspace(t: TestContext) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "veloom-audit-search-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => moveToSystemTrash(root).catch(() => {}));
   return root;
 }
 

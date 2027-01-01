@@ -206,7 +206,7 @@ test("long paths preserve distinct file and directory identities across replicat
 
 test("a single worksheet total in a same-format directory is suggested independently of directory ordering", async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "VeloomIntakeSingle")));
-  t.after(() => moveToSystemTrash(root));
+  t.after(() => moveToSystemTrash(root).catch(() => {}));
   const target = join(root, "B.xlsx");
   for (const name of ["A", "B", "C"]) {
     const book = new JSZip();

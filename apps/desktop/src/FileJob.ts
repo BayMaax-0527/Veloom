@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { LegacyXlsNeedsSofficeError } from "@veloom/shared/LegacyXlsBiff8.js";
 import type { XlsxGenerationInput } from "@veloom/shared/OfficeDeliverables.js";
@@ -54,6 +56,19 @@ function minimalWorkerEnv(sourceTree: boolean): Record<string, string> {
   return env;
 }
 
+function resolveWorkerScript(entry: "SheetWorker" | "BackupWorker"): { url: URL; useSourceLoader: boolean } {
+  if (!import.meta.url.endsWith(".ts")) {
+    return { url: new URL("./" + entry + ".js", import.meta.url), useSourceLoader: false };
+  }
+  if (process.env.VELOOM_PREFER_BUILT_WORKERS === "1") {
+    const builtUrl = new URL("../../../dist/desktop/" + entry + ".js", import.meta.url);
+    if (existsSync(fileURLToPath(builtUrl))) {
+      return { url: builtUrl, useSourceLoader: false };
+    }
+  }
+  return { url: new URL("./WorkerSource.mjs", import.meta.url), useSourceLoader: true };
+}
+
 // Each CPU-heavy operation has an isolated heap which is returned on exit.
 // No worker owns a live write transaction or the user's credentials.
 export function runFileJob<J extends FileJob>(
@@ -63,23 +78,20 @@ export function runFileJob<J extends FileJob>(
   return fileJobSemaphore.run(
     () =>
       new Promise((resolve, reject) => {
-        const source = import.meta.url.endsWith(".ts");
         const entry =
           job.type === "generate" || job.type === "sheet" || job.type === "cells" || job.type === "pdfPages"
             ? "SheetWorker"
             : "BackupWorker";
-        const worker = new Worker(
-          new URL(source ? "./WorkerSource.mjs" : "./" + entry + ".js", import.meta.url),
-          {
-            name: entry,
-            execArgv: [],
-            env: minimalWorkerEnv(source),
-            resourceLimits: {
-              maxOldGenerationSizeMb: entry === "SheetWorker" ? 256 : 512,
-            },
-            workerData: { entry, job },
-          }
-        );
+        const { url, useSourceLoader } = resolveWorkerScript(entry);
+        const worker = new Worker(url, {
+          name: entry,
+          execArgv: [],
+          env: minimalWorkerEnv(useSourceLoader),
+          resourceLimits: {
+            maxOldGenerationSizeMb: entry === "SheetWorker" ? 256 : 512,
+          },
+          workerData: { entry, job },
+        });
         let result: Results[J["type"]] | undefined;
         let completed = false;
         let settled = false;

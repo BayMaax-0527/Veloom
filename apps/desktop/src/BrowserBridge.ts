@@ -244,6 +244,10 @@ export class BrowserBridge {
     return null;
   }
 
+  inspectNavigationTarget(rawUrl: string): ReturnType<typeof inspectBrowserNavigationTarget> {
+    return inspectBrowserNavigationTarget(rawUrl, this.host.lookupImpl);
+  }
+
   private async assertSessionUrlAllowedAsync(
     sessionId: string,
     rawUrl: string,
@@ -369,7 +373,7 @@ export class BrowserBridge {
       const isIpHost = /^[0-9.]+$/.test(scope.host) || scope.host.includes(":");
       if (scope.scope === "public" && !isIpHost) {
         event.preventDefault();
-        void inspectBrowserNavigationTarget(targetUrl)
+        void this.inspectNavigationTarget(targetUrl)
           .then((target) => {
             if (guest.isDestroyed()) return;
             const currentOwner = this.getOwnerSessionIdForGuest(id);

@@ -427,7 +427,7 @@ test("Direct and MCP proposals never fall through to an in-place edit without a 
 
 test("Office review anchors include empty cells, literal timestamps and sheet names with ampersands", async (t) => {
   const projectRoot = await makeTempDir("Review");
-  t.after(() => moveToSystemTrash(projectRoot));
+  t.after(() => moveToSystemTrash(projectRoot).catch(() => {}));
   const draftsDir = join(projectRoot, "Drafts");
   const drafts: CanvasDraftRecord[] = [];
   const config = {

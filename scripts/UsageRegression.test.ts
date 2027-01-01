@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
 import { runApiTurn, type RunApiTurnOptions } from "../packages/acp-gateway/src/ApiClient.js";
+import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
 import type { ApiProtocol, UsageInfo } from "../packages/shared/src/Types.js";
 
 function turn(protocol: ApiProtocol, fetchImpl: typeof fetch, receipts: UsageInfo[]): RunApiTurnOptions {
@@ -37,7 +38,7 @@ function sse(...frames: object[]): Response {
 
 async function temporaryDatabase(t: TestContext): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "veloom-usage-regression-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.after(() => moveToSystemTrash(dir).catch(() => {}));
   return join(dir, "usage.sqlite");
 }
 
