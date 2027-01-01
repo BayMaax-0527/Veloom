@@ -731,12 +731,12 @@ for (const variant of ["ask", "assist", "managed", "full", "readonly"] as const)
       if (variant === "assist" || variant === "full") {
         assert.ok(!(await run("write_project_file", { path: "original.md", content: "updated" })).isError);
         assert.equal(await readFile(original, "utf8"), "updated");
-        const runCmd = () => run("veloom_run_command", { command: "node --version" });
+        const runCmd = (command = "node --version") => run("veloom_run_command", { command });
         const native = hasNativeFileSandbox();
         assert.equal(Boolean((await runCmd()).isError), !native);
         if (!native) {
           decision.choose = "allow_once";
-          assert.ok(!(await runCmd()).isError);
+          assert.ok(!(await runCmd("node -v")).isError);
         }
         assert.equal(cards.length, native ? 0 : 2);
         current = false;

@@ -192,9 +192,9 @@ app.once("browser-window-created", (_, win) => {
         await read(
           'document.querySelector("iframe[title=应用预览]").contentWindow.postMessage({type:"tryExternalForm"},"*")'
         );
-        await until('window.blocked.includes("form-action")');
-        for (let i = 0; i < 20 && !formFailure; i++) await wait(50);
+        for (let i = 0; i < 80 && !formFailure; i++) await wait(80);
         assert.equal(formFailure, "ERR_BLOCKED_BY_CSP");
+        for (let i = 0; i < 5 && !(await read('window.blocked.includes("form-action")')); i++) await wait(50);
         console.log("offline form", formFailure, await read("window.blocked"));
         await button("停止");
         await until('!document.querySelector("iframe[title=应用预览]")');

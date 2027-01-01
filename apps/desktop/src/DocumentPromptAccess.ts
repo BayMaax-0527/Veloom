@@ -31,6 +31,14 @@ export function blockedPath(filePath: string, access: Partial<DocumentAccess>) {
   }).blocked;
 }
 
+export function isAuthorizedLocalPath(authorizedLocalPaths: ReadonlySet<string>, candidate: string): boolean {
+  if (authorizedLocalPaths.has(candidate)) return true;
+  for (const entry of authorizedLocalPaths) {
+    if (canonicalPathsEqualSync(entry, candidate)) return true;
+  }
+  return false;
+}
+
 // Never resolve a file from its display name. External grants are exact and
 // cannot bypass a failed project assertion through an old symlink.
 export async function resolveAttachmentPath(path: string, access: DocumentAccess) {
@@ -45,10 +53,7 @@ export async function resolveAttachmentPath(path: string, access: DocumentAccess
     if (
       !real ||
       !(await isDirectCanonicalMatchAsync(path, real)) ||
-      !(
-        access.authorizedLocalPaths.has(real) ||
-        [...access.authorizedLocalPaths].some((entry) => canonicalPathsEqualSync(entry, real))
-      )
+      !isAuthorizedLocalPath(access.authorizedLocalPaths, real)
     )
       return null;
     readablePath = real;
@@ -121,7 +126,7 @@ async function pinImages(
   assertSameDocument(version, catalog);
   const pins: Record<string, string> = {};
   for (const target of targets) {
-    if (!insideProject && !access.authorizedLocalPaths.has(target)) continue;
+    if (!insideProject && !isAuthorizedLocalPath(access.authorizedLocalPaths, target)) continue;
     const asset = await resolveAttachmentPath(target, access);
     if (!asset?.info.isFile()) continue;
     if (previous) {
