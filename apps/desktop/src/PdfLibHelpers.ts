@@ -517,26 +517,52 @@ export async function applyPdfWatermarkHeaderFooter(
   const total = pages.length;
 
   pages.forEach((page, idx) => {
-    const { width, height } = page.getSize();
+    const crop = page.getCropBox();
+    const rot = normalizedAngle(page);
+    const visualWidth = rot === 90 || rot === 270 ? crop.height : crop.width;
+    const visualHeight = rot === 90 || rot === 270 ? crop.width : crop.height;
+    const placeVisualText = (vx: number, vy: number, visualDegrees = 0) => {
+      let x = crop.x + vx;
+      let y = crop.y + vy;
+      if (rot === 90) {
+        x = crop.x + crop.width - vy;
+        y = crop.y + vx;
+      } else if (rot === 180) {
+        x = crop.x + crop.width - vx;
+        y = crop.y + crop.height - vy;
+      } else if (rot === 270) {
+        x = crop.x + vy;
+        y = crop.y + crop.height - vx;
+      }
+      return {
+        x,
+        y,
+        rotate: degrees((rot + visualDegrees) % 360),
+      };
+    };
+
     if (watermark) {
       const text = sanitizeAsciiFallback(watermark, isStd);
-      const fontSize = Math.max(24, Math.min(54, Math.round(width / Math.max(10, text.length * 1.4))));
+      const fontSize = Math.max(24, Math.min(54, Math.round(visualWidth / Math.max(10, text.length * 1.4))));
       const textWidth = font.widthOfTextAtSize(text, fontSize);
+      const pos = placeVisualText(
+        Math.max(24, (visualWidth - textWidth * 0.72) / 2),
+        visualHeight * 0.44,
+        35
+      );
       page.drawText(text, {
-        x: Math.max(24, (width - textWidth * 0.72) / 2),
-        y: height * 0.44,
+        ...pos,
         size: fontSize,
         font,
         color: rgb(0.45, 0.48, 0.54),
         opacity,
-        rotate: degrees(35),
       });
     }
     if (header) {
       const text = sanitizeAsciiFallback(header, isStd);
+      const pos = placeVisualText(36, visualHeight - 28, 0);
       page.drawText(text, {
-        x: 36,
-        y: height - 28,
+        ...pos,
         size: 9,
         font,
         color: rgb(0.42, 0.45, 0.5),
@@ -548,9 +574,9 @@ export async function applyPdfWatermarkHeaderFooter(
         pageNumbers ? `${idx + 1} / ${total}` : "",
       ].filter(Boolean);
       const line = parts.join(" · ");
+      const pos = placeVisualText(36, 20, 0);
       page.drawText(line, {
-        x: 36,
-        y: 20,
+        ...pos,
         size: 9,
         font,
         color: rgb(0.42, 0.45, 0.5),
@@ -571,6 +597,20 @@ export async function applyPdfFormFields(
   const missing: string[] = [];
   const planned: Array<{ field: ReturnType<typeof form.getField>; name: string; val: unknown }> = [];
   let allTextValues = "";
+
+  for (const existing of form.getFields()) {
+    try {
+      if (existing instanceof PDFTextField) {
+        allTextValues += existing.getText() ?? "";
+      } else if (existing instanceof PDFDropdown || existing instanceof PDFOptionList) {
+        allTextValues += [...existing.getSelected(), ...existing.getOptions()].join(" ");
+      } else if (existing instanceof PDFRadioGroup) {
+        allTextValues += [existing.getSelected() ?? "", ...existing.getOptions()].join(" ");
+      }
+    } catch {
+      // Ignore unreadable widget appearance text while scanning existing fields
+    }
+  }
 
   for (const [name, val] of Object.entries(fieldsArg)) {
     let field: ReturnType<typeof form.getField>;

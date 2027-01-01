@@ -41,9 +41,7 @@ import { PptOutlineEditCard } from "./PptOutlineEditCard.js";
 import { PptSlideCanvas } from "./PptSlideCanvas.js";
 import { PptSlideThumbRail } from "./PptSlideThumbRail.js";
 import { usePptFindReplace } from "./UsePptFindReplace.js";
-
-const MAX_PPT_IMAGE_BYTES = 8 * 1024 * 1024;
-const ALLOWED_PPT_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp"]);
+import { usePptImagePicker } from "./UsePptImagePicker.js";
 
 function isEditableKeyboardTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -102,8 +100,6 @@ export function PptLightweightEditor({
   const [saveError, setSaveError] = useState("");
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const imageInputRef = useRef<HTMLInputElement | null>(null);
-  const pendingImageBlockIdRef = useRef<string | null>(null);
   const revisionRef = useRef<string | null>(revision ?? null);
   // Only a freshly loaded draft may adopt a new base revision. A conflict or
   // partially applied batch must not authorize replaying this draft on top.
@@ -425,6 +421,7 @@ export function PptLightweightEditor({
           toast.success(t("sf.officeEdit.savedCopy", { path: res.relativePath || res.path || "" }));
           return;
         }
+        if (res.revision) revisionRef.current = res.revision;
         onDirtyChangeRef.current?.(false);
         await onSaved(slideIdx);
       } catch (err) {
@@ -446,58 +443,11 @@ export function PptLightweightEditor({
     onClearError: () => setSaveError(""),
   });
 
-  const handleRequestReplaceImage = useCallback((blockId: string) => {
-    pendingImageBlockIdRef.current = blockId;
-    if (imageInputRef.current) {
-      imageInputRef.current.value = "";
-      imageInputRef.current.click();
-    }
-  }, []);
-
-  const handleImageFilePicked = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
-      const blockId = pendingImageBlockIdRef.current;
-      pendingImageBlockIdRef.current = null;
-      if (!file || !blockId || !currentSlide) return;
-      if (!ALLOWED_PPT_IMAGE_MIMES.has(file.type)) {
-        setSaveError(t("sf.officeEdit.pptx.invalidImageType"));
-        return;
-      }
-      if (file.size > MAX_PPT_IMAGE_BYTES) {
-        setSaveError(t("sf.officeEdit.pptx.imageTooLarge"));
-        return;
-      }
-      const targetSlideUid = currentSlide.uid;
-      const reader = new FileReader();
-      reader.onload = () => {
-        const result = typeof reader.result === "string" ? reader.result : "";
-        const comma = result.indexOf(",");
-        if (comma < 0) return;
-        const dataBase64 = result.slice(comma + 1);
-        const mimeType = file.type as "image/png" | "image/jpeg" | "image/webp";
-        const coalesceKey = `img:${targetSlideUid}:${blockId}:${Date.now()}`;
-        setHistory((prev) => {
-          const next = clonePptSnapshot(prev.current);
-          const sl = next.slides.find((s) => s.uid === targetSlideUid);
-          if (!sl) return prev;
-          const target = sl.blocks.find((b) => b.id === blockId);
-          if (!target || target.kind !== "image") return prev;
-          target.imageDataUrl = result;
-          target.pendingImageReplace = { dataBase64, mimeType };
-          return {
-            current: next,
-            undoStack: [...prev.undoStack.slice(-49), clonePptSnapshot(prev.current)],
-            redoStack: [],
-            lastCoalesceKey: coalesceKey,
-          };
-        });
-        setSaveError("");
-      };
-      reader.readAsDataURL(file);
-    },
-    [currentSlide, t]
-  );
+  const { imageInputRef, handleRequestReplaceImage, handleImageFilePicked } = usePptImagePicker({
+    currentSlide,
+    setHistory,
+    setSaveError,
+  });
 
   const handleTableCellChange = useCallback(
     (blockId: string, rowIndex: number, colIndex: number, nextVal: string) => {

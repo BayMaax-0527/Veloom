@@ -450,6 +450,7 @@ export function WordDocPreview({
           toast.success(t("sf.officeEdit.savedCopy", { path: res.relativePath || res.path || "" }));
           return;
         }
+        if (res.revision) revisionRef.current = res.revision;
         await onReloadFromDisk?.();
         setSavedNotice(true);
         if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);

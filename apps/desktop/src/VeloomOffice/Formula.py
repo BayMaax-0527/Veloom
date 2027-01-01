@@ -24,7 +24,16 @@ _RID = "{" + _REL + "}id"
 _XDA = "http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray"
 # Match function tokens, leaving literals, quoted sheet names and prefixed calls intact.
 _FUNCTION = re.compile(
-    r'''"(?:[^"]|"")*"|'(?:[^']|'')*'|(?<![\w.])(FILTER|SORT|SORTBY|UNIQUE|SEQUENCE|XLOOKUP|XMATCH|IFS|MAXIFS|MINIFS|SWITCH|LET)(?=\s*\()''',
+    r'''"(?:[^"]|"")*"|'(?:[^']|'')*'|(?<![\w.])('''
+    r'''FILTER|SORT|SORTBY|UNIQUE|SEQUENCE|RANDARRAY|XLOOKUP|XMATCH|'''
+    r'''IFS|MAXIFS|MINIFS|SWITCH|LET|LAMBDA|ISOMITTED|'''
+    r'''BYROW|BYCOL|MAKEARRAY|MAP|REDUCE|SCAN|'''
+    r'''IFNA|XOR|FORMULATEXT|ISFORMULA|SHEET|SHEETS|NUMBERVALUE|DAYS|PDURATION|RRI|'''
+    r'''BITAND|BITOR|BITXOR|BITLSHIFT|BITRSHIFT|'''
+    r'''CONCAT|TEXTJOIN|TEXTSPLIT|TEXTBEFORE|TEXTAFTER|'''
+    r'''VSTACK|HSTACK|TOCOL|TOROW|WRAPROWS|WRAPCOLS|TAKE|DROP|CHOOSEROWS|CHOOSECOLS|EXPAND|'''
+    r'''VALUETOTEXT|ARRAYTOTEXT|IMAGE'''
+    r''')(?=\s*\()''',
     re.I,
 )
 
@@ -38,7 +47,23 @@ def _compatible(formula):
     return _FUNCTION.sub(prefix, formula)
 
 
+def _unwrap_scalar(value):
+    if value is None or isinstance(value, (bool, int, float, Decimal, str, date, time, timedelta)):
+        return value
+    if hasattr(value, "to_pydatetime") and callable(value.to_pydatetime):
+        return value.to_pydatetime()
+    if (
+        hasattr(value, "item")
+        and callable(value.item)
+        and not isinstance(value, (bytes, bytearray, memoryview))
+        and getattr(value, "ndim", 0) == 0
+    ):
+        return value.item()
+    return value
+
+
 def _cache_value(value, epoch):
+    value = _unwrap_scalar(value)
     if isinstance(value, (date, time, timedelta)):
         return to_excel(value, epoch)
     return value
@@ -47,19 +72,21 @@ def _cache_value(value, epoch):
 def write_dual_formula(ws, coord, formula, cached_decimal_value, number_format=None):
     """Collect with values.update(write_dual_formula(...)) before Workbook.save.
 
-    Use a scalar (including Decimal, date, bool or "") or a rectangular sequence
-    of rows for a dynamic array. A flat sequence spills down a single column.
-    The anchor alone contains the formula. Other spill cells hold typed results.
+    Use a scalar (including Decimal, NumPy/Pandas scalar, date, bool or "") or a
+    rectangular sequence of rows for a dynamic array. A flat sequence spills down
+    a single column. The anchor alone contains the formula. Other spill cells hold
+    typed results.
     """
     if not isinstance(formula, str) or not formula.startswith("=") or len(formula) < 2:
         raise ValueError("Expected an Excel formula starting with =")
     formula = _compatible(formula)
     anchor = ws[coord]
-    value = cached_decimal_value
+    value = _unwrap_scalar(cached_decimal_value)
     array = isinstance(value, (list, tuple))
     rows = [list(v) if isinstance(v, (list, tuple)) else [v] for v in value] if array else [[value]]
     if not rows or not rows[0] or any(len(r) != len(rows[0]) for r in rows):
         raise ValueError("Supply a rectangular array of cached results")
+    rows = [[_unwrap_scalar(item) for item in row] for row in rows]
     last = get_column_letter(anchor.column + len(rows[0]) - 1) + str(anchor.row + len(rows) - 1)
     ref = anchor.coordinate + ":" + last if last != anchor.coordinate else anchor.coordinate
     # Check the complete destination before touching formats or replacing the anchor.
@@ -103,6 +130,14 @@ def write_dual_formula(ws, coord, formula, cached_decimal_value, number_format=N
 
 
 def _set_value(cell, value):
+    value = _unwrap_scalar(value)
+    if value is None:
+        cell.attrib.pop("t", None)
+        for tag in ("is", "v"):
+            node = cell.find(_MAIN + tag)
+            if node is not None:
+                cell.remove(node)
+        return
     if isinstance(value, bool):
         kind, text = "b", "1" if value else "0"
     elif isinstance(value, str):
@@ -228,8 +263,13 @@ def _fill_sheet(data, pending, metadata, epoch):
                     raise ValueError("Array range changed at " + coord)
                 cell.set("cm", metadata)
         _set_value(cell, value)
-    if pending:
-        raise ValueError("Missing formula cells: " + repr(list(pending)))
+    unresolved = [
+        coord
+        for coord, entry in pending.items()
+        if not (isinstance(entry, (tuple, list)) and entry[0] is None and _unwrap_scalar(entry[1]) is None)
+    ]
+    if unresolved:
+        raise ValueError("Missing formula cells: " + repr(unresolved))
     return _xml(sheet)
 
 

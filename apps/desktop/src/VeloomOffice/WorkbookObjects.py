@@ -264,4 +264,4 @@ def sheet_objects(book, sheet):
         relation = book.rels(part).get(attr(n, "id"), {})
         sheet["hyperlinks"].append(dict(cell=n.get("ref"), location=n.get("location"), target=relation.get("target")))
     for n in root.iter("{*}control"):
-        sheet["controls"].append(dict(name=n.get("name"), macro=n.get("macro"), part=part))
+        sheet["controls"].append(dict(kind="ActiveX", name=n.get("name"), macro=n.get("macro"), part=part))

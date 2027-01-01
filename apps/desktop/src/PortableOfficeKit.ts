@@ -1,5 +1,6 @@
 import { mkdir, readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { writeFileAtomically } from "@veloom/shared/StateFiles.js";
 import { PORTABLE_PYTHON_VERSION, type PortableRuntimePaths } from "./PortableRuntimeManifest.js";
 
@@ -31,13 +32,31 @@ export async function syncPortableOfficeKit(
   const site = join(paths.venvDir, lib, "site-packages");
   const modules = join(site, "VeloomOffice");
   await mkdir(modules, { recursive: true });
+  const sourceNames = (await readdir(sources)).filter((name) => name.endsWith(".py"));
+  const expectedPy = new Set<string>([...sourceNames, "__init__.py"]);
+  const expectedStems = new Set<string>(Array.from(expectedPy, (name) => basename(name, ".py")));
   await Promise.all(
-    (await readdir(sources))
-      .filter((name) => name.endsWith(".py"))
-      .map(async (name) => {
-        await syncModule(join(modules, name), await readFile(new URL(name, sources), "utf8"));
-      })
+    sourceNames.map(async (name) => {
+      await syncModule(join(modules, name), await readFile(new URL(name, sources), "utf8"));
+    })
   );
   await syncModule(join(modules, "__init__.py"), '"""Workbook and document implementation modules."""\n');
   await syncModule(join(site, "veloom_office_kit.py"), officeKit);
+
+  const existingEntries = await readdir(modules, { withFileTypes: true }).catch(() => []);
+  for (const entry of existingEntries) {
+    if (!entry.isFile()) continue;
+    if ((entry.name.endsWith(".py") || entry.name.endsWith(".pyc")) && !expectedPy.has(entry.name)) {
+      await moveToSystemTrash(join(modules, entry.name)).catch(() => {});
+    }
+  }
+  const pycacheDir = join(modules, "__pycache__");
+  const pycacheEntries = await readdir(pycacheDir, { withFileTypes: true }).catch(() => []);
+  for (const entry of pycacheEntries) {
+    if (!entry.isFile() || !entry.name.endsWith(".pyc")) continue;
+    const stem = entry.name.split(".")[0] ?? "";
+    if (!expectedStems.has(stem)) {
+      await moveToSystemTrash(join(pycacheDir, entry.name)).catch(() => {});
+    }
+  }
 }

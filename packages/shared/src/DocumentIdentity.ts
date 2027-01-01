@@ -3,12 +3,19 @@ import type { DocumentScope } from "./DocumentReadContract.js";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 
 export async function documentStamp(filePath: string, publishedPath = filePath) {
   const info = await stat(filePath, { bigint: true });
   if (!info.isFile()) throw new Error("目标路径不是文件");
+  const canonicalPublished = await realpath(publishedPath).catch(async (err) => {
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
+      return join(await realpath(dirname(publishedPath)), basename(publishedPath));
+    }
+    throw err;
+  });
   const sourceId = createHash("sha256")
-    .update(`${await realpath(publishedPath)}\0${info.dev}:${info.ino}:${info.birthtimeNs}`)
+    .update(`${canonicalPublished}\0${info.dev}:${info.ino}:${info.birthtimeNs}`)
     .digest("hex");
   return { sourceId, stamp: `${sourceId}:${info.size}:${info.mtimeNs}:${info.ctimeNs}` };
 }

@@ -30,7 +30,9 @@ def _relations(parts, source):
 
 
 def _text(node):
-    return "".join(n.text or "" for n in node.iter(_MAIN + "t")) if node is not None else ""
+    if node is None:
+        return ""
+    return "".join(n.text or "" for n in node.iter(_MAIN + "t") if n.getparent().tag != _MAIN + "rPh")
 
 
 class _Source:
@@ -61,19 +63,38 @@ class _Source:
         if sheet not in self.cells:
             result = {}
             root = _read(self.parts[self.sheets[sheet]])
-            for cell in root.iter(_MAIN + "c"):
-                value = cell.findtext(_MAIN + "v")
-                kind = cell.get("t", "n")
-                if kind == "inlineStr":
-                    value = _text(cell.find(_MAIN + "is"))
-                elif kind == "s" and value:
-                    if self.strings is None:
-                        self.strings = [_text(si) for si in _read(self.parts[self.strings_path]).iter(_MAIN + "si")]
-                    value = self.strings[int(value)]
-                elif not value and kind != "str" and cell.find(_MAIN + "f") is not None:
-                    kind = "uncached"
-                if cell.get("r") and (value is not None or kind == "uncached"):
-                    result[coordinate_to_tuple(cell.get("r"))] = (kind, value)
+            cur_row = 0
+            for row in root.iter(_MAIN + "row"):
+                r_attr = row.get("r")
+                cur_row = int(r_attr) if r_attr else cur_row + 1
+                cur_col = 0
+                for cell in row.findall(_MAIN + "c"):
+                    c_attr = cell.get("r")
+                    if c_attr:
+                        r_num, cur_col = coordinate_to_tuple(c_attr)
+                    else:
+                        r_num, cur_col = cur_row, cur_col + 1
+                    value = cell.findtext(_MAIN + "v")
+                    kind = cell.get("t", "n")
+                    if kind == "inlineStr":
+                        value = _text(cell.find(_MAIN + "is"))
+                    elif kind == "s" and value:
+                        if self.strings is None:
+                            if self.strings_path and self.strings_path in self.parts:
+                                self.strings = [
+                                    _text(si) for si in _read(self.parts[self.strings_path]).iter(_MAIN + "si")
+                                ]
+                            else:
+                                self.strings = []
+                        try:
+                            idx = int(value)
+                            value = self.strings[idx] if 0 <= idx < len(self.strings) else None
+                        except ValueError:
+                            value = None
+                    elif not value and kind != "str" and cell.find(_MAIN + "f") is not None:
+                        kind = "uncached"
+                    if value is not None or kind == "uncached":
+                        result[(r_num, cur_col)] = (kind, value)
             self.cells[sheet] = result
         return self.cells[sheet]
 

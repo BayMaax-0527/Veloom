@@ -472,6 +472,14 @@ def _refresh_references(document, references):
     return refreshed, unresolved
 
 
+def _iter_paragraph_own(node):
+    for child in node:
+        if child.tag in (qn("w:p"), qn("w:txbxContent")):
+            continue
+        yield child
+        yield from _iter_paragraph_own(child)
+
+
 def update_docx_content(document, replacements, *, tables=None, references=None):
     """Edit an open python-docx document, retaining styles and live fields.
     replacements maps literal old text to new text across styled runs in body,
@@ -486,7 +494,7 @@ def update_docx_content(document, replacements, *, tables=None, references=None)
         for story in _stories(document):
             for p in story.iter(qn("w:p")):
                 nodes = []
-                for item in p.iter():
+                for item in _iter_paragraph_own(p):
                     if item.tag == qn("w:t"):
                         nodes.append(item)
                     elif item.tag in (qn("w:br"), qn("w:tab"), qn("w:fldChar"), qn("w:instrText")):

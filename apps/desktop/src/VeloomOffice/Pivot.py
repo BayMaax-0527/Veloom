@@ -277,8 +277,23 @@ def _update(parts, replacements, template_name, output_name, series_scopes=None)
             sheets[title] = Sheet(tabs[title].get("name"), parse(parts[paths[title]]), shared, retired, epoch)
         return sheets[title]
 
+    sheet_tables = {}
+    for title, tab in tabs.items():
+        path = links[tab.get(RID)]
+        entries = []
+        for tbl_path in targets(parts, path, "table").values():
+            tbl_root = parse(parts[tbl_path])
+            if tbl_root.get("ref"):
+                entries.append((
+                    range_boundaries(tbl_root.get("ref")),
+                    int(tbl_root.get("totalsRowCount", "0")),
+                ))
+        if entries:
+            sheet_tables[title] = entries
+
     for name, replacement in replacements.items():
-        edit(name.casefold()).replace(replacement)
+        key_name = name.casefold()
+        edit(key_name).replace(replacement, tables=sheet_tables.get(key_name, ()))
     tables, names, pivots = {}, defined_ranges(book), {}
     charts = {}
     for title, tab in tabs.items():

@@ -413,7 +413,9 @@ def _move_rows(ws, shift):
     for area in merges:
         ref = shift.ref(area.coord, extend=False)
         if ref:
-            ws.merge_cells(ref)
+            lo_col, lo_row, hi_col, hi_row = range_boundaries(ref)
+            if (lo_col, lo_row) != (hi_col, hi_row):
+                ws.merge_cells(ref)
         if area.min_row == area.max_row and shift.start_row <= area.min_row <= shift.end:
             template_merges.setdefault(area.min_row, []).append(area)
     for r in range(shift.end + 1, shift.last + 1):

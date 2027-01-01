@@ -3,7 +3,12 @@ import { relative } from "node:path";
 import type { PdfWorkbenchEditInput, PdfWorkbenchEditResult } from "@veloom/shared";
 import { isDetachedWorkbenchWindowId } from "@veloom/shared/WorkbenchWindowTypes.js";
 import { PDFDocument } from "pdf-lib";
-import { capturePreEditSnapshot, computeBufferSha256, restorePreEditSnapshot } from "./FileSnapshotStore.js";
+import {
+  capturePreEditSnapshot,
+  computeBufferSha256,
+  computeFileRevisionSha256,
+  restorePreEditSnapshot,
+} from "./FileSnapshotStore.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { markAppWritten } from "./MainRuntimeWorkspace.js";
 import { resolveAuthorizedOfficePath } from "./OfficeDocumentPaths.js";
@@ -180,6 +185,10 @@ export function registerPdfWorkbenchIpc(
       }
       return { ...res, canUndo: peekPdfCanUndo(safeSource, res.revision) };
     }
-    return { ...res, canUndo: peekPdfCanUndo(safeSource, res.revision) };
+    const sourceRevision =
+      res.savedPath === safeSource && res.revision
+        ? res.revision
+        : ((await computeFileRevisionSha256(safeSource)) ?? undefined);
+    return { ...res, canUndo: peekPdfCanUndo(safeSource, sourceRevision) };
   });
 }

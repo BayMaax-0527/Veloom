@@ -425,33 +425,41 @@ export async function insertRows(
   book.changed(sheet.path);
 }
 
-function adjustPrintRanges(definition: Element, target: string, change: StructureChange): void {
+function adjustPrintRanges(
+  definition: Element,
+  ownerSheet: string,
+  target: string,
+  change: StructureChange
+): void {
   // ExcelJS treats these two built-in names as worksheet page setup.
   // The list can quote worksheet names that themselves contain commas or apostrophes.
   const input = definition.textContent ?? "";
   const token =
-    /(?:'((?:[^']|'')+)'|([^!,]+))!(\$?(?:[A-Z]+\$?\d+|[A-Z]+|\d+))(?::(\$?(?:[A-Z]+\$?\d+|[A-Z]+|\d+)))?(?=,|$)/giy;
+    /(?:(?:'((?:[^']|'')+)'|([^!,]+))!)?(\$?(?:[A-Z]+\$?\d+|[A-Z]+|\d+))(?::(\$?(?:[A-Z]+\$?\d+|[A-Z]+|\d+)))?(?=,|$)/giy;
   const output: string[] = [];
   for (let pos = 0; pos < input.length; ) {
     token.lastIndex = pos;
     const range = token.exec(input);
     if (!range) throw new Error("工作簿含无法安全调整的打印区域");
     pos = token.lastIndex + 1;
-    const sheet = range[1]?.replaceAll("''", "'") ?? range[2];
-    if (sheet.toLowerCase() !== target.toLowerCase()) {
+    const explicitSheet = range[1]?.replaceAll("''", "'") ?? range[2];
+    const sheet = explicitSheet ?? ownerSheet;
+    if (!sheet || sheet.toLowerCase() !== target.toLowerCase()) {
       output.push(range[0]);
       continue;
     }
-    const bang = range[0].lastIndexOf("!") + 1;
+    const bang = explicitSheet ? range[0].lastIndexOf("!") + 1 : 0;
     const coordinates = range[0].slice(bang);
     if ("newName" in change) {
-      output.push("'" + change.newName.replaceAll("'", "''") + "'!" + coordinates);
+      output.push(
+        explicitSheet ? "'" + change.newName.replaceAll("'", "''") + "'!" + coordinates : coordinates
+      );
       continue;
     }
     if ("deleteSheet" in change) {
       continue;
     }
-    const prefix = range[0].slice(0, bang);
+    const prefix = explicitSheet ? range[0].slice(0, bang) : "";
     if ("insertBeforeCol" in change || "startCol" in change) {
       if (/^\$?\d+$/.test(range[3])) {
         output.push(range[0]);
@@ -562,21 +570,46 @@ export async function updateStructuralFormulas(
   change: StructureChange
 ): Promise<void> {
   const workbook = await book.xml(book.path);
+  const allSheets = elements(workbook, "sheet");
   const BUILTIN_RANGE_NAMES = new Set(["_xlnm.Print_Area", "_xlnm.Print_Titles", "_xlnm._FilterDatabase"]);
   for (const definition of elements(workbook, "definedName")) {
     const name = definition.getAttribute("name") ?? "";
+    const localAttr = definition.getAttribute("localSheetId");
+    const localIdx = localAttr !== null && localAttr !== "" ? Number(localAttr) : -1;
+    const ownerName =
+      Number.isInteger(localIdx) && localIdx >= 0 ? (allSheets[localIdx]?.getAttribute("name") ?? "") : "";
+    if ("deleteSheet" in change && ownerName && ownerName.toLowerCase() === target.name.toLowerCase()) {
+      continue;
+    }
     if (BUILTIN_RANGE_NAMES.has(name)) {
-      adjustPrintRanges(definition, target.name, change);
+      const beforeText = definition.textContent;
+      adjustPrintRanges(definition, ownerName, target.name, change);
+      if (definition.textContent !== beforeText || !definition.parentNode) book.changed(book.path);
       continue;
     }
     const raw = (definition.textContent ?? "").trim();
-    if (!raw || !raw.includes("!")) continue;
-    // Skip named ranges that clearly do not touch the target sheet.
+    if (!raw) continue;
     const lowered = raw.toLowerCase();
     const targetLower = target.name.toLowerCase();
     const quotedTarget = ("'" + target.name.replaceAll("'", "''") + "'!").toLowerCase();
-    if (!lowered.includes(targetLower + "!") && !lowered.includes(quotedTarget)) continue;
-    throw new Error(`工作簿含引用「${target.name}」的命名区域「${name || "未命名"}」，无法安全调整结构引用`);
+    const touchesTarget =
+      (Boolean(ownerName) && ownerName.toLowerCase() === targetLower && !raw.includes("!")) ||
+      lowered.includes(targetLower + "!") ||
+      lowered.includes(quotedTarget);
+    if (!touchesTarget) continue;
+    try {
+      const body = raw.startsWith("=") ? raw.slice(1) : raw;
+      const rewritten = rewriteFormulaReferences(body, ownerName, target.name, change);
+      const nextRaw = raw.startsWith("=") ? `=${rewritten}` : rewritten;
+      if (nextRaw !== raw) {
+        definition.textContent = nextRaw;
+        book.changed(book.path);
+      }
+    } catch {
+      throw new Error(
+        `工作簿含引用「${target.name}」的命名区域「${name || "未命名"}」，无法安全调整结构引用`
+      );
+    }
   }
   for (const sheet of book.sheets) {
     if ("deleteSheet" in change && sheet === target) continue;
