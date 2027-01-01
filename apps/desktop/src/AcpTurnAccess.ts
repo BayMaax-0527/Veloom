@@ -13,5 +13,7 @@ export async function writeAcpTurnAccess(entry: LiveSessionEntry): Promise<void>
     scopes: Object.fromEntries(entry.activeDocumentScopes ?? []),
     privacyShield: shieldActive,
     blockRawCloudImages: Boolean(entry.activeBlockRawCloudImages || shieldActive),
+    planMode: Boolean(entry.activePlanMode),
+    readOnly: Boolean(entry.activeTaskAccess?.readOnly),
   });
 }

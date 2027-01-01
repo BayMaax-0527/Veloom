@@ -564,6 +564,11 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
                 attemptMutated = true;
                 baseCallbacks.onToolCall?.(info);
               },
+              onWebGrounding: (g) => {
+                attemptMutated = true;
+                accSearchCount += Math.max(0, g.searchCount);
+                baseCallbacks.onWebGrounding?.(g);
+              },
               onUsageProgress: baseCallbacks.onUsage,
               onUsage: (u) => {
                 baseCallbacks.onUsage?.(u);

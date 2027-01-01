@@ -61,21 +61,30 @@ export const HOST_WORKSPACE_READ_TOOL_NAMES = [
   "veloom_mail_read",
   "veloom_calendar_list_sources",
   "veloom_calendar_list_events",
+  "veloom_todo_write",
   "veloom_ask_user",
   "veloom_exit_plan_mode",
   "veloom_get_goal",
   "veloom_job_list",
   "veloom_job_output",
+  "veloom_browser_snapshot",
+  "veloom_browser_extract",
+  "veloom_browser_screenshot",
 ] as const;
 export const HOST_WORKSPACE_WRITE_TOOL_NAMES = [
   "veloom_edit_pdf",
   "veloom_document_convert",
   "veloom_document_recalculate",
   "veloom_present_files",
+  "veloom_create_goal",
   "veloom_update_goal",
   "veloom_run_python",
   "veloom_job_kill",
   "veloom_save_personal_skill",
+  "veloom_browser_navigate",
+  "veloom_browser_act",
+  "veloom_browser_scroll_wait",
+  "veloom_browser_request_human",
 ] as const;
 export const HOST_WORKSPACE_LOOMI_TOOL_NAMES = ["veloom_present", "veloom_loomi_settings"] as const;
 export const HOST_WORKSPACE_TOOL_NAMES = [

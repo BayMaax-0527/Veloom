@@ -61,7 +61,7 @@ export function resolveAcpWorkspaceHostTools(isLoomiAcp: boolean): {
   if (isLoomiAcp) {
     return {
       hostTools:
-        "skill,pdf_read,pdf_edit,loomi_present,loomi_settings,skill_save,python,jobs,document_render,office_convert,git_inspect,audio_transcribe,mail_calendar,ask_user,goal,project_glob",
+        "skill,pdf_read,pdf_edit,loomi_present,loomi_settings,skill_save,python,jobs,document_render,office_convert,git_inspect,audio_transcribe,mail_calendar,ask_user,goal,project_glob,browser",
       boundWorkspaceTools: [
         ...OFFICE_TOOL_NAMES,
         ...loomTools.map((tool) => tool.name),
@@ -212,7 +212,10 @@ export async function openAcpWorkspaceBridge(
   const approval = await openOfficeWriteApproval(
     async (target, disconnected, summary) => {
       const eventSessionId = entry.activeEventSessionId ?? sessionId;
-      if (!isLoomiSessionId(eventSessionId) && rt.sessionWorkflows?.getPlanMode(eventSessionId)) {
+      if (
+        entry.activeTaskAccess?.readOnly ||
+        (!isLoomiSessionId(eventSessionId) && rt.sessionWorkflows?.getPlanMode(eventSessionId))
+      ) {
         return false;
       }
       const turn = rt.activeTurns.get(eventSessionId) ?? rt.activeTurns.get(sessionId);
@@ -251,11 +254,13 @@ export async function openAcpWorkspaceBridge(
         throw new Error("当前会话不可用");
       if (
         name === "veloom_loom_watch" &&
-        !isLoomiSessionId(eventSessionId) &&
-        !isLoomiSessionId(sessionId) &&
-        (rt.sessionWorkflows?.getPlanMode(eventSessionId) || rt.sessionWorkflows?.getPlanMode(sessionId))
+        (entry.activeTaskAccess?.readOnly ||
+          (!isLoomiSessionId(eventSessionId) &&
+            !isLoomiSessionId(sessionId) &&
+            (rt.sessionWorkflows?.getPlanMode(eventSessionId) ||
+              rt.sessionWorkflows?.getPlanMode(sessionId))))
       ) {
-        throw new Error("计划模式下禁止创建或修改脉络关注（veloom_loom_watch），请先退出计划模式。");
+        throw new Error("计划模式或只读模式下禁止创建或修改脉络关注（veloom_loom_watch）。");
       }
       const activeShield = getAcpPiiUnmasker(entry)?.shield;
       const cleanQuery = activeShield ? activeShield.unmask(query) : query;
@@ -274,8 +279,8 @@ export async function openAcpWorkspaceBridge(
           if (!entry.inTurn || !turn || turn.signal.aborted || reqSignal.aborted) {
             return { isError: true, outputText: "当前会话不可用或已停止" };
           }
-          if (rt.sessionWorkflows?.getPlanMode(eventSessionId)) {
-            return { isError: true, outputText: "计划模式下禁止修改 Office 文档，请先退出计划模式。" };
+          if (entry.activeTaskAccess?.readOnly || rt.sessionWorkflows?.getPlanMode(eventSessionId)) {
+            return { isError: true, outputText: "计划模式或只读模式下禁止修改 Office 文档。" };
           }
           const activeShield = getAcpPiiUnmasker(entry)?.shield;
           const cleanReq = activeShield
@@ -634,8 +639,11 @@ export function createAcpFsBroker(input: {
       const eventSessionId = entry.activeEventSessionId ?? sessionId;
       const ensureCurrent = bindTurn(eventSessionId, signal);
       ensureCurrent();
-      if (!isLoomiSessionId(eventSessionId) && rt.sessionWorkflows?.getPlanMode(eventSessionId)) {
-        throw new Error("计划模式下禁止写入文件");
+      if (
+        entry.activeTaskAccess?.readOnly ||
+        (!isLoomiSessionId(eventSessionId) && rt.sessionWorkflows?.getPlanMode(eventSessionId))
+      ) {
+        throw new Error("计划模式或只读模式下禁止写入文件");
       }
       const policy = await rt.configStore.getPermissionPolicy();
       const hardDeny = evaluateVeloomHardDeny({

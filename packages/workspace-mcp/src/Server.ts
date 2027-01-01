@@ -73,6 +73,8 @@ const liveGrantSchema = z.object({
   documentScratchDir: z.string().min(1).optional(),
   privacyShield: z.boolean().optional(),
   blockRawCloudImages: z.boolean().optional(),
+  planMode: z.boolean().optional(),
+  readOnly: z.boolean().optional(),
   paths: z.array(z.string().min(1)),
   scopes: z
     .record(
@@ -258,6 +260,9 @@ if (projectRoot && (draftsDir || stateFile)) {
     async (rawInput, extra) => {
       await assertNoBranchRestriction();
       const grant = await readLiveAuthorizedChatPaths().catch(() => undefined);
+      if (grant?.planMode || grant?.readOnly) {
+        throw new Error("计划模式或只读访问策略下禁止提交修订草稿，请先退出计划模式或切换写权限。");
+      }
       const { targetId, replacement, filePath, originalText, rationale } = await unmaskWorkspaceInputAsync(
         "veloom_propose_edit",
         rawInput,
@@ -333,6 +338,9 @@ if (projectRoot && (draftsDir || stateFile)) {
     async (rawInput, extra) => {
       await assertNoBranchRestriction();
       const grant = await readLiveAuthorizedChatPaths().catch(() => undefined);
+      if (grant?.planMode || grant?.readOnly) {
+        throw new Error("计划模式或只读访问策略下禁止提交思维导图修订草稿，请先退出计划模式或切换写权限。");
+      }
       const { filePath, rationale, ops } = await unmaskWorkspaceInputAsync(
         "veloom_propose_mindmap_edit",
         rawInput,

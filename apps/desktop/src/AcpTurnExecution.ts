@@ -137,6 +137,10 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
       undefined,
       effectiveAcpOverride
     );
+    entry.activeTaskAccess = access;
+    entry.activePlanMode =
+      !isLoomiSessionId(sessionId) &&
+      Boolean(access?.readOnly || rt.sessionWorkflows?.getPlanMode(sessionId));
     const verifyAcp = destination?.bindAcp(entry);
     signal.throwIfAborted();
     if (handoff.notice && handoff.restrictsHistory) {
@@ -383,6 +387,8 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
     if (entry) {
       entry.activeSteerHandler = undefined;
       entry.activeCheckpointRecorder = undefined;
+      entry.activeTaskAccess = undefined;
+      entry.activePlanMode = undefined;
     }
   }
 }

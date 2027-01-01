@@ -85,18 +85,39 @@ export type ResolvedCompactionTarget =
 
 export function resolveExplicitSummaryApiTarget(
   rt: MainRuntime,
-  profiles: readonly ApiProviderProfile[]
+  profiles: readonly ApiProviderProfile[],
+  primaryProfile?: ApiProviderProfile | null
 ): { providerId: ProviderId; profile: ApiProviderProfile; modelId: string } | null {
   const sid = rt.cachedPreferences.summaryProviderId;
-  if (!sid || !isApiProviderId(sid)) return null;
-  const profileId = extractApiProfileId(sid);
-  const profile = profiles.find(
-    (p) => p.id === profileId && p.enabled && !p.credentialsUnavailable && p.baseUrl.trim().length > 0
+  if (sid && isApiProviderId(sid)) {
+    const profileId = extractApiProfileId(sid);
+    const profile = profiles.find(
+      (p) => p.id === profileId && p.enabled && !p.credentialsUnavailable && p.baseUrl.trim().length > 0
+    );
+    if (!profile) return null;
+    const modelId = rt.cachedPreferences.summaryModelId || profile.defaultModel || profile.models[0];
+    if (!modelId) return null;
+    return { providerId: sid, profile, modelId };
+  }
+  const lightProfileId = rt.cachedPreferences.modelRouting?.lightProfileId?.trim();
+  if (!lightProfileId) return null;
+  const lightProfile = profiles.find(
+    (p) => p.id === lightProfileId && p.enabled && !p.credentialsUnavailable && p.baseUrl.trim().length > 0
   );
-  if (!profile) return null;
-  const modelId = rt.cachedPreferences.summaryModelId || profile.defaultModel || profile.models[0];
-  if (!modelId) return null;
-  return { providerId: sid, profile, modelId };
+  if (!lightProfile) return null;
+  if (
+    primaryProfile &&
+    isLocalOnlyModelEndpoint(primaryProfile.baseUrl) &&
+    !isLocalOnlyModelEndpoint(lightProfile.baseUrl)
+  ) {
+    return null;
+  }
+  const lightModelId =
+    rt.cachedPreferences.modelRouting?.lightModelId?.trim() ||
+    lightProfile.defaultModel ||
+    lightProfile.models[0];
+  if (!lightModelId) return null;
+  return { providerId: `api:${lightProfile.id}`, profile: lightProfile, modelId: lightModelId };
 }
 
 export function confirmedRecipientProfile(
@@ -185,12 +206,12 @@ export function resolveCompactionTarget(params: {
     }
   }
 
-  // Dedicated Summary Model in Settings:
-  // - For verified API sessions, honor a lighter summaryModelId on the same provider OR an explicit,
-  //   enabled, credential-available alternate API summary provider configured by the user (never
+  // Dedicated Summary Model or Light Model Routing in Settings:
+  // - For verified API sessions, honor a lighter summaryModelId/lightModelId on the same provider OR an explicit,
+  //   enabled, credential-available alternate API summary/light provider configured by the user (never
   //   sending local_only material to a cloud alternate provider).
-  // - For verified ACP sessions, honor an explicit configured API summary provider if set.
-  if (prefs.summaryProviderId) {
+  // - For verified ACP sessions, honor an explicit configured API summary/light provider if set.
+  if (prefs.summaryProviderId || prefs.modelRouting?.lightProfileId?.trim()) {
     if (!cli && prefs.summaryProviderId === session.providerId && currentProfile) {
       const summaryModelId =
         prefs.summaryModelId || session.modelId || currentProfile.defaultModel || currentProfile.models[0];
@@ -205,20 +226,22 @@ export function resolveCompactionTarget(params: {
         maskPii: Boolean(privacyEnabled && privacyEval.isPrivate && !isLocal),
       };
     }
-    const explicit = resolveExplicitSummaryApiTarget(rt, profiles);
-    if (!explicit) return null;
-    const isLocal = isLocalOnlyModelEndpoint(explicit.profile.baseUrl);
-    if (hasLocalOnlyMaterial && !isLocal) {
-      return { kind: "extractive_only" };
+    const explicit = resolveExplicitSummaryApiTarget(rt, profiles, currentProfile);
+    if (explicit) {
+      const isLocal = isLocalOnlyModelEndpoint(explicit.profile.baseUrl);
+      if (hasLocalOnlyMaterial && !isLocal) {
+        return { kind: "extractive_only" };
+      }
+      return {
+        kind: "api",
+        providerId: explicit.providerId,
+        profile: explicit.profile,
+        modelId: explicit.modelId,
+        explicitConfigured: true,
+        maskPii: Boolean(privacyEnabled && privacyEval.isPrivate && !isLocal),
+      };
     }
-    return {
-      kind: "api",
-      providerId: explicit.providerId,
-      profile: explicit.profile,
-      modelId: explicit.modelId,
-      explicitConfigured: true,
-      maskPii: Boolean(privacyEnabled && privacyEval.isPrivate && !isLocal),
-    };
+    if (prefs.summaryProviderId) return null;
   }
 
   // Default "Follow Chat Model": keep strict same-recipient verification.

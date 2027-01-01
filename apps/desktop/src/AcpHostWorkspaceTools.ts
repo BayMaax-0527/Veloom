@@ -7,6 +7,7 @@ import type { HostWorkspaceToolHandler } from "@veloom/workspace-mcp/OfficeWrite
 import { writeAcpTurnAccess } from "./AcpTurnAccess.js";
 import { executeAgentWorkflowTool, PRESENT_FILES_TOOL_NAME } from "./AgentWorkflowTools.js";
 import { executeAudioTranscribeTool } from "./AudioTranscribeTool.js";
+import { executeBrowserBridgeTool } from "./BrowserBridgeTools.js";
 import { requestDirectPermission } from "./DirectPermission.js";
 import { recordDynamicEgressRead, unmaskToolArgsDeep } from "./EgressLedgerService.js";
 import { executeBoundGoalTool, GET_GOAL_TOOL_NAME, UPDATE_GOAL_TOOL_NAME } from "./GoalTools.js";
@@ -123,19 +124,55 @@ export function createAcpHostWorkspaceToolHandler(
       isLoomiSessionId(sessionId) ||
       isLoomiSessionId(eventSessionId) ||
       project.id.startsWith("loomi:");
-    const isPlanMode = !isLoomi && Boolean(rt.sessionWorkflows?.getPlanMode(eventSessionId));
+    const taskAccess = entry.activeTaskAccess;
+    const isHardReadOnly = Boolean(taskAccess?.readOnly);
+    const isPlanMode =
+      isHardReadOnly || (!isLoomi && Boolean(rt.sessionWorkflows?.getPlanMode(eventSessionId)));
     const branchRestricted = Array.from(entry.activeDocumentScopes?.values() ?? []).some(
       (scope) => (scope.allowedNodeIds?.length ?? 0) > 0
     );
     const approvalCacheKey = eventSessionId.startsWith("loomi:") ? eventSessionId : sessionId;
+    const requireProjectReadApproval = async (
+      policy: { autoApproveProjectReads: boolean },
+      title: string,
+      summary: string,
+      permKey: string
+    ): Promise<boolean> => {
+      if (policy.autoApproveProjectReads !== false) return true;
+      const granted = await requestDirectPermission(
+        rt,
+        eventSessionId,
+        applyTaintGateToPermission(entry.turnTaintGuard, name, {
+          kind: "read",
+          title,
+          summary,
+          permKey,
+          isReadOnly: true,
+        }),
+        signal,
+        approvalCacheKey
+      );
+      return Boolean(granted && entry.inTurn && !signal.aborted);
+    };
     return finalize(
       await (async () => {
         if (name === "glob_project_files") {
           if (branchRestricted) return { isError: true, outputText: "本轮仅授权导图选区，无法浏览项目。" };
+          const permissionPolicy = await rt.configStore.getPermissionPolicy();
+          if (
+            !(await requireProjectReadApproval(
+              permissionPolicy,
+              "查找项目文件",
+              JSON.stringify(args).slice(0, 400),
+              `acp_read::glob_project_files::${project.path}`
+            ))
+          ) {
+            return { isError: true, outputText: "查找项目文件未获用户授权" };
+          }
           await entry.foregroundHooks?.verify?.();
           return executeGlobProjectFilesTool(project.path, args, {
             dataDir: rt.dataDir,
-            protectedFilePatterns: (await rt.configStore.getPermissionPolicy()).protectedFilePatterns,
+            protectedFilePatterns: permissionPolicy.protectedFilePatterns,
             signal,
           });
         }
@@ -157,6 +194,16 @@ export function createAcpHostWorkspaceToolHandler(
           if (branchRestricted)
             return { isError: true, outputText: "本轮仅授权导图选区，无法查看 Git 状态。" };
           const permissionPolicy = await rt.configStore.getPermissionPolicy();
+          if (
+            !(await requireProjectReadApproval(
+              permissionPolicy,
+              "查看项目 Git 状态与差异",
+              JSON.stringify(args).slice(0, 400),
+              `acp_read::veloom_git_inspect::${project.path}`
+            ))
+          ) {
+            return { isError: true, outputText: "查看项目 Git 状态未获用户授权" };
+          }
           return executeGitInspectTool(project.path, args, {
             dataDir: rt.dataDir,
             protectedFilePatterns: permissionPolicy.protectedFilePatterns,
@@ -168,6 +215,16 @@ export function createAcpHostWorkspaceToolHandler(
           if (branchRestricted)
             return { isError: true, outputText: "本轮仅授权导图选区，无法转写其他文件。" };
           const permissionPolicy = await rt.configStore.getPermissionPolicy();
+          if (
+            !(await requireProjectReadApproval(
+              permissionPolicy,
+              "转写音视频文件",
+              typeof args.path === "string" ? args.path : JSON.stringify(args).slice(0, 400),
+              `acp_read::veloom_transcribe_audio::${String(args.path ?? "")}`
+            ))
+          ) {
+            return { isError: true, outputText: "转写音视频文件未获用户授权" };
+          }
           const readOnlyMountDirs =
             normalizeMountTable(
               rt.cachedPreferences.projectReadOnlyMounts,
@@ -180,7 +237,7 @@ export function createAcpHostWorkspaceToolHandler(
             readOnlyMountDirs,
             permissionPolicy,
             signal,
-            offlineOnly: await resolveLocalOnlyTurn(),
+            offlineOnly: Boolean(taskAccess?.noNetwork) || (await resolveLocalOnlyTurn()),
             transcribeAudioFile: (filePath, opts) => rt.speechService.transcribeAudioFile(filePath, opts),
           });
         }
@@ -194,10 +251,10 @@ export function createAcpHostWorkspaceToolHandler(
         ) {
           if (branchRestricted)
             return { isError: true, outputText: "本轮仅授权导图选区，无法查询外部来源。" };
-          if (await resolveLocalOnlyTurn()) {
+          if (taskAccess?.noNetwork || taskAccess?.noExtensions || (await resolveLocalOnlyTurn())) {
             return {
               isError: true,
-              outputText: "当前会话处于隐私受限（仅本地处理）状态，禁止查询联网邮件或日历连接器。",
+              outputText: "当前会话处于离线、禁用扩展或仅本地处理状态，禁止查询联网邮件或日历连接器。",
             };
           }
           const isReadDataCall =
@@ -304,7 +361,10 @@ export function createAcpHostWorkspaceToolHandler(
           if (
             (isLoomi && !replica && name !== "veloom_save_personal_skill") ||
             branchRestricted ||
-            (isPlanMode && !isPlanSafeJobRead)
+            (isPlanMode && !isPlanSafeJobRead) ||
+            (name === "veloom_save_personal_skill" && taskAccess?.noExtensions) ||
+            ((name === "veloom_run_python" || name === "veloom_job_kill") &&
+              (taskAccess?.noCommands || taskAccess?.noDesktop))
           )
             return { isError: true, outputText: "当前受限会话不可执行该工具。" };
           const localOnly = await resolveLocalOnlyTurn();
@@ -366,7 +426,7 @@ export function createAcpHostWorkspaceToolHandler(
             {
               projectRoot: project.path,
               dataDir: rt.dataDir,
-              localOnly,
+              localOnly: Boolean(taskAccess?.noNetwork) || localOnly,
               isCuaKillSwitchTripped: () =>
                 Boolean(
                   rt.cuaKillSwitchTrippedSessions?.has(eventSessionId) ||
@@ -407,6 +467,9 @@ export function createAcpHostWorkspaceToolHandler(
           );
         }
         if (name === "veloom_read_skill") {
+          if (taskAccess?.noExtensions) {
+            return { isError: true, outputText: "当前会话已禁用扩展与技能读取。" };
+          }
           const skillName = typeof args.name === "string" ? args.name.trim() : "";
           if (!skillName) {
             return { isError: true, outputText: "veloom_read_skill 需要提供技能名称 name" };
@@ -417,7 +480,7 @@ export function createAcpHostWorkspaceToolHandler(
                 ? entry.activeTurnSkills
                 : (
                     await loadSkillContext(rt.configStore, project.path, "", {
-                      allowCommands: true,
+                      allowCommands: !taskAccess?.noCommands,
                       providerId: entry.providerId,
                       native: true,
                       hasReadSkillTool: true,
@@ -461,6 +524,9 @@ export function createAcpHostWorkspaceToolHandler(
         }
 
         if (name === "veloom_loomi_settings") {
+          if (isHardReadOnly) {
+            return { isError: true, outputText: "当前回合受只读访问策略限制，禁止修改设置。" };
+          }
           if (!isLoomi || !entry.foregroundHooks?.settings) {
             return {
               isError: true,
@@ -511,6 +577,16 @@ export function createAcpHostWorkspaceToolHandler(
 
           const authorizedLocalPaths = entry.activeReplication?.paths ?? entry.activeAuthorizedPaths;
           if (name === "veloom_document_render") {
+            if (
+              !(await requireProjectReadApproval(
+                permissionPolicy,
+                "查看文档快照",
+                typeof args.path === "string" ? args.path : JSON.stringify(args).slice(0, 400),
+                `acp_read::veloom_document_render::${String(args.path ?? "")}`
+              ))
+            ) {
+              return { isError: true, outputText: "查看文档快照未获用户授权" };
+            }
             await entry.foregroundHooks?.verify?.();
             const replica = entry.activeReplication;
             const lease = replica
@@ -616,6 +692,21 @@ export function createAcpHostWorkspaceToolHandler(
           return { outputText: res.outputText, isError: res.isError };
         }
 
+        if (name === "veloom_todo_write") {
+          if (isHardReadOnly) {
+            return { isError: true, outputText: "当前回合受只读访问策略限制，禁止修改待办清单。" };
+          }
+          if (isLoomi || !rt.sessionWorkflows) {
+            return { isError: true, outputText: "当前会话未启用会话待办工具" };
+          }
+          return executeAgentWorkflowTool(
+            "veloom_todo_write",
+            args,
+            { sessionId: eventSessionId, manager: rt.sessionWorkflows },
+            { projectRoot: project.path, signal }
+          );
+        }
+
         if (name === "veloom_ask_user") {
           if (!rt.sessionWorkflows || (isLoomi && !entry.activeReplication))
             return { isError: true, outputText: "当前会话未启用问答工具" };
@@ -628,6 +719,12 @@ export function createAcpHostWorkspaceToolHandler(
         }
 
         if (name === "veloom_exit_plan_mode") {
+          if (isHardReadOnly) {
+            return {
+              isError: true,
+              outputText: "当前回合受只读访问策略限制，禁止通过 veloom_exit_plan_mode 解除只读状态。",
+            };
+          }
           if (isLoomi || !rt.sessionWorkflows) {
             return { isError: true, outputText: "当前会话未启用计划审批退出工具" };
           }
@@ -638,6 +735,8 @@ export function createAcpHostWorkspaceToolHandler(
             { projectRoot: project.path, signal }
           );
           if (!res.isError && !rt.sessionWorkflows.getPlanMode(eventSessionId)) {
+            entry.activePlanMode = false;
+            await writeAcpTurnAccess(entry).catch(() => {});
             await syncLiveAcpSessionForPlanMode(rt, eventSessionId, false);
           }
           return { outputText: res.outputText, isError: res.isError };
@@ -670,15 +769,15 @@ export function createAcpHostWorkspaceToolHandler(
           return { outputText: res.outputText, isError: res.isError };
         }
 
-        if (name === GET_GOAL_TOOL_NAME || name === UPDATE_GOAL_TOOL_NAME) {
+        if (name === GET_GOAL_TOOL_NAME || name === "veloom_create_goal" || name === UPDATE_GOAL_TOOL_NAME) {
           if ((isLoomi && !entry.activeReplication) || !rt.goalDriver) {
             return { isError: true, outputText: "当前会话未启用持续目标工具" };
           }
-          if (name === UPDATE_GOAL_TOOL_NAME && isPlanMode) {
+          if ((name === "veloom_create_goal" || name === UPDATE_GOAL_TOOL_NAME) && isPlanMode) {
             return {
               isError: true,
               outputText:
-                "Plan mode is active (read-only research). Approve the plan before updating goal state.",
+                "Plan mode is active (read-only research). Approve the plan before creating or updating goal state.",
             };
           }
           const res = await executeBoundGoalTool(name, args, {
@@ -698,6 +797,60 @@ export function createAcpHostWorkspaceToolHandler(
             }
           }
           return { outputText: res.outputText, isError: res.isError };
+        }
+
+        if (
+          name === "veloom_browser_navigate" ||
+          name === "veloom_browser_snapshot" ||
+          name === "veloom_browser_act" ||
+          name === "veloom_browser_scroll_wait" ||
+          name === "veloom_browser_extract" ||
+          name === "veloom_browser_screenshot" ||
+          name === "veloom_browser_request_human"
+        ) {
+          if (!rt.browserBridge) {
+            return { isError: true, outputText: "当前会话未挂载右栏内置浏览器控制器。" };
+          }
+          if (
+            isHardReadOnly ||
+            taskAccess?.noCommands ||
+            taskAccess?.noNetwork ||
+            (await resolveLocalOnlyTurn())
+          ) {
+            return {
+              isError: true,
+              outputText: "当前会话处于只读、禁用命令、离线或仅本地隐私模式，禁止操控内置浏览器。",
+            };
+          }
+          const isBrowserReadOnly =
+            name === "veloom_browser_snapshot" ||
+            name === "veloom_browser_extract" ||
+            name === "veloom_browser_screenshot";
+          if (isPlanMode && !isBrowserReadOnly) {
+            return {
+              isError: true,
+              outputText:
+                "Plan mode is active (read-only research). Only browser snapshot, extract, and screenshot are allowed before plan approval.",
+            };
+          }
+          await entry.foregroundHooks?.verify?.();
+          return executeBrowserBridgeTool(name, args, {
+            sessionId: eventSessionId,
+            projectRoot: project.path,
+            bridge: rt.browserBridge,
+            signal,
+            permit: async (permission) => {
+              const granted = await requestDirectPermission(
+                rt,
+                eventSessionId,
+                applyTaintGateToPermission(entry.turnTaintGuard, name, permission),
+                signal,
+                approvalCacheKey
+              );
+              return Boolean(granted && entry.inTurn && !signal.aborted);
+            },
+            denied: () => ({ isError: true, outputText: "操作未获用户授权" }),
+          });
         }
 
         return { isError: true, outputText: `未知工作台宿主工具：${name}` };

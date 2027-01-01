@@ -700,6 +700,7 @@ async function executeLoomiRound(
             verify,
           });
           entry.activeEventSessionId = sessionId;
+          entry.activeTaskAccess = r.access;
           await verify();
           activeMarkExternalTainted = (source: string) => {
             entry?.turnTaintGuard?.markTainted(source);
@@ -786,6 +787,7 @@ async function executeLoomiRound(
           activeMarkExternalTainted = undefined;
           if (entry) {
             entry.activeEventSessionId = undefined;
+            entry.activeTaskAccess = undefined;
             entry.approvedPermissionKeys.clear();
             entry.foregroundHooks = undefined;
             entry.turnTaintGuard = undefined;

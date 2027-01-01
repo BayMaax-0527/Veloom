@@ -154,6 +154,7 @@ export {
   ToolTimeoutError,
   buildLatestReminder,
   canonicalizeJsonArgs,
+  pauseActiveToolTimeout,
   withToolTimeout,
   type RepeatToolObservation,
   type RepeatToolReminder,

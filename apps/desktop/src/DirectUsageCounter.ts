@@ -204,10 +204,10 @@ export class DirectUsageCounter {
     }
     const searchFee = usage.searchCostAmount;
     if (
+      !recordedUpstreamUsd &&
       typeof searchFee === "number" &&
       Number.isFinite(searchFee) &&
-      searchFee > 0 &&
-      !(recordedUpstreamUsd && cost && Math.abs(cost.amount - searchFee) < 1e-9)
+      searchFee > 0
     ) {
       amounts.USD = Math.round(((amounts.USD ?? 0) + searchFee) * 1_000_000) / 1_000_000;
     }

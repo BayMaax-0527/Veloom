@@ -254,6 +254,7 @@ export const BASE_WORKSPACE_TOOLS: readonly ApiToolDefinition[] = [
   {
     name: "veloom_run_command",
     kind: "execute",
+    timeoutMs: 0,
     description:
       "Run a shell command inside the current project workspace directory (e.g. git, npm, ls, grep, python3). Supports optional `background: true` to start a tracked background job or foreground timeout auto-detach. Requires explicit user permission in interactive chats.",
     inputSchema: {

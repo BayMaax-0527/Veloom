@@ -1,6 +1,7 @@
 import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ApiToolDefinition } from "@veloom/acp-gateway";
+import { DOCUMENT_CONVERT_TARGET_FORMATS } from "@veloom/shared/OfficeEditTypes.js";
 import {
   loadBoundedOfficeZip,
   readBoundedZipText,
@@ -38,18 +39,7 @@ export const RENDERABLE_EXTS = new Set([
 
 export const RECALCULABLE_EXTS = new Set([".xlsx", ".xls", ".ods"]);
 
-export const ALLOWED_CONVERT_FORMATS = new Set([
-  "pdf",
-  "docx",
-  "xlsx",
-  "pptx",
-  "html",
-  "txt",
-  "odt",
-  "ods",
-  "odp",
-  "csv",
-]);
+export const ALLOWED_CONVERT_FORMATS = new Set<string>(DOCUMENT_CONVERT_TARGET_FORMATS);
 
 const MAX_RENDER_PAGES = 8;
 const DEFAULT_RENDER_PAGES = [1, 2, 3, 4];

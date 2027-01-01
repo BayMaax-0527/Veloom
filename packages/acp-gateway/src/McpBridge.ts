@@ -461,31 +461,8 @@ function stableMcpServerTrustIdentity(srv: McpServerConfig) {
   };
 }
 
-export function normalizeMcpInputSchema(schema: unknown): Record<string, unknown> {
-  if (schema && typeof schema === "object" && !Array.isArray(schema)) {
-    const rec = schema as Record<string, unknown>;
-    return {
-      type: typeof rec.type === "string" ? rec.type : "object",
-      properties:
-        rec.properties && typeof rec.properties === "object" && !Array.isArray(rec.properties)
-          ? rec.properties
-          : {},
-      ...(Array.isArray(rec.required) ? { required: rec.required } : {}),
-    };
-  }
-  return { type: "object", properties: {} };
-}
-
-export function inferMcpToolKind(toolName: string, description = ""): ApiToolDefinition["kind"] {
-  const hay = `${toolName} ${description}`.toLowerCase();
-  if (/(?:search|find|query|grep|list|browse)/.test(hay)) return "search";
-  if (/(?:read|get|fetch|view|show|inspect|stat|describe)/.test(hay)) return "read";
-  if (/(?:write|edit|update|create|upsert|delete|remove|patch|save|set|put|post)/.test(hay)) {
-    return "edit";
-  }
-  if (/(?:run|exec|shell|command|bash|terminal|eval)/.test(hay)) return "execute";
-  return "other";
-}
+import { inferMcpToolKind, normalizeMcpInputSchema } from "./McpSchemaNormalizer.js";
+export { inferMcpToolKind, normalizeMcpInputSchema };
 
 function formatMcpContentResult(
   result: unknown,

@@ -110,6 +110,8 @@ export interface LiveSessionEntry {
   activePythonRunId?: string;
   activeDocumentScopes?: ReadonlyMap<string, DocumentScope>;
   activeBlockRawCloudImages?: boolean;
+  activeTaskAccess?: import("@veloom/shared/TaskAccess.js").TaskAccess;
+  activePlanMode?: boolean;
   activeEventSessionId?: string;
   foregroundHooks?: LiveSessionForegroundHooks;
   materialReply?: string;

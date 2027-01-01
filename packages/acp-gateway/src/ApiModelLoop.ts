@@ -61,26 +61,50 @@ function rejectsTools(error: unknown) {
   );
 }
 
-function mergeConsecutiveGeminiUserTurns(wireMessages: readonly Wire[]): Wire[] {
+function toOpenAiContentParts(content: unknown): Wire[] {
+  if (Array.isArray(content)) return content as Wire[];
+  if (typeof content === "string" && content.length > 0) return [{ type: "text", text: content }];
+  return [];
+}
+
+function mergeConsecutiveWireUserTurns(
+  protocol: "openai-compatible" | "gemini",
+  wireMessages: readonly Wire[]
+): Wire[] {
   const merged: Wire[] = [];
   for (const msg of wireMessages) {
     const prev = merged[merged.length - 1];
-    if (
-      prev &&
-      prev.role === "user" &&
-      msg.role === "user" &&
-      Array.isArray(prev.parts) &&
-      Array.isArray(msg.parts)
-    ) {
-      merged[merged.length - 1] = {
-        ...prev,
-        parts: [...(prev.parts as unknown[]), ...(msg.parts as unknown[])],
-      };
-      continue;
+    if (prev && prev.role === "user" && msg.role === "user") {
+      if (protocol === "gemini" && Array.isArray(prev.parts) && Array.isArray(msg.parts)) {
+        merged[merged.length - 1] = {
+          ...prev,
+          parts: [...(prev.parts as unknown[]), ...(msg.parts as unknown[])],
+        };
+        continue;
+      }
+      if (protocol === "openai-compatible") {
+        if (typeof prev.content === "string" && typeof msg.content === "string") {
+          merged[merged.length - 1] = {
+            ...prev,
+            content: [prev.content, msg.content].filter(Boolean).join("\n\n"),
+          };
+        } else {
+          merged[merged.length - 1] = {
+            ...prev,
+            content: [...toOpenAiContentParts(prev.content), ...toOpenAiContentParts(msg.content)],
+          };
+        }
+        continue;
+      }
     }
     merged.push(msg);
   }
   return merged;
+}
+
+function isInternalReaderControlRaw(raw: string): boolean {
+  const trimmed = raw.trim().replace(/^```(?:json)?\s*/i, "");
+  return /^\{\s*"(?:veloomRead|veloomDocument)"\b/.test(trimmed);
 }
 
 function sanitizeTextOnlyAssistant(protocol: "openai-compatible" | "gemini", assistant?: Wire): Wire | null {
@@ -232,7 +256,7 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
   materials.plan(options);
   const history: Array<() => Wire[]> = [];
   const pruneHistoryOldToolOutputs = () => {
-    if (round < 3 || history.length <= 2) return;
+    if (protocol === "gemini" || round < 3 || history.length <= 2) return;
     const contextCharsBudget = Math.min(120_000, Math.floor(resolveModelContextWindow(model) * 3 * 0.6));
     let olderChars = 0;
     const cutoff = history.length - 2;
@@ -422,7 +446,7 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
     }
     pruneHistoryOldToolOutputs();
     for (const block of history) wire.push(...block());
-    const normalizedWire = protocol === "gemini" ? mergeConsecutiveGeminiUserTurns(wire) : wire;
+    const normalizedWire = mergeConsecutiveWireUserTurns(protocol, wire);
     const safeWire = repairDanglingWireToolCalls({
       protocol,
       wireMessages: normalizedWire,
@@ -505,10 +529,11 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
       });
     } catch (error) {
       if (steeredMidStream && !signal?.aborted) {
-        if (raw) callbacks?.onTextDelta?.(raw);
+        const suppressControlRaw = Boolean(raw && isInternalReaderControlRaw(raw));
+        if (raw && !suppressControlRaw) callbacks?.onTextDelta?.(raw);
         options.inbox?.settleClaims();
         unsettledInboxHistoryCount = 0;
-        if (streamedText.trim()) {
+        if (streamedText.trim() && !suppressControlRaw) {
           const partialText = streamedText;
           history.push(() => [chatMessage(protocol, "assistant", { text: partialText, images: [] })]);
         }
@@ -523,7 +548,7 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
       }
       if (signal?.aborted) return { stopReason: "cancelled" };
       if (emitted) {
-        if (raw) callbacks?.onTextDelta?.(raw);
+        if (raw && !isInternalReaderControlRaw(raw)) callbacks?.onTextDelta?.(raw);
         throw error;
       }
       if (
@@ -595,16 +620,17 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
       if (onTurnAbort) signal?.removeEventListener("abort", onTurnAbort);
     }
     if (steeredMidStream && !signal?.aborted) {
-      if (raw) callbacks?.onTextDelta?.(raw);
+      const suppressControlRaw = Boolean(raw && isInternalReaderControlRaw(raw));
+      if (raw && !suppressControlRaw) callbacks?.onTextDelta?.(raw);
       options.inbox?.settleClaims();
       unsettledInboxHistoryCount = 0;
-      if (emitted || streamedText.trim().length > 0) {
+      if ((emitted || streamedText.trim().length > 0) && !suppressControlRaw) {
         materials.accept();
       }
-      if (streamedText.trim()) {
+      if (streamedText.trim() && !suppressControlRaw) {
         const partialText = streamedText;
         history.push(() => [chatMessage(protocol, "assistant", { text: partialText, images: [] })]);
-      } else {
+      } else if (!suppressControlRaw) {
         const assistantRecord = sanitizeTextOnlyAssistant(protocol, step.assistant);
         if (assistantRecord && !step.calls?.length) {
           history.push(() => [assistantRecord]);
@@ -626,12 +652,12 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
     unsettledInboxHistoryCount = 0;
     materials.accept();
     if (incompleteTurnReason(step.stopReason)) {
-      if (raw) callbacks?.onTextDelta?.(raw);
+      if (raw && !isInternalReaderControlRaw(raw)) callbacks?.onTextDelta?.(raw);
       return finish(step.stopReason);
     }
 
     if (step.calls?.length) {
-      if (raw) callbacks?.onTextDelta?.(raw);
+      if (raw && !isInternalReaderControlRaw(raw)) callbacks?.onTextDelta?.(raw);
       if (!native || !canDispatch || !activeExecuteTool || !step.assistant) {
         paused ||= canDispatch ? "模型请求的工具不可用" : "工具轮次已用完";
         return finish(step.stopReason);

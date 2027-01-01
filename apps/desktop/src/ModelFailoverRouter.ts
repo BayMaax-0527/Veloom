@@ -1,5 +1,6 @@
 import { isBlockedApiProfile, isBlockedModelId } from "@veloom/shared/BlockedProviders.js";
 import { apiCredentialIssue } from "@veloom/shared/CoreTypes.js";
+import { modelSupportsVision } from "@veloom/shared/ModelRegistry.js";
 import { isLocalOnlyModelEndpoint } from "@veloom/shared/PrivacyRouting.js";
 import type { ApiProviderProfile, ModelRoutingConfig } from "@veloom/shared/Types.js";
 
@@ -186,4 +187,60 @@ export async function runWithSamePrivacyFailover<T>(
     }
   }
   throw lastError;
+}
+
+export function resolveConfiguredLightModelTarget(params: {
+  primaryProfile?: ApiProviderProfile | null;
+  allProfiles: readonly ApiProviderProfile[];
+  routing?: ModelRoutingConfig | null;
+  requireLocal?: boolean;
+}): FailoverCandidate | null {
+  const lightProfileId = params.routing?.lightProfileId?.trim();
+  if (!lightProfileId) return null;
+  const lightProfile = params.allProfiles.find((p) => p.id === lightProfileId);
+  if (!lightProfile || !lightProfile.enabled || lightProfile.credentialsUnavailable) return null;
+  const lightModelId =
+    params.routing?.lightModelId?.trim() ||
+    lightProfile.defaultModel?.trim() ||
+    (Array.isArray(lightProfile.models) ? lightProfile.models[0]?.trim() : "") ||
+    "";
+  if (!lightModelId || isBlockedApiProfile(lightProfile) || isBlockedModelId(lightModelId)) return null;
+  const tier = classifyProfilePrivacyTier(lightProfile);
+  const mustBeLocal =
+    Boolean(params.requireLocal) ||
+    Boolean(params.primaryProfile && classifyProfilePrivacyTier(params.primaryProfile) === "local");
+  if (mustBeLocal && tier !== "local") return null;
+  if (!hasUsableProfileKey(lightProfile, tier)) return null;
+  return { profile: lightProfile, modelId: lightModelId, tier };
+}
+
+export function resolveConfiguredVisionFallbackTarget(params: {
+  primaryProfile: ApiProviderProfile;
+  primaryModelId?: string | null;
+  allProfiles: readonly ApiProviderProfile[];
+  routing?: ModelRoutingConfig | null;
+  hasImages: boolean;
+}): FailoverCandidate | null {
+  if (!params.hasImages) return null;
+  const primaryModel =
+    params.primaryModelId?.trim() ||
+    params.primaryProfile.defaultModel?.trim() ||
+    (Array.isArray(params.primaryProfile.models) ? params.primaryProfile.models[0]?.trim() : "") ||
+    "";
+  if (modelSupportsVision(primaryModel) !== false) return null;
+  const visionProfileId = params.routing?.visionFallbackProfileId?.trim();
+  if (!visionProfileId) return null;
+  const visionProfile = params.allProfiles.find((p) => p.id === visionProfileId);
+  if (!visionProfile || !visionProfile.enabled || visionProfile.credentialsUnavailable) return null;
+  const visionModelId =
+    params.routing?.visionFallbackModelId?.trim() ||
+    visionProfile.defaultModel?.trim() ||
+    (Array.isArray(visionProfile.models) ? visionProfile.models[0]?.trim() : "") ||
+    "";
+  if (!visionModelId || isBlockedApiProfile(visionProfile) || isBlockedModelId(visionModelId)) return null;
+  if (modelSupportsVision(visionModelId) === false) return null;
+  const tier = classifyProfilePrivacyTier(visionProfile);
+  if (classifyProfilePrivacyTier(params.primaryProfile) === "local" && tier !== "local") return null;
+  if (!hasUsableProfileKey(visionProfile, tier)) return null;
+  return { profile: visionProfile, modelId: visionModelId, tier };
 }

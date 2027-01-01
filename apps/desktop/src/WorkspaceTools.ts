@@ -1,8 +1,15 @@
-import type { ApiToolDefinition, ApiToolExecResult } from "@veloom/acp-gateway";
+import { type ApiToolDefinition, type ApiToolExecResult, pauseActiveToolTimeout } from "@veloom/acp-gateway";
 import { readActiveCanvas } from "@veloom/shared/CanvasState.js";
 import type { DocumentScope } from "@veloom/shared/DocumentReader.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
-import { type LoomToolCall, loomTools } from "@veloom/shared/LoomTools";
+import {
+  LOOM_SEARCH_TOOL_NAME,
+  type LoomToolCall,
+  loomSearchInputSchema,
+  loomSearchToolDescriptor,
+  loomTools,
+  serializeLoomSearchInputToCanonicalQuery,
+} from "@veloom/shared/LoomTools";
 import { safeSliceUtf16 } from "@veloom/shared/OfficeXmlHelpers.js";
 import { SKILL_SHARD_NAME } from "@veloom/shared/PersonalSkillShards.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
@@ -305,6 +312,16 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
   if (input.loom)
     for (const loomTool of loomTools) {
       if (task && loomTool.name === "veloom_loom_watch") continue;
+      if (loomTool.name === LOOM_SEARCH_TOOL_NAME) {
+        tools.push({
+          name: loomSearchToolDescriptor.name,
+          description: loomSearchToolDescriptor.description,
+          kind: "search",
+          concurrencySafe: true,
+          inputSchema: loomSearchToolDescriptor.inputSchema,
+        });
+        continue;
+      }
       tools.push({
         ...loomTool,
         kind: "search",
@@ -465,7 +482,9 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         activeSignal?.throwIfAborted();
       }
       const permit = (request: ToolPermission, active = activeSignal) =>
-        input.authorize ? input.authorize(request, active, reviewed) : Promise.resolve(Boolean(task));
+        input.authorize
+          ? pauseActiveToolTimeout(() => input.authorize!(request, active, reviewed))
+          : Promise.resolve(Boolean(task));
       if (input.jobs && isJobTool(name)) {
         if (
           localRunId() &&
@@ -486,7 +505,26 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       }
       if (loomTools.some((loomTool) => loomTool.name === name)) {
         if (!input.loom || mcpBridge.hasTool(name) || (task && name === "veloom_loom_watch")) return denied();
-        const query = typeof args.query === "string" ? args.query : "";
+        let query = typeof args.query === "string" ? args.query : "";
+        if (
+          name === LOOM_SEARCH_TOOL_NAME &&
+          Object.keys(args).some((k) => k !== "query" && args[k] !== undefined)
+        ) {
+          const parsed = loomSearchInputSchema.safeParse(args);
+          if (!parsed.success) {
+            return {
+              isError: true,
+              outputText: `查询参数无效：${parsed.error.issues.map((i) => i.message).join("；")}`,
+            };
+          }
+          query = serializeLoomSearchInputToCanonicalQuery(parsed.data);
+          if (query.length > 500) {
+            return {
+              isError: true,
+              outputText: "查询条件序列化后超出 500 字符上限，请精简检索条件",
+            };
+          }
+        }
         if (
           !task &&
           name !== "veloom_loom_watch" &&
