@@ -74,7 +74,7 @@ async function confirmScheduledExternal(
   return approveScheduledExternal(rt.db, task.id, request, signal, async () => {
     const parent = rt.mainWindow;
     if (!parent || parent.isDestroyed() || !parent.isVisible() || parent.isMinimized()) {
-      if (rt.cachedPreferences.notifications?.chatCompletedInBackground !== false) {
+      if (rt.cachedPreferences.notifications?.scheduleCompleted !== false) {
         showDesktopNotification(
           "定时任务已跳过外部操作",
           `任务「${task.name}」在后台请求调用 ${request.title}，因主窗口未在前台已自动拒绝`
@@ -431,7 +431,13 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
             breaker: rt.backgroundLlmCircuitBreaker,
             priority: "background",
             systemPrompt: mask(
-              [`你是 Veloom 定时任务执行器。当前项目：${project.name}`, skillContext.prompt]
+              [
+                `你是 Veloom 定时任务执行器。当前项目：${project.name}`,
+                rt.cachedPreferences.agent?.customInstructions?.trim()
+                  ? `<veloom_user_instructions>\n${rt.cachedPreferences.agent.customInstructions.trim()}\n</veloom_user_instructions>`
+                  : "",
+                skillContext.prompt,
+              ]
                 .filter(Boolean)
                 .join("\n\n")
             ),
@@ -643,7 +649,17 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     acpPromptStarted = true;
     try {
       promptResult = await client.prompt(
-        mask([skillContext.prompt, prompt].filter(Boolean).join("\n\n")),
+        mask(
+          [
+            rt.cachedPreferences.agent?.customInstructions?.trim()
+              ? `<veloom_user_instructions>\n${rt.cachedPreferences.agent.customInstructions.trim()}\n</veloom_user_instructions>`
+              : "",
+            skillContext.prompt,
+            prompt,
+          ]
+            .filter(Boolean)
+            .join("\n\n")
+        ),
         promptSignal
       );
     } catch (error) {

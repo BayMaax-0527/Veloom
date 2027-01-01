@@ -122,12 +122,14 @@ test("SurfaceSandbox enforces script-src 'none' and strict URL parsing for ?nosc
 });
 
 // 2. Privacy Mode & PII Shield Hardening (#56 P0 #2, P1 #4, #5, #9; #57 P0 #3)
-test("ReversiblePiiShield stream unmasker handles trailing '{' within 24 chars after a closed placeholder", () => {
+test("ReversiblePiiShield stream unmasker handles trailing '[' within 40 chars after a closed placeholder", () => {
   const shield = createReversiblePiiShield();
   const masked = shield.mask("Send to alice@corp.com and bob@corp.com");
-  assert.ok(masked.text.includes("{{EMAIL_1}}") && masked.text.includes("{{EMAIL_2}}"));
+  const email1 = /\[\[VPII_[0-9a-f]{8}_EMAIL_1\]\]/.exec(masked.text)?.[0];
+  const email2 = /\[\[VPII_[0-9a-f]{8}_EMAIL_2\]\]/.exec(masked.text)?.[0];
+  assert.ok(email1 && email2, `expected nonce-tagged email tokens in: ${masked.text}`);
   const u = shield.createStreamUnmasker();
-  assert.equal(u.push("{{EMAIL_1}} {") + u.push("{EMAIL_2}}") + u.flush(), "alice@corp.com bob@corp.com");
+  assert.equal(u.push(`${email1} [`) + u.push(email2.slice(1)) + u.flush(), "alice@corp.com bob@corp.com");
 });
 
 test("EgressLedgerService masks LAN/.local endpoints, enforces vetted tool unmask allowlist, and masks tool output & recovered history", () => {
@@ -167,7 +169,7 @@ test("EgressLedgerService masks LAN/.local endpoints, enforces vetted tool unmas
       attachedPaths: [],
       outboundText: "邮箱 secret@corp.com",
     });
-    assert.ok(loopbackCtx.maskedText.includes("{{EMAIL_1}}"));
+    assert.match(loopbackCtx.maskedText, /\[\[VPII_[0-9a-f]{8}_EMAIL_1\]\]/);
     assert.equal(listEgressLedger(db, { sessionId: "sess-loopback" }).length, 1);
 
     assert.equal(isVettedLocalToolForPiiUnmask("read_project_file"), true);
@@ -181,7 +183,7 @@ test("EgressLedgerService masks LAN/.local endpoints, enforces vetted tool unmas
     ]) {
       assert.equal(isVettedLocalToolForPiiUnmask(risky), false);
     }
-    const phoneToken = /\{\{PHONE_\d+\}\}/.exec(lanHistory[0]!.content)![0];
+    const phoneToken = /\[\[VPII_[0-9a-f]{8}_PHONE_\d+\]\]/.exec(lanHistory[0]!.content)![0];
     assert.equal(
       (ctx.unmaskArgsForTool("read_project_file", { query: phoneToken }) as { query: string }).query,
       "13800138000"
@@ -243,7 +245,7 @@ test("EgressLedgerService masks LAN/.local endpoints, enforces vetted tool unmas
     assert.equal(taintedCount, 1);
     assert.ok(unshieldedCloud.shield !== null);
     assert.equal(dynMasked.includes("13800138000") || dynMasked.includes("sk-1234567890"), false);
-    const dynPhoneTok = /\{\{PHONE_\d+\}\}/.exec(dynMasked)![0];
+    const dynPhoneTok = /\[\[VPII_[0-9a-f]{8}_PHONE_\d+\]\]/.exec(dynMasked)![0];
     assert.equal(
       (unshieldedCloud.streamUnmasker?.push(`Reply: ${dynPhoneTok}`) ?? "") +
         (unshieldedCloud.streamUnmasker?.flush() ?? ""),
@@ -283,7 +285,7 @@ test("EgressLedgerService masks LAN/.local endpoints, enforces vetted tool unmas
     const loomiMasked = loomiDyn.maskToolOutput("客户手机 13912345678 邮箱 vip@corp.com");
     assert.ok(loomiDyn.shield !== null);
     assert.equal(loomiMasked.includes("13912345678") || loomiMasked.includes("vip@corp.com"), false);
-    const loomiTok = /\{\{PHONE_\d+\}\}/.exec(loomiMasked)![0];
+    const loomiTok = /\[\[VPII_[0-9a-f]{8}_PHONE_\d+\]\]/.exec(loomiMasked)![0];
     assert.equal(
       (loomiDyn.unmaskArgsForTool("loomi_present", { summary: loomiTok }) as { summary: string }).summary,
       "13912345678"
@@ -430,7 +432,7 @@ test("DirectTurnSteer masks text-only mid-stream steers and CoreReadSession fail
   assert.ok(
     maskedMsg && !maskedMsg.content.includes("13800138000") && !maskedMsg.content.includes("alice@corp.com")
   );
-  assert.ok(maskedMsg.content.includes("{{PHONE_1}}"));
+  assert.match(maskedMsg.content, /\[\[VPII_[0-9a-f]{8}_PHONE_1\]\]/);
 
   const access = {
     auth: {

@@ -65,9 +65,19 @@ const VETTED_LOCAL_PII_UNMASK_TOOLS = new Set<string>([
   "veloom_calendar_list_events",
 ]);
 
+export function isUntrustedExternalEgressTool(toolName: string): boolean {
+  const clean = toolName.trim().toLowerCase();
+  return (
+    clean === "web_search" ||
+    clean === "web_fetch" ||
+    clean.startsWith("veloom_browser_") ||
+    clean.startsWith("mcp__")
+  );
+}
+
 export function isVettedLocalToolForPiiUnmask(toolName: string): boolean {
   const clean = toolName.trim();
-  if (!clean || clean.startsWith("mcp__")) return false;
+  if (!clean || isUntrustedExternalEgressTool(clean)) return false;
   return VETTED_LOCAL_PII_UNMASK_TOOLS.has(clean);
 }
 
@@ -162,7 +172,13 @@ function resolveOrigin(baseUrl?: string | null): string | null {
   }
 }
 
-export function unmaskToolArgsDeep(shield: ReversiblePiiShield, value: unknown, depth = 0): unknown {
+export function unmaskToolArgsDeep(
+  shield: ReversiblePiiShield,
+  value: unknown,
+  depth = 0,
+  toolName?: string
+): unknown {
+  if (toolName !== undefined && !isVettedLocalToolForPiiUnmask(toolName)) return value;
   if (depth > 8 || value == null) return value;
   if (typeof value === "string") return shield.unmask(value);
   if (Array.isArray(value)) return value.map((item) => unmaskToolArgsDeep(shield, item, depth + 1));

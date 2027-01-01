@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { LoomError } from "../ldce/Index.js";
-import { JSON_RPC_ERROR_CODES, jsonRpcError, type JsonRpcResponse } from "./McpProtocol.js";
+import { JSON_RPC_ERROR_CODES, type JsonRpcResponse, jsonRpcError } from "./McpProtocol.js";
 import type { LoomerMcpServer, McpToolExecutionOutcome } from "./McpTools.js";
 
 export const DEFAULT_MCP_HTTP_HOST = "127.0.0.1";
@@ -10,6 +10,17 @@ export const DEFAULT_MCP_HTTP_PORT = 4318;
 export const DEFAULT_MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MiB
 
 const ALLOWED_LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
+
+function isAllowedLoopbackHostHeader(hostHeader: string | string[] | undefined): boolean {
+  const raw = (Array.isArray(hostHeader) ? hostHeader[0] : hostHeader)?.trim().toLowerCase() ?? "";
+  if (!raw) return false;
+  const hostOnly = raw.startsWith("[")
+    ? raw.slice(1, raw.indexOf("]") > 1 ? raw.indexOf("]") : undefined)
+    : raw.includes(":")
+      ? raw.slice(0, raw.lastIndexOf(":"))
+      : raw;
+  return ALLOWED_LOOPBACK_HOSTS.has(hostOnly);
+}
 
 export interface McpHttpServerOptions {
   /** Loopback bind address (`127.0.0.1`, `::1`, or `localhost` ONLY). Defaults to `127.0.0.1`. */
@@ -214,6 +225,10 @@ export async function startMcpHttpServer(
 
     // Minimal unauthenticated liveness probe without leaking memory, DB paths, or config.
     if (pathname === "/health") {
+      if (!isAllowedLoopbackHostHeader(req.headers.host)) {
+        writeJson(res, 403, { ok: false, error: "Forbidden host" });
+        return;
+      }
       if (method !== "GET") {
         writeJson(res, 405, { ok: false, error: "Method not allowed" }, { allow: "GET" });
         return;

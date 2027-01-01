@@ -211,6 +211,7 @@ export async function resolveRuntimeWebSearchStatus(params: {
     sessionGrant,
     localOnlyMaterial: params.localOnlyMaterial,
     displayCompliant: params.displayCompliant,
+    foregroundPolicy: "review",
     proxyActive,
   });
 }

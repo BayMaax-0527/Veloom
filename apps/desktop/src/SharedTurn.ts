@@ -764,6 +764,7 @@ export async function executeNative({
   const {
     injectedLead,
     customPrefix,
+    customInstHash,
     workspacePrefix,
     workspaceInstHash,
     workbenchPrefix,
@@ -874,7 +875,10 @@ export async function executeNative({
     }
     if (!nativeCommand && !signal.aborted && result.stopReason !== "cancelled") {
       entry.handoffInjected = true;
-      if (customPrefix) entry.customInstructionsInjected = true;
+      if (customPrefix) {
+        entry.customInstructionsInjected = true;
+        if (customInstHash) entry.customInstructionsHash = customInstHash;
+      }
       if (workspacePrefix && workspaceInstHash) entry.workspaceInstructionsHash = workspaceInstHash;
       if (workbenchPrefix && workbenchGuideHash) entry.workbenchGuideHash = workbenchGuideHash;
     }

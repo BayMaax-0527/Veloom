@@ -276,7 +276,7 @@ export async function runDesktopDirectSubagent(
     ...rawToolset,
     executeTool: async (toolName: string, toolArgs: Record<string, unknown>, toolSignal?: AbortSignal) => {
       const actualArgs = piiShield
-        ? (unmaskToolArgsDeep(piiShield, toolArgs) as Record<string, unknown>)
+        ? (unmaskToolArgsDeep(piiShield, toolArgs, 0, toolName) as Record<string, unknown>)
         : toolArgs;
       const rawPathArg =
         typeof actualArgs.path === "string"
@@ -309,8 +309,12 @@ export async function runDesktopDirectSubagent(
   const usageCounter = new DirectUsageCounter();
   const MAX_SUBAGENT_TOKENS = 400_000;
   try {
+    const customInstructions = rt.cachedPreferences.agent?.customInstructions?.trim();
     const systemPrompt = [
       params.systemPrompt,
+      ...(customInstructions
+        ? [`<veloom_user_instructions>\n${customInstructions}\n</veloom_user_instructions>`]
+        : []),
       ...(parentPlanMode ? [buildPlanModeSystemPrompt(true)] : []),
       `Project workspace: ${params.projectName} (${params.projectRoot}).`,
       ...buildCollabSystemPrompts(collab),

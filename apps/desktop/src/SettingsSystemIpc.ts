@@ -2,16 +2,15 @@ import { randomUUID } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { isApiProviderId, runApiTurn } from "@veloom/acp-gateway";
+import { extractApiProfileId, isApiProviderId, runApiTurn } from "@veloom/acp-gateway";
 import { getActiveLocale } from "@veloom/shared/I18nRuntime.js";
-import { resolveModelContextWindow } from "@veloom/shared/ModelRegistry.js";
+import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 import type {
   BudgetStatusSnapshot,
   RuntimeEnvProbeResult,
   StorageBreakdownResult,
   UsageStatsSummary,
 } from "@veloom/shared/Types.js";
-import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 import { readEnvPath } from "@veloom/shared/WinFsHelpers.js";
 import { app, dialog, shell } from "electron";
 import { z } from "zod";
@@ -19,7 +18,11 @@ import { AppAutoUpdater } from "./AppAutoUpdater.js";
 import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
 import { resolveAutoBackupDir } from "./BackupDir.js";
 import { backupSummary, runtimeArchive, saveAutoArchive } from "./BackupRuntime.js";
-import { confirmedSummaryModel, resolveCompactionTarget } from "./ChatRecipient.js";
+import {
+  confirmedRecipientProfile,
+  confirmedSummaryModel,
+  resolveCompactionTarget,
+} from "./ChatRecipient.js";
 import { effectiveHistory, historyText, scopedHistory } from "./ConversationHistory.js";
 import { runCoreAcpCompletion } from "./CoreAcpModel.js";
 import { DirectUsageCounter, recordDirectTurnUsage } from "./DirectUsageCounter.js";
@@ -31,10 +34,16 @@ import {
   type MainRuntime,
   showDesktopNotification,
 } from "./MainRuntime.js";
-import { isRuntimeQuiescing } from "./RuntimeQuiesceState.js";
 import { sendAppNavigate } from "./MainWindow.js";
+import { isRuntimeQuiescing } from "./RuntimeQuiesceState.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 import { sanitizeRuntimeEnvVars } from "./SecurityRules.js";
+import {
+  buildExtractiveCompactionSummary,
+  chunkCompactionTranscript,
+  hasCompactionLocalOnlyMaterial,
+  needsCompactionAcpLookup,
+} from "./SettingsCompactHelper.js";
 import { dirSizeBytes, fileSizeBytes, probeSingleTool, RUNTIME_PROBES } from "./SettingsRuntimeProbes.js";
 import { sweepLongTermStorage } from "./StorageHygiene.js";
 
@@ -187,6 +196,7 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
       });
       if (result.canceled || result.filePaths.length === 0) return null;
       const picked = result.filePaths[0];
+      rt.selectedExternalPaths.add(picked);
       return picked;
     },
     { argsSchema: z.tuple([z.string().optional()]) }
@@ -622,25 +632,19 @@ export async function compactSessionHistory(
       scope.model === sess.modelId &&
       revision() === initial;
     const allProfiles = await rt.configStore.listApiProfiles();
-    const needsAcpPrivacyLookup = Boolean(
-      rt.cachedPreferences.privacyProviderId && !isApiProviderId(rt.cachedPreferences.privacyProviderId)
-    );
-    const acpProviders = needsAcpPrivacyLookup
+    const currentApiProfile = cli
+      ? undefined
+      : allProfiles.find((p) => p.id === extractApiProfileId(sess.providerId));
+    const currentSessionVerified = cli
+      ? Boolean(allowedCli() && sess.modelId)
+      : Boolean(currentApiProfile && confirmedRecipientProfile(rt, sess, currentApiProfile));
+    if (!currentSessionVerified) return stopped(unavailable);
+    const acpProviders = needsCompactionAcpLookup(allowedCli(), rt.cachedPreferences)
       ? await import("./MainIpcCliAgents.js")
           .then((m) => m.detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true }))
           .catch(() => [])
       : [];
-    const hasLocalOnlyMaterial = Boolean(
-      validToCompact.some((m) =>
-        (m.blocks ?? []).some(
-          (b) =>
-            b.type === "notice" &&
-            (b.title?.includes("仅本机") ||
-              b.description?.includes("仅本机") ||
-              b.description?.includes("local_only"))
-        )
-      )
-    );
+    const hasLocalOnlyMaterial = hasCompactionLocalOnlyMaterial(validToCompact);
     const target = resolveCompactionTarget({
       rt,
       session: sess,
@@ -676,11 +680,27 @@ export async function compactSessionHistory(
     };
     const authorized = async () => {
       if (!current()) return false;
+      const latestProfiles = await rt.configStore.listApiProfiles();
+      const stillVerified = cli
+        ? allowedCli()
+        : (() => {
+            const cid = extractApiProfileId(sess.providerId);
+            const cur = latestProfiles.find((p) => p.id === cid);
+            return Boolean(cur && confirmedRecipientProfile(rt, sess, cur));
+          })();
+      if (!stillVerified) return false;
       if (target.kind === "extractive_only") return true;
       if (target.kind === "acp") return target.explicitConfigured ? true : allowedCli();
-      const latestProfiles = await rt.configStore.listApiProfiles();
       const checked = latestProfiles.find(
-        (p) => p.id === target.profile.id && p.enabled && !p.credentialsUnavailable
+        (p) =>
+          p.id === target.profile.id &&
+          p.enabled &&
+          !p.credentialsUnavailable &&
+          p.baseUrl.trim().length > 0 &&
+          p.baseUrl === target.profile.baseUrl &&
+          p.apiKey === target.profile.apiKey &&
+          JSON.stringify(Object.entries(p.headers ?? {}).sort()) ===
+            JSON.stringify(Object.entries(target.profile.headers ?? {}).sort())
       );
       if (!checked) return false;
       return target.explicitConfigured ? true : confirmedSummaryModel(rt, sess, checked) === modelId;
@@ -688,36 +708,8 @@ export async function compactSessionHistory(
     const systemPrompt =
       "你是对话上下文压缩专家。请将历史对话浓缩为简明清晰的中文 Markdown 摘要（包含：核心目标、已达成结论、涉及文件路径与关键代码/数据事实、待跟进事项），控制在 500 字以内，不要客套。";
 
-    const buildExtractiveSummary = (): string => {
-      const userGoals = validToCompact
-        .filter((m) => m.role === "user")
-        .slice(-4)
-        .map((m) => `- ${historyText(m).replace(/\s+/g, " ").trim().slice(0, 140)}`)
-        .filter((s) => s.length > 2);
-      const lastAssistant = validToCompact
-        .filter((m) => m.role === "assistant")
-        .slice(-2)
-        .map((m) => `- ${historyText(m).replace(/\s+/g, " ").trim().slice(0, 180)}`)
-        .filter((s) => s.length > 2);
-      const fileRefs = Array.from(
-        new Set((transcript.match(/(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+\.[A-Za-z0-9]+/g) ?? []).slice(0, 10))
-      );
-      return [
-        "### 核心目标与用户要求",
-        ...(userGoals.length ? userGoals : ["- （见后续保留消息）"]),
-        ...(fileRefs.length ? ["", "### 涉及文件路径", ...fileRefs.map((p) => `- \`${p}\``)] : []),
-        ...(lastAssistant.length ? ["", "### 近期结论", ...lastAssistant] : []),
-      ]
-        .join("\n")
-        .slice(0, 1200);
-    };
-
-    const contextWindow = resolveModelContextWindow(modelId);
-    const CHUNK_CHARS = Math.max(12_000, Math.min(72_000, Math.floor(contextWindow * 2.2)));
-    const chunks: string[] = [];
-    for (let offset = 0; offset < transcript.length; offset += CHUNK_CHARS) {
-      chunks.push(transcript.slice(offset, offset + CHUNK_CHARS));
-    }
+    const buildExtractiveSummary = () => buildExtractiveCompactionSummary(validToCompact, transcript);
+    const chunks = chunkCompactionTranscript(transcript, modelId);
 
     const compactionStartedAt = Date.now();
     const timeoutAbort = new AbortController();

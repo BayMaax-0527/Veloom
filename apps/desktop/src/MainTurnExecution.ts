@@ -604,7 +604,13 @@ async function executeReservedChatTurn(
       preparedWebSearch,
       access: effectiveAccess,
       enablePiiShield: privacyDecision.enablePiiShield,
-      blockRawCloudImages: Boolean(privacyDecision.hasLocalOnlyMaterial && privacyDecision.enablePiiShield),
+      blockRawCloudImages: Boolean(
+        privacyDecision.enablePiiShield &&
+          (privacyDecision.hasLocalOnlyMaterial ||
+            privacyDecision.reasons.includes("explicit_marked") ||
+            privacyDecision.reasons.includes("prior_privacy_turn") ||
+            turnOptions?.privacyProtected === true)
+      ),
       turnStartedAt,
       turnId,
       getSavedUserMessageId: () => savedUserMessageId,

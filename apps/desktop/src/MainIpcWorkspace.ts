@@ -20,6 +20,7 @@ import {
   resolveProjectPath,
   saveEditableText,
 } from "@veloom/shared/ProjectFiles.js";
+import { isBlockedSensitiveHostPath } from "@veloom/shared/SecurityRules.js";
 import { writeStateJson } from "@veloom/shared/StateFiles.js";
 import { canonicalPathsEqualSync } from "@veloom/shared/WinFsHelpers.js";
 import { dialog, type IpcMainInvokeEvent, shell } from "electron";
@@ -50,6 +51,7 @@ import {
   watchProjectFile,
 } from "./MainRuntime.js";
 import { resolveSystemProxyActive } from "./MainRuntimeSystem.js";
+import { filterAttestedNativeDropPaths, recordAttestedNativeDrop } from "./NativeDropGuard.js";
 import { registerOfficeEditIpc } from "./OfficeEditIpc.js";
 import { registerOfficeFormatsIpc } from "./OfficeFormatsIpc.js";
 import { readOfficePreviewData } from "./OfficePreview.js";
@@ -473,11 +475,14 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
       try {
         const res = await dialog.showSaveDialog({
           title: "导出文件",
-          defaultPath: params.defaultFileName,
+          defaultPath: basename(params.defaultFileName || "export") || "export",
           filters: params.filters,
         });
         if (res.canceled || !res.filePath) {
           return { ok: false, canceled: true };
+        }
+        if (isBlockedSensitiveHostPath({ realTargetPath: res.filePath, dataDir: rt.dataDir }).blocked) {
+          return { ok: false, error: "已拒绝写入受保护目录中的文件" };
         }
         if (typeof params.dataBase64 === "string") {
           await writeFile(res.filePath, Buffer.from(params.dataBase64, "base64"));
@@ -541,7 +546,10 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     async (_e, filePath: string, projectRoot: string) => {
       const safeFile = await assertInside(filePath, projectRoot);
       const { serveLocalHtmlPreview } = await import("./LocalHtmlPreviewServer.js");
-      return serveLocalHtmlPreview(safeFile, projectRoot);
+      const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
+      return serveLocalHtmlPreview(safeFile, projectRoot, {
+        protectedFilePatterns: policy?.protectedFilePatterns,
+      });
     },
     { argsSchema: twoPathsArgs }
   );
@@ -724,24 +732,26 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     }
   );
 
-  handleMain(
-    "veloom:files:inspectNativeDrop",
-    async (_e, rawPaths: string[], projectRoot?: string | null) => {
-      if (!Array.isArray(rawPaths) || rawPaths.length === 0) {
-        return { attachments: [], warnings: [] };
-      }
-      const paths = rawPaths.filter((p): p is string => typeof p === "string" && p.trim().length > 0);
-      const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
-      return inspectHostPathsForChat({
-        rawPaths: paths,
-        projectRoot: projectRoot ? registeredRoot(rt, projectRoot) : null,
-        authorizedLocalPaths: rt.authorizedChatLocalPaths,
-        dataDir: rt.dataDir,
-        allowedDataSubdirs: rt.db.listProjects().map((p) => p.path),
-        protectedFilePatterns: policy?.protectedFilePatterns,
-      });
+  const handleDropAttest = createScopedIpcRegistrar(rt, "main-or-loomi");
+  handleDropAttest("veloom:files:attestNativeDrop", (e, rawPaths: string[]) => {
+    recordAttestedNativeDrop(e.sender, rawPaths);
+  });
+  handleMain("veloom:files:inspectNativeDrop", async (e, rawPaths: string[], projectRoot?: string | null) => {
+    if (!Array.isArray(rawPaths) || rawPaths.length === 0) return { attachments: [], warnings: [] };
+    const attested = filterAttestedNativeDropPaths(e.sender, rawPaths);
+    if (attested.length === 0) {
+      return { attachments: [], warnings: ["已拒绝未通过原生拖放或粘贴授权的本机路径"] };
     }
-  );
+    const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
+    return inspectHostPathsForChat({
+      rawPaths: attested,
+      projectRoot: projectRoot ? registeredRoot(rt, projectRoot) : null,
+      authorizedLocalPaths: rt.authorizedChatLocalPaths,
+      dataDir: rt.dataDir,
+      allowedDataSubdirs: rt.db.listProjects().map((p) => p.path),
+      protectedFilePatterns: policy?.protectedFilePatterns,
+    });
+  });
 
   handleWb(
     "veloom:files:searchContent",

@@ -46,7 +46,10 @@ export function selectFiles(sender: object, paths: string[]) {
     selected.set(
       p,
       realpath(p)
-        .then(async (real) => ({ identity: await projectFileIdentity(real), real, selectedAt: now }))
+        .then(async (real) => {
+          if (isBlockedSensitiveHostPath({ realTargetPath: real }).blocked) return null;
+          return { identity: await projectFileIdentity(real), real, selectedAt: now };
+        })
         .catch(() => null)
     );
   }

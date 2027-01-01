@@ -1,9 +1,10 @@
 import { maskAppPreferencesForIpc } from "@veloom/config-store";
 import { getLoomiDisplayName } from "@veloom/shared";
 import { resolveLocalePreference, setActiveLocale, t } from "@veloom/shared/I18nRuntime.js";
+import type { AppPreferencesPatch, PermissionPolicy, ThemePreference } from "@veloom/shared/Types.js";
+import { isDetachedWorkbenchWindowId } from "@veloom/shared/WorkbenchWindowTypes.js";
 import { app, dialog, nativeTheme, shell } from "electron";
 import { z } from "zod";
-import type { AppPreferencesPatch, PermissionPolicy, ThemePreference } from "@veloom/shared/Types.js";
 import { invalidateProviderLaunchCache } from "./AcpProviderLaunchRegistry.js";
 import { warmAllReadyProvidersSilently } from "./AcpProviderLaunchSync.js";
 import { resetComputerUseProxies } from "./ComputerUseApprovalBridge.js";
@@ -13,14 +14,14 @@ import {
   applyPreferencesSideEffects,
   broadcastWorkbenchEvent,
   closeAllLiveSessions,
-  invalidateTaskApprovals,
   closeLiveSession,
+  invalidateTaskApprovals,
   type MainRuntime,
   prepareGlobalShortcut,
   sendEvent,
 } from "./MainRuntime.js";
 import { invalidateProviderMentionCache } from "./ProviderMentionContext.js";
-import { createScopedIpcRegistrar } from "./SecureIpc.js";
+import { createScopedIpcRegistrar, resolveIpcSenderWindowId } from "./SecureIpc.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 
 export function registerCoreSettingsIpc(rt: MainRuntime): void {
@@ -54,15 +55,31 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
     sendEvent(rt, { type: "approvals_cleared" });
     return { ok: true, clearedSessions: cleared };
   });
-  handle("veloom:settings:getPreferences", () => rt.configStore.getAppPreferencesPublic(), {
-    scope: "main-or-workbench",
-  });
+  handle(
+    "veloom:settings:getPreferences",
+    async (event) => {
+      const prefs = await rt.configStore.getAppPreferencesPublic();
+      const senderWindowId = resolveIpcSenderWindowId(rt, event);
+      if (senderWindowId && isDetachedWorkbenchWindowId(senderWindowId)) {
+        return {
+          theme: prefs.theme,
+          contentFontSize: prefs.contentFontSize,
+          codeFontSize: prefs.codeFontSize,
+          enterKeyMode: prefs.enterKeyMode,
+          locale: prefs.locale,
+        } as typeof prefs;
+      }
+      return prefs;
+    },
+    { scope: "main-or-workbench" }
+  );
   let preferencesChain: Promise<unknown> = Promise.resolve();
   const applySetPreferences = async (patch: AppPreferencesPatch) => {
     const { networkProxy: _ignoredProxy, ...effectivePatch } = patch;
     const prevOverrides = JSON.stringify(rt.cachedPreferences.cliOverrides);
     const prevRuntimeEnv = JSON.stringify(rt.cachedPreferences.runtimeEnv);
     const prevInstallDir = rt.cachedPreferences.cliInstallDir ?? "";
+    const prevCustomInstructions = (rt.cachedPreferences.agent?.customInstructions ?? "").trim();
     const updated = await rt.configStore.setAppPreferences(
       effectivePatch,
       effectivePatch.globalShortcut === undefined
@@ -97,8 +114,19 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
       invalidateProviderMentionCache();
       await closeAllLiveSessions(rt);
       warmAllReadyProvidersSilently(rt);
+    } else if ((updated.agent?.customInstructions ?? "").trim() !== prevCustomInstructions) {
+      for (const [sid, entry] of rt.liveSessions) {
+        if (!entry.inTurn) {
+          void closeLiveSession(rt, sid).catch(() => {});
+        }
+      }
     }
-    if (cliEnvChanged || "loomEnabled" in effectivePatch) {
+    if (
+      cliEnvChanged ||
+      "loomEnabled" in effectivePatch ||
+      "budget" in effectivePatch ||
+      "quietHours" in effectivePatch
+    ) {
       await rt.loomCore?.settingsChanged?.();
     } else if (
       [

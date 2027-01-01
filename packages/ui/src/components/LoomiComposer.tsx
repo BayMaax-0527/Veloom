@@ -53,6 +53,7 @@ import {
   type LoomiComposerMenuItem,
 } from "./LoomiComposerMenu.js";
 import { useLoomiModel } from "./LoomiModelChoice.js";
+import { LoomiPrivacyToggle } from "./LoomiPrivacyToggle.js";
 import type { LoomiProps } from "./ProactiveAgentView.js";
 import { useReplaySearch } from "./ReplayMenu.js";
 import replicationStyles from "./ReplicationComposer.module.css";
@@ -140,6 +141,7 @@ export function LoomiComposer({
     : localSubmittingChatKey;
   const setSubmittingChatKey = agent.setSubmittingChatKey ?? setLocalSubmittingChatKey;
   const [expanded, setExpanded] = useState(false);
+  const [privacyProtected, setPrivacyProtected] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [caretPos, setCaretPos] = useState(0);
   const [menuDismissed, setMenuDismissed] = useState(false);
@@ -507,6 +509,7 @@ export function LoomiComposer({
           ...(card ? { focusedCardId: card.id } : {}),
           ...(work ? { workId: work.id } : {}),
           ...(brief ? { focusedTurnId: brief.id, focusedCardIds: brief.cardIds } : {}),
+          ...(privacyProtected ? { privacyProtected: true } : {}),
           domain,
         });
         if (!ok) {
@@ -866,6 +869,15 @@ export function LoomiComposer({
                 >
                   <Paperclip size={16} />
                 </button>
+                {chat && (
+                  <LoomiPrivacyToggle
+                    active={privacyProtected}
+                    disabled={busy}
+                    className={styles.mode}
+                    activeClassName={styles.choose}
+                    onToggle={() => setPrivacyProtected((v) => !v)}
+                  />
+                )}
                 {chat && model.menu}
                 <SpeechMicButton speech={speech} disabled={busy} />
                 {!focused ? (

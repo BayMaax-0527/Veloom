@@ -71,3 +71,13 @@ export const promptTemplateItemSchema = z.strictObject({
   builtInId: z.enum(["weekly", "polish_email", "contract_review"]).optional(),
   updatedAt: z.string().max(64),
 });
+
+export const saveExportFileSchema = z.strictObject({
+  defaultFileName: z.string().min(1).max(255),
+  filters: z
+    .array(z.strictObject({ name: z.string().max(120), extensions: z.array(z.string().max(32)).max(20) }))
+    .max(20)
+    .optional(),
+  dataBase64: z.string().max(80_000_000).optional(),
+  textContent: z.string().max(60_000_000).optional(),
+});

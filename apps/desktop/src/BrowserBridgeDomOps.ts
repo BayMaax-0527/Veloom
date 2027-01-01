@@ -1,5 +1,5 @@
-import type { WebContents } from "electron";
 import type { BrowserSnapshotElement } from "@veloom/shared/BrowserBridgeTypes.js";
+import type { WebContents } from "electron";
 import {
   buildCompactAxSnapshot,
   classifyHighRiskBrowserAction,
@@ -85,6 +85,92 @@ export async function ensureGuestDebugger(rec: ManagedGuestRecord): Promise<void
     rec.webContents.debugger.once("detach", () => {
       rec.attached = false;
     });
+  }
+}
+
+export async function createIsolatedWorldContext(
+  rec: ManagedGuestRecord,
+  worldName = "VeloomIsolated"
+): Promise<number> {
+  await ensureGuestDebugger(rec);
+  const dbg = rec.webContents.debugger;
+  const { frameTree } = (await dbg.sendCommand("Page.getFrameTree")) as {
+    frameTree?: { frame?: { id?: string } };
+  };
+  const frameId = frameTree?.frame?.id;
+  if (!frameId) {
+    throw new Error("无法获取当前页面主 Frame 标识，已中止隔离执行。");
+  }
+  const { executionContextId } = (await dbg.sendCommand("Page.createIsolatedWorld", {
+    frameId,
+    worldName,
+  })) as { executionContextId?: number };
+  if (typeof executionContextId !== "number") {
+    throw new Error("无法创建隔离执行上下文，已中止隔离执行。");
+  }
+  return executionContextId;
+}
+
+export async function evaluateInIsolatedWorld<T>(
+  rec: ManagedGuestRecord,
+  expression: string,
+  worldName = "VeloomIsolated"
+): Promise<T> {
+  const contextId = await createIsolatedWorldContext(rec, worldName);
+  const dbg = rec.webContents.debugger;
+  const res = (await dbg.sendCommand("Runtime.evaluate", {
+    contextId,
+    expression,
+    returnByValue: true,
+    awaitPromise: false,
+  })) as { result?: { value?: T }; exceptionDetails?: { text?: string } };
+  if (res?.exceptionDetails) {
+    throw new Error(`隔离上下文执行失败：${res.exceptionDetails.text || "unknown error"}`);
+  }
+  return res?.result?.value as T;
+}
+
+function parseCdpAttributes(attrs?: string[]): Map<string, string> {
+  const map = new Map<string, string>();
+  if (!Array.isArray(attrs)) return map;
+  for (let k = 0; k + 1 < attrs.length; k += 2) {
+    const key = attrs[k]?.toLowerCase();
+    if (key) map.set(key, attrs[k + 1] ?? "");
+  }
+  return map;
+}
+
+async function isBackendNodeDescendant(
+  dbg: WebContents["debugger"],
+  executionContextId: number,
+  hitBackendNodeId: number,
+  targetBackendNodeId: number
+): Promise<boolean> {
+  let targetObjId: string | undefined;
+  let hitObjId: string | undefined;
+  try {
+    const [targetResolved, hitResolved] = (await Promise.all([
+      dbg.sendCommand("DOM.resolveNode", { backendNodeId: targetBackendNodeId, executionContextId }),
+      dbg.sendCommand("DOM.resolveNode", { backendNodeId: hitBackendNodeId, executionContextId }),
+    ])) as [{ object?: { objectId?: string } }, { object?: { objectId?: string } }];
+    targetObjId = targetResolved?.object?.objectId;
+    hitObjId = hitResolved?.object?.objectId;
+    if (!targetObjId || !hitObjId) return false;
+    const res = (await dbg.sendCommand("Runtime.callFunctionOn", {
+      objectId: targetObjId,
+      arguments: [{ objectId: hitObjId }],
+      returnByValue: true,
+      functionDeclaration: `function(hitNode) {
+        return Boolean(hitNode && (this === hitNode || (typeof this.contains === "function" && this.contains(hitNode))));
+      }`,
+    })) as { result?: { value?: unknown } };
+    return res?.result?.value === true;
+  } catch {
+    return false;
+  } finally {
+    if (targetObjId)
+      await dbg.sendCommand("Runtime.releaseObject", { objectId: targetObjId }).catch(() => {});
+    if (hitObjId) await dbg.sendCommand("Runtime.releaseObject", { objectId: hitObjId }).catch(() => {});
   }
 }
 
@@ -190,15 +276,15 @@ export async function captureAxSnapshotOnGuest(
     rec.refMap.set(el.ref, el);
   }
 
-  const metrics = (await rec.webContents
-    .executeJavaScript(
-      `({scrollY:Math.round(window.scrollY||0),scrollHeight:Math.round(document.documentElement?.scrollHeight||0),viewportHeight:Math.round(window.innerHeight||0)})`
-    )
-    .catch(() => ({ scrollY: 0, scrollHeight: 0, viewportHeight: 0 }))) as {
+  const metrics = await evaluateInIsolatedWorld<{
     scrollY: number;
     scrollHeight: number;
     viewportHeight: number;
-  };
+  }>(
+    rec,
+    `({scrollY:Math.round(window.scrollY||0),scrollHeight:Math.round(document.documentElement?.scrollHeight||0),viewportHeight:Math.round(window.innerHeight||0)})`,
+    "VeloomSnapshot"
+  ).catch(() => ({ scrollY: 0, scrollHeight: 0, viewportHeight: 0 }));
   return { elements, summaryText, metrics };
 }
 
@@ -232,8 +318,32 @@ export async function inspectLiveDomElement(
   try {
     await ensureGuestDebugger(rec);
     const dbg = rec.webContents.debugger;
+    const [descRes, axRes, executionContextId] = await Promise.all([
+      dbg
+        .sendCommand("DOM.describeNode", { backendNodeId: el.backendDOMNodeId })
+        .catch(() => null) as Promise<{ node?: { attributes?: string[] } } | null>,
+      dbg
+        .sendCommand("Accessibility.getPartialAXTree", {
+          backendNodeId: el.backendDOMNodeId,
+          fetchRelatives: false,
+        })
+        .catch(() => null) as Promise<{ nodes?: RawCdpAxNode[] } | null>,
+      createIsolatedWorldContext(rec, "VeloomInspect"),
+    ]);
+    const attrMap = parseCdpAttributes(descRes?.node?.attributes);
+    const attrType = (attrMap.get("type") ?? "").toLowerCase();
+    const attrLabel = (attrMap.get("aria-label") || attrMap.get("title") || attrMap.get("placeholder") || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 140);
+    const axName =
+      typeof axRes?.nodes?.[0]?.name?.value === "string"
+        ? axRes.nodes[0].name.value.replace(/\s+/g, " ").trim().slice(0, 140)
+        : "";
+
     const resolved = (await dbg.sendCommand("DOM.resolveNode", {
       backendNodeId: el.backendDOMNodeId,
+      executionContextId,
     })) as { object?: { objectId?: string } };
     const objectId = resolved?.object?.objectId;
     if (!objectId) {
@@ -290,8 +400,8 @@ export async function inspectLiveDomElement(
       return {
         url: currentUrl,
         element: el,
-        liveName: live.name || live.label || el.name,
-        liveInputType: live.type || live.inputType || el.inputType,
+        liveName: attrLabel || axName || live.name || live.label || el.name,
+        liveInputType: attrType || live.type || live.inputType || el.inputType,
       };
     } finally {
       await dbg.sendCommand("Runtime.releaseObject", { objectId }).catch(() => {});
@@ -389,6 +499,25 @@ export async function dispatchGuestDomAction(
     }
     const x = Math.round((quad[0]! + quad[2]! + quad[4]! + quad[6]!) / 4);
     const y = Math.round((quad[1]! + quad[3]! + quad[5]! + quad[7]!) / 4);
+    const executionContextId = await createIsolatedWorldContext(rec, "VeloomClickCheck");
+    const hit = (await dbg.sendCommand("DOM.getNodeForLocation", {
+      x,
+      y,
+      includeUserAgentShadowDOM: false,
+      ignorePointerEventsNone: false,
+    })) as { backendNodeId?: number };
+    const hitBackendId = hit?.backendNodeId;
+    if (typeof hitBackendId !== "number" || hitBackendId <= 0) {
+      throw new Error(`无法核验元素 ${params.ref} 坐标处的顶层节点，已中止点击以防点击劫持，请重新快照。`);
+    }
+    if (hitBackendId !== el.backendDOMNodeId) {
+      const okHit = await isBackendNodeDescendant(dbg, executionContextId, hitBackendId, el.backendDOMNodeId);
+      if (!okHit) {
+        throw new Error(
+          `元素 ${params.ref} 当前被其他页面元素或浮层遮挡，已中止点击以防点击劫持，请重新快照。`
+        );
+      }
+    }
     rec.dispatchingCdpInput = true;
     try {
       await dbg.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "left" });
@@ -416,26 +545,38 @@ export async function dispatchGuestDomAction(
 
   if (params.action === "fill") {
     const text = params.value ?? "";
+    const executionContextId = await createIsolatedWorldContext(rec, "VeloomAction");
     await dbg.sendCommand("DOM.focus", { backendNodeId: el.backendDOMNodeId });
     const resolved = (await dbg.sendCommand("DOM.resolveNode", {
       backendNodeId: el.backendDOMNodeId,
+      executionContextId,
     })) as { object?: { objectId?: string } };
     const objectId = resolved?.object?.objectId;
     rec.dispatchingCdpInput = true;
     try {
       if (objectId) {
         try {
-          await dbg.sendCommand("Runtime.callFunctionOn", {
+          const focusCheck = (await dbg.sendCommand("Runtime.callFunctionOn", {
             objectId,
+            returnByValue: true,
             functionDeclaration: `function() {
               this.focus && this.focus();
+              const active = document.activeElement;
+              const focusOk =
+                !active ||
+                active === this ||
+                (typeof this.contains === "function" && this.contains(active)) ||
+                (typeof this.getRootNode === "function" && this.getRootNode() !== document);
+              if (!focusOk) {
+                return { ok: false, error: "输入焦点被页面脚本转移至其他元素，已中止输入以防劫持。" };
+              }
               if (this.isContentEditable) {
                 const sel = window.getSelection();
                 const range = document.createRange();
                 range.selectNodeContents(this);
                 sel && (sel.removeAllRanges(), sel.addRange(range));
                 document.execCommand("delete");
-                return;
+                return { ok: true };
               }
               const proto = this.tagName === "TEXTAREA"
                 ? HTMLTextAreaElement.prototype
@@ -444,8 +585,12 @@ export async function dispatchGuestDomAction(
               if (setter) setter.call(this, "");
               else if ("value" in this) this.value = "";
               this.dispatchEvent(new Event("input", { bubbles: true }));
+              return { ok: true };
             }`,
-          });
+          })) as { result?: { value?: { ok?: boolean; error?: string } } };
+          if (focusCheck?.result?.value && focusCheck.result.value.ok === false) {
+            throw new Error(focusCheck.result.value.error || "目标输入框无法安全聚焦。");
+          }
         } finally {
           await dbg.sendCommand("Runtime.releaseObject", { objectId }).catch(() => {});
         }
@@ -461,8 +606,10 @@ export async function dispatchGuestDomAction(
 
   // action === "select"
   const val = params.value ?? "";
+  const executionContextId = await createIsolatedWorldContext(rec, "VeloomAction");
   const resolved = (await dbg.sendCommand("DOM.resolveNode", {
     backendNodeId: el.backendDOMNodeId,
+    executionContextId,
   })) as { object?: { objectId?: string } };
   const objectId = resolved?.object?.objectId;
   if (!objectId) {
@@ -502,5 +649,5 @@ export async function extractGuestContent(
   mode: "text" | "tables"
 ): Promise<unknown> {
   const script = EXTRACT_PAGE_SCRIPT.replace("__MODE__", JSON.stringify(mode));
-  return rec.webContents.executeJavaScript(script);
+  return evaluateInIsolatedWorld(rec, script, "VeloomExtract");
 }

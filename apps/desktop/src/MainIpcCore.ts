@@ -1,35 +1,35 @@
-import { readTranscript } from "./DatabaseMessages.js";
-import { revokeTemporaryAttachmentPaths } from "./ChatAttachments.js";
-import { formatSessionMarkdownExport } from "./ChatWordExport.js";
-import { revokeSelectedFiles } from "./LoomiFiles.js";
-import { registerApiProfiles } from "./MainIpcApiProfiles.js";
-import { registerCoreSettingsIpc } from "./MainIpcSettings.js";
 import { mkdir, realpath, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { app, dialog } from "electron";
-import { assertAllowedSessionTarget } from "@veloom/shared/BlockedProviders.js";
-import { getActiveLocale, t } from "@veloom/shared/I18nRuntime.js";
-import { isBlockedSensitiveHostPath } from "@veloom/shared/SensitivePathRules.js";
-import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
-import { z } from "zod";
 import {
   buildApiProviderInfo,
   extractApiProfileId,
   isApiProviderId,
   testSingleCliProvider,
 } from "@veloom/acp-gateway";
-import type { MatterTurnTarget } from "@veloom/shared/MatterAttachment.js";
-import { ownsLoomFrame } from "./CoreLoomIpc.js";
-import { createTextFile, isExistingFile } from "@veloom/shared/ProjectFiles.js";
 import type { AcpProviderId, PromptAttachment, ProviderId } from "@veloom/shared";
+import { assertAllowedSessionTarget } from "@veloom/shared/BlockedProviders.js";
+import { getActiveLocale, t } from "@veloom/shared/I18nRuntime.js";
+import type { MatterTurnTarget } from "@veloom/shared/MatterAttachment.js";
+import { createTextFile, isExistingFile } from "@veloom/shared/ProjectFiles.js";
+import { isBlockedSensitiveHostPath } from "@veloom/shared/SensitivePathRules.js";
+import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
+import { app, dialog } from "electron";
+import { z } from "zod";
+import { revokeTemporaryAttachmentPaths } from "./ChatAttachments.js";
+import { formatSessionMarkdownExport } from "./ChatWordExport.js";
+import { ownsLoomFrame } from "./CoreLoomIpc.js";
+import { readTranscript } from "./DatabaseMessages.js";
+import { normalizeProjectPathForCompare } from "./DatabaseSchema.js";
+import { revokeProjectHtmlPreviewGrants } from "./LocalHtmlPreviewServer.js";
+import { revokeSelectedFiles } from "./LoomiFiles.js";
+import { ensureDefaultPersonalProject } from "./LoomiSessionPool.js";
 import { probeProviderConfig } from "./MainAcpSession.js";
-import { listProviderMentionContext } from "./ProviderMentionContext.js";
-import { CODEX_ISOLATED_CLI_VERSION_RE, detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
-import { registerSearchAndUsageIpc } from "./MainIpcSearchUsage.js";
-import { registerPhase2Ipc } from "./MainIpcPhase2.js";
 import { registerAgentIpc } from "./MainIpcAgent.js";
-import { registerUsabilityIpc } from "./MainIpcUsability.js";
+import { registerApiProfiles } from "./MainIpcApiProfiles.js";
+import { CODEX_ISOLATED_CLI_VERSION_RE, detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
+import { registerPhase2Ipc } from "./MainIpcPhase2.js";
+import { registerSearchAndUsageIpc } from "./MainIpcSearchUsage.js";
 import {
   deleteSessionWithTeardown,
   removeProjectWithTeardown,
@@ -38,27 +38,28 @@ import {
   unwatchProjectFilesUnderRoot,
   updateSessionConfigWithPlanGuard,
 } from "./MainIpcSessionLifecycle.js";
-import { ensureDefaultPersonalProject } from "./LoomiSessionPool.js";
-import { normalizeProjectPathForCompare } from "./DatabaseSchema.js";
-import { revokeProjectHtmlPreviewGrants } from "./LocalHtmlPreviewServer.js";
+import { registerCoreSettingsIpc } from "./MainIpcSettings.js";
+import { registerUsabilityIpc } from "./MainIpcUsability.js";
 import {
   assertInsideProject,
   buildCliSpawnEnv,
   clearTurnPermissions,
   closeLiveSession,
-  sendEvent,
   type MainRuntime,
+  sendEvent,
 } from "./MainRuntime.js";
+import { executeChatTurn } from "./MainTurnExecution.js";
+import { listProviderMentionContext } from "./ProviderMentionContext.js";
+import { createScopedIpcRegistrar } from "./SecureIpc.js";
+import { sanitizeRuntimeEnvVars } from "./SecurityRules.js";
+import { compactSessionHistory } from "./SettingsSystemIpc.js";
+import { createShowcaseWorkspace } from "./ShowcaseStarter.js";
 import {
   annotateProjectPathStatus,
   copyLegacyWorkspaceFiles,
   isInsideAppDataDir,
   rebindProjectPath,
 } from "./UserDataIsolation.js";
-import { createShowcaseWorkspace } from "./ShowcaseStarter.js";
-import { executeChatTurn } from "./MainTurnExecution.js";
-import { compactSessionHistory } from "./SettingsSystemIpc.js";
-import { createScopedIpcRegistrar } from "./SecureIpc.js";
 
 export function registerCoreIpc(rt: MainRuntime): void {
   const handle = createScopedIpcRegistrar(rt, "main-only");
@@ -82,14 +83,20 @@ export function registerCoreIpc(rt: MainRuntime): void {
         ? customPath
         : (rt.cachedPreferences.cliOverrides[providerId]?.cliPath ?? null);
     const dynamicRecipes = await rt.cliAgentInstaller.loadCachedDynamicRecipes();
+    const extraSearchDirs = [
+      ...rt.cliAgentInstaller.getSearchDirs(),
+      ...(rt.cachedPreferences.runtimeEnv?.extraPathDirs ?? []),
+    ];
+    const customVars = sanitizeRuntimeEnvVars(rt.cachedPreferences.runtimeEnv?.customVars);
+    const baseEnv = Object.keys(customVars).length > 0 ? { ...process.env, ...customVars } : process.env;
     const res = await testSingleCliProvider(
       providerId,
       rt.appRoot,
       effectivePath,
-      buildCliSpawnEnv(effectivePath, rt.cliAgentInstaller.getSearchDirs()),
+      buildCliSpawnEnv(effectivePath, extraSearchDirs, undefined, { baseEnv }),
       {
         cliOverrides: rt.cachedPreferences.cliOverrides,
-        extraSearchDirs: rt.cliAgentInstaller.getSearchDirs(),
+        extraSearchDirs,
         dynamicRecipes,
       }
     );
@@ -196,7 +203,16 @@ export function registerCoreIpc(rt: MainRuntime): void {
         const current = rt.db.getProject(projectId, { includeHidden: true });
         if (!current) return { ok: false, error: "未找到该项目" };
         let targetDir = options?.folderPath?.trim() || "";
-        if (!targetDir) {
+        if (targetDir) {
+          const realCand = await realpath(targetDir).catch(() => null);
+          if (
+            !realCand ||
+            (!rt.selectedExternalPaths.has(targetDir) && !rt.selectedExternalPaths.has(realCand))
+          ) {
+            return { ok: false, error: "请通过系统文件夹选择器选择新的项目目录" };
+          }
+          targetDir = realCand;
+        } else {
           const picked = await dialog.showOpenDialog({
             title: "选择新的项目文件夹",
             properties: ["openDirectory", "createDirectory"],

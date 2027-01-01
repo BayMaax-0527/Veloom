@@ -1,6 +1,8 @@
 import { join } from "node:path";
 import { getLoomiDisplayName } from "@veloom/shared";
-import { app, BrowserWindow, Menu, nativeImage, nativeTheme, Tray } from "electron";
+import { canonicalPathsEqualSync } from "@veloom/shared/WinFsHelpers.js";
+import * as electronNs from "electron";
+import { app, BrowserWindow, type IpcMainInvokeEvent, Menu, nativeImage, nativeTheme, Tray } from "electron";
 import {
   loadNativeAppIcon,
   loadNativeTrayIcon,
@@ -18,7 +20,11 @@ import {
 import { registerVeloomMediaProtocol } from "./MediaSession.js";
 import { platformAdapter } from "./PlatformAdapter.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
-import { guardSurfaceNavigation, installSurfaceSandbox } from "./SurfaceSandbox.js";
+import {
+  guardSurfaceNavigation,
+  installSurfaceSandbox,
+  setVeloomMediaRequestGuard,
+} from "./SurfaceSandbox.js";
 import { buildTrayCopy, formatTrayScanTime } from "./TrayMenuLabels.js";
 import { attachHardenedWebviewHost, installHostSessionCsp } from "./WebviewHostGuard.js";
 import { attachWindowStatePersistence, loadWindowState } from "./WindowState.js";
@@ -331,6 +337,38 @@ export function ensureTray(rt: MainRuntime): void {
 }
 
 export function registerMediaProtocol(rt: MainRuntime): void {
+  setVeloomMediaRequestGuard((rawUrl, webContentsId) => {
+    let url: URL;
+    try {
+      url = new URL(rawUrl);
+    } catch {
+      return false;
+    }
+    const mainWc = rt.mainWindow && !rt.mainWindow.isDestroyed() ? rt.mainWindow.webContents : null;
+    const isMain = Boolean(mainWc && !mainWc.isDestroyed() && mainWc.id === webContentsId);
+    if (url.hostname === "plugin-icon") {
+      return isMain;
+    }
+    if (url.hostname !== "asset") {
+      return false;
+    }
+    if (isMain) return true;
+    const rawRoot = url.searchParams.get("root") ?? "";
+    if (!rawRoot) return false;
+    const wc = (
+      electronNs as {
+        webContents?: { fromId?: (id: number) => import("electron").WebContents | undefined };
+      }
+    ).webContents?.fromId?.(webContentsId);
+    if (!wc || wc.isDestroyed()) return false;
+    const winId = rt.workbenchHub?.resolveWindowIdForEvent({
+      sender: wc,
+      senderFrame: wc.mainFrame,
+    } as IpcMainInvokeEvent);
+    if (!winId) return false;
+    const pinnedRoot = rt.workbenchHub?.getState(winId).group.projectRoot;
+    return Boolean(pinnedRoot && canonicalPathsEqualSync(pinnedRoot, rawRoot));
+  });
   installSurfaceSandbox();
   registerVeloomMediaProtocol({
     registeredRoot: (projectRoot) => registeredRoot(rt, projectRoot),

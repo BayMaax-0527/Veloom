@@ -38,6 +38,11 @@ import {
   takeResponse,
 } from "./LoomiContext.js";
 import {
+  recordLoomiDirectEgress,
+  stripCloudMessageImages,
+  stripCloudToolResultImages,
+} from "./LoomiEgressHelper.js";
+import {
   assertInside,
   parseManagedLoomiWorkspaceId,
   prepareFiles,
@@ -565,7 +570,25 @@ async function executeLoomiRound(
         if (toolset.mcpWarnings.length) notices.push("部分外部工具未连接");
         const panel = surfaceProgress();
         const dataMessages = context.buildDataMessages(apiPrompt(blocks), dynamicTurnParts);
-        loomiShield.maskMessages(dataMessages);
+        const blockLoomiCloudImages =
+          isCloudModel &&
+          (loomiPrivacyShieldEnabled ||
+            localOnlyTurnMaterial ||
+            Boolean((r as { privacyProtected?: boolean }).privacyProtected));
+        stripCloudMessageImages(dataMessages, blockLoomiCloudImages);
+        const maskedCount = loomiShield.maskMessages(dataMessages);
+        if (isCloudModel) {
+          recordLoomiDirectEgress(rt, {
+            sessionId,
+            turnId: run.userId ?? sessionId,
+            providerId: model.providerId,
+            modelId,
+            baseUrl: profile.baseUrl,
+            attachedPaths: sessionAuthorizedPaths,
+            maskedCount,
+            shieldEnabled: loomiPrivacyShieldEnabled,
+          });
+        }
         const maskLoomiToolOut = (rawOut: string) => loomiShield.maskToolOutput(rawOut);
         const wrapLoomiExecuteTool = (
           innerExecuteTool: typeof toolset.executeTool
@@ -612,7 +635,8 @@ async function executeLoomiRound(
             for (const path of saved) run.receipt("已写入 " + basename(path));
             if (saved.length && managed && !context.focus?.execution)
               run.saved(await writtenProducts(rt, project, saved));
-            return { ...output, outputText: maskLoomiToolOut(attachUpdate(output.outputText)) };
+            const safeOutput = stripCloudToolResultImages(output, blockLoomiCloudImages);
+            return { ...safeOutput, outputText: maskLoomiToolOut(attachUpdate(safeOutput.outputText)) };
           };
         };
         const loomiExecuteTool = wrapLoomiExecuteTool(toolset.executeTool);
@@ -730,6 +754,12 @@ async function executeLoomiRound(
             verifyAcp: verify,
             onMaterialProgress: run.checkpoint,
             ...(loomiPrivacyShieldEnabled ? { enablePiiShield: true } : {}),
+            ...(isCloudModel &&
+            (loomiPrivacyShieldEnabled ||
+              hasLocalOnlySelectedOrCtx() ||
+              Boolean((r as { privacyProtected?: boolean }).privacyProtected))
+              ? { blockRawCloudImages: true }
+              : {}),
             initialTaintSources: context.hasExternalPreinjectedOriginals
               ? [LOOM_PREINJECTED_EXTERNAL_TAINT_SOURCE]
               : undefined,

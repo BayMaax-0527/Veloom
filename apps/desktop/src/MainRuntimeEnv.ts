@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process";
+import { lookup as dnsLookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import { dirname, win32 as win32Path } from "node:path";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
@@ -24,7 +26,11 @@ import { managedCliBinDirs, managedConnectorSearchDirs } from "./ManagedConnecto
 import { systemCliProxy } from "./MarketplaceActions.js";
 import { platformAdapter } from "./PlatformAdapter.js";
 import { applyProviderScopeLaunchPolicy, sanitizeCodexConfigEnv } from "./ProviderScopeAdapter.js";
-import { sanitizeRuntimeEnvVars, validateElectronFetchUrl } from "./SecurityRules.js";
+import {
+  isBlockedCloudMetadataHost,
+  sanitizeRuntimeEnvVars,
+  validateElectronFetchUrl,
+} from "./SecurityRules.js";
 
 export const execFileAsync = promisify(execFile);
 
@@ -285,8 +291,23 @@ async function electronNetRequestManual(
   });
 }
 
+async function assertNotMetadataFetchTarget(urlStr: string): Promise<void> {
+  const parsed = new URL(urlStr);
+  const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (isBlockedCloudMetadataHost(host)) {
+    throw new Error("安全策略已阻止访问云元数据、链路本地或保留地址");
+  }
+  if (isIP(host) === 0 && host !== "localhost") {
+    const resolved = await dnsLookup(host, { all: true, verbatim: true }).catch(() => null);
+    if (resolved?.some((entry) => isBlockedCloudMetadataHost(entry.address))) {
+      throw new Error("安全策略已阻止访问解析到云元数据或链路本地地址的主机");
+    }
+  }
+}
+
 export const electronFetch: typeof fetch = async (input, init) => {
   const initialUrl = validateElectronFetchUrl(input);
+  await assertNotMetadataFetchTarget(initialUrl);
   const reqObj = input instanceof Request ? input : null;
   const requestedRedirect = init?.redirect ?? reqObj?.redirect ?? "follow";
   const baseInit: Record<string, unknown> = {
@@ -391,6 +412,7 @@ export const electronFetch: typeof fetch = async (input, init) => {
       throw new Error("请求重定向次数过多");
     }
     const nextUrl = new URL(validateElectronFetchUrl(new URL(loc, currentUrl).href));
+    await assertNotMetadataFetchTarget(nextUrl.href);
     if (isBlockedApiBaseUrl(nextUrl.href)) {
       throw new Error(BLOCKED_CLAUDE_POLICY_REASON);
     }

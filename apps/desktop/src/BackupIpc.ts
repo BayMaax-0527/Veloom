@@ -2,13 +2,13 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { app, dialog, shell } from "electron";
 import { resolveLocalePreference, setActiveLocale, t } from "@veloom/shared/I18nRuntime.js";
 import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
 import { isBlockedSensitiveHostPath } from "@veloom/shared/SensitivePathRules.js";
 import type { BackupExportOptions, BackupRestoreOptions } from "@veloom/shared/Types.js";
-import { appendRuntimeDiagnostic, buildSanitizedDiagnosticsMarkdown } from "./BackupDiagnostics.js";
+import { app, dialog, shell } from "electron";
 import { inspectBackupBuffer, restoreSanitizedBackupBuffer } from "./BackupArchive.js";
+import { appendRuntimeDiagnostic, buildSanitizedDiagnosticsMarkdown } from "./BackupDiagnostics.js";
 import {
   listBackupArchivesInDir,
   resolveAutoBackupDir,
@@ -16,32 +16,48 @@ import {
   validateCustomBackupDir,
 } from "./BackupDir.js";
 import { pausedRestore, runtimeArchive, saveUserArchive } from "./BackupRuntime.js";
-import { isInsideAppDataDir } from "./UserDataIsolation.js";
 import { invalidateCoreAcpProviderCache } from "./CoreAcpCache.js";
 import { closeCoreAcpPool } from "./CoreAcpModel.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
-import { createScopedIpcRegistrar } from "./SecureIpc.js";
-import { clearAllPrivacyTaintedSessions } from "./TurnPrivacyRouter.js";
-import { veloomLogger } from "./VeloomLogger.js";
 import {
   applyPreferencesSideEffects,
   clearTurnPermissions,
   closeAllLiveSessions,
+  type MainRuntime,
   notifyLoom2Updated,
   revokeExtensionConnections,
   sendEvent,
   stopActiveFileWatcher,
-  type MainRuntime,
 } from "./MainRuntime.js";
 import { drainAllActiveTurns, setRuntimeQuiescing } from "./MainTurnHelpers.js";
+import { createScopedIpcRegistrar } from "./SecureIpc.js";
 import {
   abortAndDrainCompactions,
   drainAutoBackup,
   drainSettingsMaintenanceTick,
 } from "./SettingsSystemIpc.js";
 import { lacksNativeAuthorization } from "./TaskPermissions.js";
+import { clearAllPrivacyTaintedSessions } from "./TurnPrivacyRouter.js";
+import { isInsideAppDataDir } from "./UserDataIsolation.js";
+import { veloomLogger } from "./VeloomLogger.js";
 
 const restoringRuntimes = new WeakSet<MainRuntime>();
+const authorizedBackupPathsByRuntime = new WeakMap<MainRuntime, Set<string>>();
+function rememberAuthorizedBackupPath(rt: MainRuntime, p: string): void {
+  let set = authorizedBackupPathsByRuntime.get(rt);
+  if (!set) {
+    set = new Set<string>();
+    authorizedBackupPathsByRuntime.set(rt, set);
+  }
+  if (set.size > 512) {
+    const oldest = set.values().next().value;
+    if (oldest) set.delete(oldest);
+  }
+  set.add(p);
+}
+function isAuthorizedBackupPath(rt: MainRuntime, p: string): boolean {
+  return Boolean(authorizedBackupPathsByRuntime.get(rt)?.has(p));
+}
 
 export async function quiesceRuntimeForBackupRestore(rt: MainRuntime): Promise<void> {
   const knownSessions = new Set<string>();
@@ -327,6 +343,14 @@ export function registerBackupIpc(rt: MainRuntime): void {
       proj && existsSync(proj.path)
         ? await listBackupArchivesInDir(resolveProjectBackupDir(proj.path), "project", proj.name)
         : [];
+    for (const item of items) {
+      const real = await realpath(item.path).catch(() => resolve(item.path));
+      rememberAuthorizedBackupPath(rt, real);
+    }
+    for (const item of projectItems) {
+      const real = await realpath(item.path).catch(() => resolve(item.path));
+      rememberAuthorizedBackupPath(rt, real);
+    }
     return {
       dir: resolved.dir,
       isCustom: resolved.isCustom,
@@ -340,6 +364,7 @@ export function registerBackupIpc(rt: MainRuntime): void {
     "veloom:settings:inspectBackup",
     backupAction(async (_e, filePath?: string) => {
       let targetPath = filePath?.trim() || "";
+      let selectedViaDialog = false;
       if (!targetPath) {
         const picked = await dialog.showOpenDialog({
           title: t("rt.dialog.restoreBackupTitle"),
@@ -348,11 +373,17 @@ export function registerBackupIpc(rt: MainRuntime): void {
         });
         if (picked.canceled || picked.filePaths.length === 0) return { ok: false, canceled: true };
         targetPath = picked.filePaths[0];
+        selectedViaDialog = true;
       }
       if (!/\.(?:zip|vbackup)$/i.test(targetPath)) {
         return { ok: false, error: "仅支持 .zip 或 .vbackup 备份文件" };
       }
       const realTarget = await realpath(targetPath).catch(() => resolve(targetPath));
+      if (selectedViaDialog) {
+        rememberAuthorizedBackupPath(rt, realTarget);
+      } else if (!isAuthorizedBackupPath(rt, realTarget)) {
+        return { ok: false, error: "请通过系统文件选择器选择要检查的备份文件" };
+      }
       if (isBlockedSensitiveHostPath({ realTargetPath: realTarget, dataDir: rt.dataDir }).blocked) {
         return { ok: false, error: "已拒绝读取受保护目录中的文件" };
       }
@@ -422,6 +453,7 @@ export function registerBackupIpc(rt: MainRuntime): void {
         passphrase: options?.passphrase,
       });
       const { savedPath, notice } = await saveUserArchive(picked.filePath, archive);
+      rememberAuthorizedBackupPath(rt, await realpath(savedPath).catch(() => resolve(savedPath)));
       const { fileCount, omittedCount } = archive;
       appendRuntimeDiagnostic(
         notice ? "warn" : "info",
@@ -437,6 +469,7 @@ export function registerBackupIpc(rt: MainRuntime): void {
     "veloom:settings:restoreBackup",
     backupAction(async (_e, options?: BackupRestoreOptions) => {
       let targetPath = options?.filePath?.trim() || "";
+      let selectedViaDialog = false;
       if (!targetPath) {
         const picked = await dialog.showOpenDialog({
           title: t("rt.dialog.restoreBackupTitle"),
@@ -445,11 +478,17 @@ export function registerBackupIpc(rt: MainRuntime): void {
         });
         if (picked.canceled || picked.filePaths.length === 0) return { ok: false, canceled: true };
         targetPath = picked.filePaths[0];
+        selectedViaDialog = true;
       }
       if (!/\.(?:zip|vbackup)$/i.test(targetPath)) {
         return { ok: false, restoredFiles: 0, error: "仅支持 .zip 或 .vbackup 备份文件" };
       }
       const realBackupPath = await realpath(targetPath).catch(() => resolve(targetPath));
+      if (selectedViaDialog) {
+        rememberAuthorizedBackupPath(rt, realBackupPath);
+      } else if (!isAuthorizedBackupPath(rt, realBackupPath)) {
+        return { ok: false, restoredFiles: 0, error: "请通过系统文件选择器选择要还原的备份文件" };
+      }
       if (isBlockedSensitiveHostPath({ realTargetPath: realBackupPath, dataDir: rt.dataDir }).blocked) {
         return { ok: false, restoredFiles: 0, error: "已拒绝读取受保护目录中的备份文件" };
       }
@@ -462,6 +501,12 @@ export function registerBackupIpc(rt: MainRuntime): void {
       if (options?.targetProjectPath?.trim()) {
         const targetDir = options.targetProjectPath.trim();
         resolvedTargetProjectPath = await realpath(targetDir);
+        if (
+          !rt.selectedExternalPaths.has(targetDir) &&
+          !rt.selectedExternalPaths.has(resolvedTargetProjectPath)
+        ) {
+          return { ok: false, restoredFiles: 0, error: "请通过系统文件夹选择器选择项目还原目录" };
+        }
         const targetInfo = await stat(resolvedTargetProjectPath);
         if (!targetInfo.isDirectory() || dirname(resolvedTargetProjectPath) === resolvedTargetProjectPath) {
           return { ok: false, restoredFiles: 0, error: "请选择有效的项目文件夹（不能为文件或磁盘根目录）" };

@@ -219,7 +219,7 @@ test("C03 absent, changed, revoked and alternate summary recipients never get a 
   profiles.shift();
   await blocked();
   profiles.push(profile);
-  rt.cachedPreferences.summaryProviderId = "api:other";
+  rt.cachedPreferences.summaryProviderId = "api:missing";
   await blocked();
   rt.cachedPreferences.summaryProviderId = null;
   profile.apiKey = "changed";

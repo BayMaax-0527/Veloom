@@ -204,6 +204,7 @@ export async function assembleDirectWorkbenchSystemParts(
 export interface AcpPromptLeadResult {
   injectedLead: string;
   customPrefix: string;
+  customInstHash: string;
   workspacePrefix: string;
   workspaceInstHash: string;
   workbenchPrefix: string;
@@ -257,8 +258,11 @@ export async function assembleAcpPromptLead(input: {
       });
   const workbenchGuideHash = workbenchGuide ? createHash("sha256").update(workbenchGuide).digest("hex") : "";
   const customInstructions = rt.cachedPreferences.agent?.customInstructions?.trim();
+  const customInstHash = customInstructions
+    ? createHash("sha256").update(customInstructions).digest("hex")
+    : "";
   const customPrefix =
-    !nativeCommand && customInstructions && !entry.customInstructionsInjected
+    !nativeCommand && customInstHash && entry.customInstructionsHash !== customInstHash
       ? `<veloom_user_instructions>\n${customInstructions}\n</veloom_user_instructions>`
       : "";
   const workspacePrefix =
@@ -282,6 +286,7 @@ export async function assembleAcpPromptLead(input: {
   return {
     injectedLead,
     customPrefix,
+    customInstHash,
     workspacePrefix,
     workspaceInstHash,
     workbenchPrefix,

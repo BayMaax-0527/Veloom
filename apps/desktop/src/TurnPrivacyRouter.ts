@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { open, stat } from "node:fs/promises";
 import { extname } from "node:path";
 import type { ContentBlock } from "@agentclientprotocol/sdk";
 import { extractApiProfileId, isApiProviderId } from "@veloom/acp-gateway";
@@ -110,9 +110,9 @@ export interface ChatTurnPrivacyDecision {
   unavailableError?: string;
 }
 
-const MAX_PRIVACY_SNIPPET_FILE_BYTES = 2 * 1024 * 1024;
-const MAX_PRIVACY_SNIPPET_PER_FILE_CHARS = 16_000;
-const MAX_PRIVACY_SNIPPET_TOTAL_CHARS = 48_000;
+const MAX_PRIVACY_SNIPPET_FILE_BYTES = 16 * 1024 * 1024;
+const MAX_PRIVACY_SNIPPET_PER_FILE_CHARS = 32_000;
+const MAX_PRIVACY_SNIPPET_TOTAL_CHARS = 96_000;
 const TEXT_PRIVACY_EXTS = new Set([
   ".txt",
   ".md",
@@ -150,13 +150,52 @@ const TEXT_PRIVACY_EXTS = new Set([
   ".php",
   ".tex",
   ".rtf",
+  ".eml",
 ]);
 const OFFICE_PRIVACY_EXTS = new Set([".docx", ".xlsx", ".xls", ".pptx", ".xlsm"]);
 
+function sampleHeadMidTail(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  const third = Math.floor((maxChars - 16) / 3);
+  const midStart = Math.max(0, Math.floor((text.length - third) / 2));
+  return [text.slice(0, third), text.slice(midStart, midStart + third), text.slice(text.length - third)].join(
+    "\n...\n"
+  );
+}
+
+async function readSampledTextFile(filePath: string, fileSize: number, maxChars: number): Promise<string> {
+  const fh = await open(filePath, "r");
+  try {
+    const headBuf = Buffer.alloc(Math.min(4096, fileSize));
+    const headRead = await fh.read(headBuf, 0, headBuf.length, 0);
+    if (headBuf.subarray(0, headRead.bytesRead).includes(0)) return "";
+    const maxBytes = maxChars * 2;
+    if (fileSize <= maxBytes) {
+      const fullBuf = Buffer.alloc(fileSize);
+      const readRes = await fh.read(fullBuf, 0, fileSize, 0);
+      return fullBuf.subarray(0, readRes.bytesRead).toString("utf8").slice(0, maxChars);
+    }
+    const chunkBytes = Math.floor(maxBytes / 3);
+    const readAt = async (pos: number, len: number) => {
+      const buf = Buffer.alloc(len);
+      const r = await fh.read(buf, 0, len, Math.max(0, Math.min(pos, Math.max(0, fileSize - len))));
+      return buf.subarray(0, r.bytesRead).toString("utf8");
+    };
+    const [head, mid, tail] = await Promise.all([
+      readAt(0, chunkBytes),
+      readAt(Math.floor((fileSize - chunkBytes) / 2), chunkBytes),
+      readAt(fileSize - chunkBytes, chunkBytes),
+    ]);
+    return sampleHeadMidTail([head, mid, tail].join("\n...\n"), maxChars);
+  } finally {
+    await fh.close().catch(() => {});
+  }
+}
+
 /**
- * Extracts bounded text snippets from attached `kind === "file"` documents BEFORE privacy routing
- * so strong PII inside attached spreadsheets/Word/PDF/text files triggers Privacy Model routing
- * and disables Web Search rather than leaking to the default cloud model.
+ * Extracts bounded head/middle/tail text snippets from attached `kind === "file"` documents BEFORE
+ * privacy routing so strong PII inside attached spreadsheets/Word/PDF/text files triggers Privacy
+ * Model routing and disables Web Search rather than leaking to the default cloud model.
  */
 export async function extractAttachmentPrivacySnippets(
   attachments: readonly PromptAttachment[],
@@ -172,19 +211,16 @@ export async function extractAttachmentPrivacySnippets(
       const info = await stat(att.path).catch(() => null);
       if (!info?.isFile() || info.size <= 0) continue;
       let snippet = "";
-      if (OFFICE_PRIVACY_EXTS.has(ext) && info.size <= 16 * 1024 * 1024) {
+      if (OFFICE_PRIVACY_EXTS.has(ext) && info.size <= 32 * 1024 * 1024) {
         const parsed = await readOffice({ filePath: att.path }, ext).catch(() => null);
-        snippet = (parsed?.text ?? "").slice(0, MAX_PRIVACY_SNIPPET_PER_FILE_CHARS);
-      } else if (ext === ".pdf" && info.size <= 16 * 1024 * 1024) {
+        snippet = sampleHeadMidTail(parsed?.text ?? "", MAX_PRIVACY_SNIPPET_PER_FILE_CHARS);
+      } else if (ext === ".pdf" && info.size <= 32 * 1024 * 1024) {
         const pdfText = await readPdf({ filePath: att.path }, async (content) => content.text ?? "").catch(
           () => ""
         );
-        snippet = pdfText.slice(0, MAX_PRIVACY_SNIPPET_PER_FILE_CHARS);
+        snippet = sampleHeadMidTail(pdfText, MAX_PRIVACY_SNIPPET_PER_FILE_CHARS);
       } else if ((TEXT_PRIVACY_EXTS.has(ext) || !ext) && info.size <= MAX_PRIVACY_SNIPPET_FILE_BYTES) {
-        const buf = await readFile(att.path);
-        if (!buf.subarray(0, Math.min(buf.length, 4096)).includes(0)) {
-          snippet = buf.toString("utf8").slice(0, MAX_PRIVACY_SNIPPET_PER_FILE_CHARS);
-        }
+        snippet = await readSampledTextFile(att.path, info.size, MAX_PRIVACY_SNIPPET_PER_FILE_CHARS);
       }
       if (snippet) {
         const remaining = MAX_PRIVACY_SNIPPET_TOTAL_CHARS - totalChars;
@@ -286,13 +322,13 @@ export function resolveConfiguredPrivacyTarget(params: {
     };
   }
   const acp = params.acpProviders?.find((p) => p.id === eff.providerId);
-  if (acp && !acp.ready) {
+  if (params.acpProviders !== undefined && (!acp || !acp.ready)) {
     return {
       privacyModeEnabled: true,
       configured: true,
       inherited: eff.inherited,
       target: null,
-      unavailableError: t("rt.privacy.modelUnavailable", { provider: acp.label || eff.providerId }),
+      unavailableError: t("rt.privacy.modelUnavailable", { provider: acp?.label || eff.providerId }),
     };
   }
   return {
@@ -373,10 +409,10 @@ export async function resolveChatTurnPrivacyDecision(params: {
       persistedPrivacyNotice = true;
     }
   }
+  // Never let an explicit privacyProtected: false toggle untaint a session that already contains
+  // privacy-marked history sent in the full conversation transcript.
   const priorTurnPrivacyMarked =
-    params.turnFlags?.privacyProtected === false
-      ? false
-      : hasSessionPrivacyTainted(params.rt, params.sessionId) || persistedPrivacyNotice;
+    hasSessionPrivacyTainted(params.rt, params.sessionId) || persistedPrivacyNotice;
   const attachmentFileSnippets = await extractAttachmentPrivacySnippets(params.attachments);
   const hasImageAttachment = params.attachments.some((a) => a.kind === "image");
 

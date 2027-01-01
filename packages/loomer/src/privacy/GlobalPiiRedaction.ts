@@ -112,7 +112,7 @@ const KIND_TO_LEGACY_ZH: Partial<Record<GlobalPiiKind, LegacyZhRedactionKind>> =
 };
 
 // Pure ASCII regexes only (zero CJK regexes).
-const ASCII_CONTINUATION_RE = /^(?:[a-z\d_@*]|[.,-]\d|[ \t]+\d|[ \t]*%)/i;
+const ASCII_CONTINUATION_RE = /^(?:[a-z\d_@]|[.,*-]\d|[ \t]+\d|[ \t]*%)/i;
 const EMAIL_RE =
   /(?<![a-z\d.!#$%&'*+/=?^_{|}~@-])\*{0,2}([a-z\d_%+-][a-z\d._%+-]{0,63}@(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z]{2,63})(?![a-z\d_@-]|\.[a-z\d])/gi;
 const E164_PHONE_RE =
@@ -157,6 +157,17 @@ const EN_CONTACT_LABELS = ["tel", "mobile", "phone", "cell"] as const;
 const ZH_ID_LABELS = ["身份证号码", "身份证号", "身份证", "证件号码", "证件号", "证件"] as const;
 
 const EN_ID_LABELS = ["resident id", "national id", "id number", "id card"] as const;
+
+const ZH_SSN_LABELS = ["社保号", "社会保障号", "美国社保号"] as const;
+
+const EN_SSN_LABELS = [
+  "social security number",
+  "social security no",
+  "social security",
+  "ssn",
+  "tax id",
+  "tin",
+] as const;
 
 const ZH_CARD_LABELS = [
   "银行卡号码",
@@ -322,22 +333,38 @@ function hasDisqualifyingContinuation(tail: string, checkEnglishCurrency = false
   return false;
 }
 
-function extractSameLineContextBefore(source: string, index: number, maxLookback = 36): string {
+const TRAILING_LABEL_WRAPPER_CHARS = new Set([
+  " ",
+  "\t",
+  '"',
+  "'",
+  "`",
+  "*",
+  "_",
+  "|",
+  ",",
+  "(",
+  "\uff08",
+  "[",
+  "\u3010",
+]);
+
+const LABEL_CONNECTOR_CHARS = new Set([":", "\uff1a", "\u4e3a", "\u662f", "=", "#"]);
+
+function extractSameLineContextBefore(source: string, index: number, maxLookback = 42): string {
   const start = Math.max(0, index - maxLookback);
   let slice = source.slice(start, index);
   const lastCr = slice.lastIndexOf("\r");
   const lastLf = slice.lastIndexOf("\n");
   const nl = Math.max(lastCr, lastLf);
   if (nl >= 0) slice = slice.slice(nl + 1);
-  // Strip trailing spaces, optional label connector (:, ：, 为, 是, =, #), and trailing spaces again.
+  // Strip trailing formatting/structural delimiters (quotes, Markdown bold/code/table, CSV, brackets),
+  // optional label connector (:, ：, 为, 是, =, #), and trailing delimiters/whitespace again.
   let end = slice.length;
-  while (end > 0 && (slice[end - 1] === " " || slice[end - 1] === "\t")) end--;
-  if (end > 0) {
-    const ch = slice[end - 1]!;
-    if (ch === ":" || ch === "\uff1a" || ch === "\u4e3a" || ch === "\u662f" || ch === "=" || ch === "#") {
-      end--;
-      while (end > 0 && (slice[end - 1] === " " || slice[end - 1] === "\t")) end--;
-    }
+  while (end > 0 && TRAILING_LABEL_WRAPPER_CHARS.has(slice[end - 1]!)) end--;
+  if (end > 0 && LABEL_CONNECTOR_CHARS.has(slice[end - 1]!)) {
+    end--;
+    while (end > 0 && TRAILING_LABEL_WRAPPER_CHARS.has(slice[end - 1]!)) end--;
   }
   return slice.slice(0, end);
 }
@@ -676,6 +703,8 @@ function collectGlobalPii(
       if (!isValidUsSsnParts(match[1]!, match[2]!, match[3]!)) continue;
       const end = match.index + match[0].length;
       if (hasDisqualifyingContinuation(source.slice(end))) continue;
+      const prefix = extractSameLineContextBefore(source, match.index);
+      if (!endsWithAnyLabel(prefix, ZH_SSN_LABELS, EN_SSN_LABELS)) continue;
       locations.push({ kind: "ssn", start: match.index, end, line: 1 });
     }
   }

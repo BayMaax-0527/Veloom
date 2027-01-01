@@ -189,6 +189,18 @@ test("Wave E: BrowserBridge enforces partition isolation, tiered approvals, huma
         },
         sendCommand: async (cmd: string, params?: Record<string, unknown>) => {
           cdpCalls.push({ cmd, params });
+          if (cmd === "Page.getFrameTree") {
+            return { frameTree: { frame: { id: "frame-main" } } };
+          }
+          if (cmd === "Page.createIsolatedWorld") {
+            return { executionContextId: 42 };
+          }
+          if (cmd === "Runtime.evaluate") {
+            assert.equal(params?.contextId, 42, "Runtime.evaluate must execute in isolated world");
+            return {
+              result: { value: { scrollY: 0, scrollHeight: 1200, viewportHeight: 800, text: "ERP" } },
+            };
+          }
           if (cmd === "Accessibility.getFullAXTree") {
             return {
               nodes: [
@@ -207,8 +219,12 @@ test("Wave E: BrowserBridge enforces partition isolation, tiered approvals, huma
             };
           }
           if (cmd === "DOM.resolveNode") {
+            assert.equal(params?.executionContextId, 42, "DOM.resolveNode must target isolated world");
             const bid = params?.backendNodeId;
             return { object: { objectId: `obj-${String(bid)}` } };
+          }
+          if (cmd === "DOM.getNodeForLocation") {
+            return { backendNodeId: 201 };
           }
           if (cmd === "Runtime.callFunctionOn") {
             const objId = String(params?.objectId ?? "");

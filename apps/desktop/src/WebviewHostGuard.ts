@@ -1,12 +1,17 @@
 import { buildHostWindowCsp } from "@veloom/shared/HtmlPreviewCsp.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
+import * as electronNs from "electron";
 import { app, type BrowserWindow, session } from "electron";
 import {
   ALLOWED_BROWSER_BRIDGE_PARTITION,
   GuestPopupGuard,
   sanitizeBrowserDownloadFilename,
 } from "./BrowserBridgePolicy.js";
-import { isBlockedBrowserSubresourceUrl } from "./BrowserDownloadGuard.js";
+import {
+  evaluateBrowserResponseIp,
+  isBlockedBrowserSubresourceUrl,
+  isBlockedBrowserSubresourceUrlAsync,
+} from "./BrowserDownloadGuard.js";
 import { resolveTrustedDevUrl } from "./CrashGuardPolicy.js";
 import {
   buildLocalHtmlPreviewPartition,
@@ -29,7 +34,7 @@ const GUEST_POPUP_GESTURE_INPUT_TYPES = new Set([
   "rawKeyDown",
 ]);
 
-const hardenedWebviewPartitions = new Set<string>();
+const hardenedGuestSessions = new WeakSet<Electron.Session>();
 const localPreviewSessionPartitions = new WeakMap<Electron.Session, string>();
 const localPreviewPartitionRefCounts = new Map<string, number>();
 const attachedWebviewHosts = new WeakSet<Electron.WebContents>();
@@ -104,12 +109,12 @@ export function installHostSessionCsp(): void {
 }
 
 export function ensureHardenedGuestPartition(partitionName: string, rt: MainRuntime): void {
-  if (hardenedWebviewPartitions.has(partitionName)) return;
-  hardenedWebviewPartitions.add(partitionName);
   const isLocalPreviewPartition = LOCAL_HTML_PREVIEW_PARTITION_RE.test(partitionName);
   const guestSession = isLocalPreviewPartition
     ? session.fromPartition(partitionName, { cache: false })
     : session.fromPartition(partitionName);
+  if (hardenedGuestSessions.has(guestSession)) return;
+  hardenedGuestSessions.add(guestSession);
   guestSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
     callback(false);
   });
@@ -135,18 +140,101 @@ export function ensureHardenedGuestPartition(partitionName: string, rt: MainRunt
     });
     return;
   }
+  const getGuestApprovedHosts = (guestId: number | null) =>
+    guestId !== null && rt.browserBridge
+      ? rt.browserBridge.getApprovedPrivateHostsForGuest(guestId)
+      : undefined;
+  const blockGuestOnSsrf = (guestId: number | null, resourceType: string | undefined, reason: string) => {
+    if (guestId === null) return;
+    if (resourceType === "mainFrame" || resourceType === "subFrame") {
+      if (rt.browserBridge) {
+        rt.browserBridge.markGuestBlockedForSsrf(guestId, reason);
+        return;
+      }
+      try {
+        const wc = (
+          electronNs as {
+            webContents?: { fromId?: (id: number) => import("electron").WebContents | undefined };
+          }
+        ).webContents?.fromId?.(guestId);
+        if (wc && !wc.isDestroyed()) {
+          wc.stop();
+          if (resourceType === "mainFrame") void wc.loadURL("about:blank").catch(() => {});
+        }
+      } catch {
+        // ignore if webContents already torn down
+      }
+    }
+  };
   guestSession.webRequest.onBeforeRequest((details, callback) => {
+    const reqUrl = details.url;
+    if (
+      reqUrl === "about:blank" ||
+      reqUrl.startsWith("about:srcdoc") ||
+      reqUrl.startsWith("data:") ||
+      reqUrl.startsWith("blob:")
+    ) {
+      callback({ cancel: false });
+      return;
+    }
     const guestId =
       typeof details.webContentsId === "number" && details.webContentsId > 0 ? details.webContentsId : null;
-    const approvedHosts =
-      guestId !== null && rt.browserBridge
-        ? rt.browserBridge.getApprovedPrivateHostsForGuest(guestId)
-        : undefined;
-    if (isBlockedBrowserSubresourceUrl(details.url, approvedHosts)) {
+    const approvedHosts = getGuestApprovedHosts(guestId);
+    if (isBlockedBrowserSubresourceUrl(reqUrl, approvedHosts)) {
+      blockGuestOnSsrf(
+        guestId,
+        details.resourceType,
+        "安全拦截：禁止访问链路本地、云元数据或未授权的本机/内网地址。"
+      );
       callback({ cancel: true });
       return;
     }
-    callback({ cancel: false });
+    const isFrame = details.resourceType === "mainFrame" || details.resourceType === "subFrame";
+    void isBlockedBrowserSubresourceUrlAsync(reqUrl, approvedHosts, { bypassCache: isFrame })
+      .then((verdict) => {
+        if (verdict.blocked) {
+          blockGuestOnSsrf(guestId, details.resourceType, verdict.reason ?? "安全拦截：DNS 校验未通过。");
+          callback({ cancel: true });
+          return;
+        }
+        callback({ cancel: false });
+      })
+      .catch(() => {
+        blockGuestOnSsrf(guestId, details.resourceType, "安全拦截：DNS 校验失败，已拒绝请求。");
+        callback({ cancel: true });
+      });
+  });
+  guestSession.webRequest.onBeforeRedirect?.((details) => {
+    const guestId =
+      typeof details.webContentsId === "number" && details.webContentsId > 0 ? details.webContentsId : null;
+    const approvedHosts = getGuestApprovedHosts(guestId);
+    if (details.redirectURL && isBlockedBrowserSubresourceUrl(details.redirectURL, approvedHosts)) {
+      blockGuestOnSsrf(
+        guestId,
+        details.resourceType,
+        "安全拦截：重定向目标指向链路本地、云元数据或未授权的本机/内网地址。"
+      );
+      return;
+    }
+    if (details.ip) {
+      void evaluateBrowserResponseIp({ url: details.url, ip: details.ip }, approvedHosts).then((verdict) => {
+        if (verdict.blocked) {
+          blockGuestOnSsrf(guestId, details.resourceType, verdict.reason ?? "安全拦截：响应 IP 违规。");
+        }
+      });
+    }
+  });
+  guestSession.webRequest.onResponseStarted?.((details) => {
+    const ip = (details as { ip?: string }).ip;
+    if (!ip) return;
+    const guestId =
+      typeof details.webContentsId === "number" && details.webContentsId > 0 ? details.webContentsId : null;
+    const approvedHosts = getGuestApprovedHosts(guestId);
+    void evaluateBrowserResponseIp({ url: details.url, ip }, approvedHosts).then((verdict) => {
+      if (verdict.blocked) {
+        blockGuestOnSsrf(guestId, details.resourceType, verdict.reason ?? "安全拦截：响应 IP 违规。");
+      }
+    });
   });
   guestSession.on("will-download", (_event, item, webContents) => {
     const id = `dl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -284,7 +372,6 @@ export function attachHardenedWebviewHost(
           return;
         }
         localPreviewPartitionRefCounts.delete(partitionName);
-        hardenedWebviewPartitions.delete(partitionName);
         void guestSession.clearStorageData().catch(() => {});
       });
     }

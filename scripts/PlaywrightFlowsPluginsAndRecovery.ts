@@ -259,8 +259,11 @@ async function runCleanRoomRestoreCheck(params: {
     const page = await app.firstWindow({ timeout: 30_000 });
     await page.locator("#root > *").first().waitFor({ state: "visible", timeout: 20_000 });
 
+    await app.evaluate(({ dialog }, p) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [p] });
+    }, params.archivePath);
     const out = await page.evaluate(
-      async ({ archivePath, passphrase, rejectWrongPassphrase }) => {
+      async ({ passphrase, rejectWrongPassphrase }) => {
         const w = window as unknown as {
           veloom: {
             settings: {
@@ -276,14 +279,11 @@ async function runCleanRoomRestoreCheck(params: {
         let rejectedWrong = false;
         if (rejectWrongPassphrase) {
           const bad = await w.veloom.settings.restoreBackup({
-            filePath: archivePath,
             passphrase: "Wrong-Passphrase-999!",
           });
           rejectedWrong = !bad.ok;
         }
-        const good = await w.veloom.settings.restoreBackup(
-          passphrase ? { filePath: archivePath, passphrase } : { filePath: archivePath }
-        );
+        const good = await w.veloom.settings.restoreBackup(passphrase ? { passphrase } : {});
         if (!good.ok) {
           return {
             ok: false,
@@ -302,7 +302,6 @@ async function runCleanRoomRestoreCheck(params: {
         return { ok: true, error: "", projectCount: projects.length, sessionCount, rejectedWrong };
       },
       {
-        archivePath: params.archivePath,
         passphrase: params.passphrase ?? "",
         rejectWrongPassphrase: Boolean(params.rejectWrongPassphrase),
       }

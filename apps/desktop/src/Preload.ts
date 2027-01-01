@@ -26,6 +26,60 @@ import { WORKBENCH_WINDOW_ARG_FLAG, type WorkbenchWindowId } from "@veloom/share
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import { buildDetachedWorkbenchApi } from "./PreloadDetachedWorkbench.js";
 
+const TRUSTED_DROP_TTL_MS = 2 * 60 * 1000;
+const trustedDropPaths = new Map<string, number>();
+const hasTrustedGestureHook = typeof window !== "undefined" && typeof window.addEventListener === "function";
+function recordTrustedGestureFiles(files: ArrayLike<File> | null | undefined): void {
+  if (!files?.length) return;
+  const now = Date.now();
+  for (const [p, ts] of trustedDropPaths) if (now - ts > TRUSTED_DROP_TTL_MS) trustedDropPaths.delete(p);
+  const fresh: string[] = [];
+  for (let i = 0; i < files.length; i += 1) {
+    const file = files[i];
+    if (!file) continue;
+    try {
+      const hostPath = webUtils.getPathForFile(file);
+      if (!hostPath) continue;
+      trustedDropPaths.delete(hostPath);
+      trustedDropPaths.set(hostPath, now);
+      fresh.push(hostPath);
+      while (trustedDropPaths.size > 256) trustedDropPaths.delete(trustedDropPaths.keys().next().value!);
+    } catch {
+      // ignore non-host file
+    }
+  }
+  for (let s = 0; s < fresh.length; s += 64) {
+    void ipcRenderer.invoke("veloom:files:attestNativeDrop", fresh.slice(s, s + 64)).catch(() => {});
+  }
+}
+function isTrustedGesturePath(hostPath: string): boolean {
+  if (!hasTrustedGestureHook) return true;
+  const ts = trustedDropPaths.get(hostPath);
+  if (ts === undefined || Date.now() - ts > TRUSTED_DROP_TTL_MS) {
+    trustedDropPaths.delete(hostPath);
+    return false;
+  }
+  return true;
+}
+if (hasTrustedGestureHook) {
+  window.addEventListener("drop", (e) => e.isTrusted && recordTrustedGestureFiles(e.dataTransfer?.files), {
+    capture: true,
+  });
+  window.addEventListener(
+    "paste",
+    (e) => {
+      if (!e.isTrusted) return;
+      const files: File[] = Array.from(e.clipboardData?.files ?? []);
+      for (const item of Array.from(e.clipboardData?.items ?? [])) {
+        const f = item.kind === "file" ? item.getAsFile() : null;
+        if (f) files.push(f);
+      }
+      recordTrustedGestureFiles(files);
+    },
+    { capture: true }
+  );
+}
+
 export function invokeContract<C extends VeloomTypedInvokeChannel>(
   channel: C,
   ...args: IpcInvokeArgs<C>
@@ -198,8 +252,12 @@ const api: VeloomApi = {
           hostPath = "";
         }
         if (hostPath) {
-          nativePathSet.add(hostPath);
-          extraPathSet.delete(hostPath);
+          if (isTrustedGesturePath(hostPath)) {
+            nativePathSet.add(hostPath);
+            extraPathSet.delete(hostPath);
+          } else {
+            warnings.push(`已拒绝未通过原生拖放或粘贴授权的本机路径「${file.name || "文件"}」`);
+          }
           continue;
         }
         if (file.type && /^image\/(png|jpeg|webp|gif)$/i.test(file.type)) {
@@ -718,7 +776,7 @@ const api: VeloomApi = {
       for (const file of Array.from(files ?? [])) {
         try {
           const p = webUtils.getPathForFile(file);
-          if (p) paths.push(p);
+          if (p && isTrustedGesturePath(p)) paths.push(p);
         } catch {
           // ignore non-host file
         }

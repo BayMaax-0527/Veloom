@@ -523,7 +523,8 @@ export const ZH_SETTINGS_CORE = {
     "默认开启，为使用云端模型提供最后一道防线：识别到敏感信息、受保护路径或仅本机内容时自动切换隐私信息模型，发往外部模型自动本机可逆脱敏并还原。若全程使用本机或企业可控私有模型，可关闭以全部走常规模型。",
   "sc.chat.privacyEngineLabel": "隐私信息模型引擎",
   "sc.chat.privacyEngineDesc":
-    "可选本机、企业自建服务器或任意云端 API / ACP 模型；Loomi 默认继承此配置并支持单独覆盖。",
+    "可选本机、企业自建服务器或直连 API 模型（不支持云端 ACP CLI，因外部 CLI 原生工具无法经过本机脱敏网关）；Loomi 默认继承此配置并支持单独覆盖。",
+  "sc.chat.statusCloudAcpUnsafe": " · 外部 CLI 无法脱敏",
   "sc.chat.privacyEngineNone": "未指定（命中敏感内容时对外部模型自动本机脱敏）",
   "sc.chat.privacyModelLabel": "隐私信息模型",
   "sc.chat.privacyThoughtLabel": "隐私模型思考强度",

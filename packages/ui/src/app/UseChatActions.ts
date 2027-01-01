@@ -1,4 +1,5 @@
 import type { MessageRecord, ProjectRecord, ProviderId } from "@veloom/shared";
+import { thoughtLevelsForModel } from "@veloom/shared/CoreTypes.js";
 import { t } from "@veloom/shared/I18n.js";
 import {
   briefTurnIssue,
@@ -67,6 +68,7 @@ export function useChatActions(params: UseChatActionsParams) {
     setDraftModeId,
     draftLoomRef,
     setDraftLoomRef,
+    providerConfigs,
     setProviderConfigs,
     setLoadingConfig,
     hasNativeCompactCommand,
@@ -386,7 +388,7 @@ export function useChatActions(params: UseChatActionsParams) {
 
   async function updateSessionChoice(
     targetSessionId: string,
-    patch: { modelId: string } | { thoughtLevel: string } | { modeId: string }
+    patch: { modelId: string; thoughtLevel?: string | null } | { thoughtLevel: string } | { modeId: string }
   ) {
     try {
       const res = await getVeloomClient().sessions.updateConfig(targetSessionId, patch);
@@ -403,8 +405,17 @@ export function useChatActions(params: UseChatActionsParams) {
 
   async function handleSelectModel(modelId: string) {
     if (isStreaming) return;
-    if (!activeSessionId) return setDraftModelId(modelId);
-    await updateSessionChoice(activeSessionId, { modelId });
+    const levels = thoughtLevelsForModel(providerConfigs?.[currentProviderId] ?? null, modelId);
+    if (!activeSessionId) {
+      setDraftModelId(modelId);
+      if (draftThoughtLevel && !levels.some((lvl) => lvl.value === draftThoughtLevel)) {
+        setDraftThoughtLevel(null);
+      }
+      return;
+    }
+    const clearThought =
+      Boolean(currentThoughtLevel) && !levels.some((lvl) => lvl.value === currentThoughtLevel);
+    await updateSessionChoice(activeSessionId, clearThought ? { modelId, thoughtLevel: null } : { modelId });
   }
 
   async function handleSelectThoughtLevel(thoughtLevel: string) {

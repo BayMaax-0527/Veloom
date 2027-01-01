@@ -10,7 +10,7 @@ import type {
   SessionRecord,
   TimelineBlock,
 } from "@veloom/shared/Types.js";
-import { historyId, historyText, scopedHistory, type HistoryScope } from "./ConversationHistory.js";
+import { type HistoryScope, historyId, historyText, scopedHistory } from "./ConversationHistory.js";
 import { type MainRuntime, sendEvent } from "./MainRuntime.js";
 
 function syncHandoffAttentionBadge(rt: MainRuntime): void {
@@ -195,6 +195,7 @@ async function decide(rt: MainRuntime, event: HistoryPreviewEvent, signal: Abort
     syncHandoffAttentionBadge(rt);
     signal.addEventListener("abort", cancel, { once: true });
     if (
+      rt.cachedPreferences.notifications?.permissionNeededInBackground !== false &&
       rt.mainWindow &&
       !rt.mainWindow.isDestroyed() &&
       (!rt.mainWindow.isFocused() || rt.mainWindow.isMinimized())

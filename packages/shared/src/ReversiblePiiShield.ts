@@ -21,8 +21,13 @@ const SHIELD_RULESET: Partial<GlobalPiiRuleset> = {
   regionalPacks: ["en-US", "zh-CN"],
 };
 
-const PLACEHOLDER_RE = /\{\{(?:SECRET|EMAIL|PHONE|TEL|ID|SSN|CARD|PAY)_\d+\}\}/g;
-const MAX_PARTIAL_TAIL_CHARS = 24;
+const MAX_PARTIAL_TAIL_CHARS = 40;
+
+function generateShieldNonce(): string {
+  const bytes = new Uint8Array(4);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 export interface ReversiblePiiShield {
   mask: (text: string) => { text: string; replacedCount: number };
@@ -37,23 +42,33 @@ export interface ReversiblePiiShield {
 /**
  * Optional reversible PII shield reusing `LoomRedaction.findRedactions`.
  * Replaces detected phone numbers, IDs, bank cards, emails, and linked salaries
- * with deterministic placeholders (`{{PHONE_1}}`, `{{ID_1}}`, etc.) before egress
- * and restores them seamlessly in replies (including split streaming chunks).
+ * with per-instance random-nonce placeholders (`[[VPII_<8hex>_PHONE_1]]`, etc.)
+ * before egress and restores them seamlessly in replies (including split streaming chunks).
  */
 export function createReversiblePiiShield(): ReversiblePiiShield {
+  const nonce = generateShieldNonce();
+  const tokenOpenPrefix = `[[VPII_${nonce}_`;
+  const placeholderRe = new RegExp(
+    `\\[\\[VPII_${nonce}_(?:SECRET|EMAIL|PHONE|TEL|ID|SSN|CARD|PAY|PII)_\\d+\\]\\]`,
+    "g"
+  );
   const valueToToken = new Map<string, string>();
   const tokenToValue = new Map<string, string>();
   const counters: Record<string, number> = {};
   let totalMasked = 0;
 
-  const getOrCreateToken = (kind: GlobalPiiKind, rawValue: string): string => {
+  const getOrCreateToken = (kind: GlobalPiiKind, rawValue: string, sourceText: string): string => {
     const key = `${kind}:${rawValue}`;
     const existing = valueToToken.get(key);
     if (existing) return existing;
     const prefix = KIND_TOKEN_PREFIX[kind] ?? "PII";
-    const nextNum = (counters[prefix] ?? 0) + 1;
+    let nextNum = (counters[prefix] ?? 0) + 1;
+    let token = `${tokenOpenPrefix}${prefix}_${nextNum}]]`;
+    while (tokenToValue.has(token) || sourceText.includes(token)) {
+      nextNum += 1;
+      token = `${tokenOpenPrefix}${prefix}_${nextNum}]]`;
+    }
     counters[prefix] = nextNum;
-    const token = `{{${prefix}_${nextNum}}}`;
     valueToToken.set(key, token);
     tokenToValue.set(token, rawValue);
     return token;
@@ -69,7 +84,7 @@ export function createReversiblePiiShield(): ReversiblePiiShield {
     let cursor = 0;
     for (const loc of locations) {
       const original = text.slice(loc.start, loc.end);
-      const token = getOrCreateToken(loc.kind, original);
+      const token = getOrCreateToken(loc.kind, original, text);
       parts.push(text.slice(cursor, loc.start), token);
       cursor = loc.end;
     }
@@ -79,8 +94,8 @@ export function createReversiblePiiShield(): ReversiblePiiShield {
   };
 
   const unmask = (text: string): string => {
-    if (!text || tokenToValue.size === 0 || !text.includes("{{")) return text;
-    return text.replace(PLACEHOLDER_RE, (match) => tokenToValue.get(match) ?? match);
+    if (!text || tokenToValue.size === 0 || !text.includes(tokenOpenPrefix)) return text;
+    return text.replace(placeholderRe, (match) => tokenToValue.get(match) ?? match);
   };
 
   const createStreamUnmasker = () => {
@@ -94,11 +109,11 @@ export function createReversiblePiiShield(): ReversiblePiiShield {
           return out;
         }
         const combined = pending + chunk;
-        const openIdx = combined.lastIndexOf("{{");
-        const singleOpenIdx = combined.endsWith("{") && !combined.endsWith("{{") ? combined.length - 1 : -1;
+        const openIdx = combined.lastIndexOf("[[");
+        const singleOpenIdx = combined.endsWith("[") && !combined.endsWith("[[") ? combined.length - 1 : -1;
         let holdFrom = -1;
         if (openIdx >= 0 && combined.length - openIdx <= MAX_PARTIAL_TAIL_CHARS) {
-          const closeIdx = combined.indexOf("}}", openIdx + 2);
+          const closeIdx = combined.indexOf("]]", openIdx + 2);
           if (closeIdx === -1) holdFrom = openIdx;
         }
         if (holdFrom < 0 && singleOpenIdx >= 0) {

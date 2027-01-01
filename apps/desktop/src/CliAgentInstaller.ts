@@ -1,13 +1,13 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmod, mkdir, readdir, realpath, stat, unlink, writeFile } from "node:fs/promises";
 import { isIP } from "node:net";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
-import { shell } from "electron";
 import {
-  CURATED_CLI_RECIPES,
   buildCuratedWithRegistryEnrichment,
+  CURATED_CLI_RECIPES,
+  type DynamicCliAgentRecipe,
   detectProviders,
   fetchDynamicAcpRegistry,
   getCuratedCliRecipe,
@@ -15,7 +15,6 @@ import {
   probeCliAuthStatus,
   readCachedAcpRegistry,
   stripAnsiAndControls,
-  type DynamicCliAgentRecipe,
 } from "@veloom/acp-gateway";
 import {
   assertAllowedCliProvider,
@@ -23,7 +22,6 @@ import {
   isBlockedCliProviderId,
 } from "@veloom/shared/BlockedProviders.js";
 import { isContainedPath } from "@veloom/shared/SecurityRules.js";
-import { mergeProcessEnv } from "@veloom/shared/WinFsHelpers.js";
 import type {
   CliCatalogItem,
   CliCatalogResponse,
@@ -33,6 +31,13 @@ import type {
   CliOverrideConfig,
   ProviderInfo,
 } from "@veloom/shared/Types.js";
+import { mergeProcessEnv } from "@veloom/shared/WinFsHelpers.js";
+import { shell } from "electron";
+import { syncProviderAfterLifecycleChange } from "./AcpProviderLaunchSync.js";
+import { sanitizeExternalHttpUrl } from "./CrashGuardPolicy.js";
+import { isolateCodex } from "./MainIpcCliAgents.js";
+import type { MainRuntime } from "./MainRuntime.js";
+import { buildCliSpawnEnv, electronFetch } from "./MainRuntimeEnv.js";
 import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
 import { isPrivateOrReservedIp } from "./PublicWebDns.js";
 import {
@@ -41,10 +46,7 @@ import {
   safeExtractTarGzArchive,
   safeExtractZipArchive,
 } from "./SafeArchiveExtract.js";
-import { isolateCodex } from "./MainIpcCliAgents.js";
-import type { MainRuntime } from "./MainRuntime.js";
-import { buildCliSpawnEnv, electronFetch } from "./MainRuntimeEnv.js";
-import { syncProviderAfterLifecycleChange } from "./AcpProviderLaunchSync.js";
+import { sanitizeRuntimeEnvVars } from "./SecurityRules.js";
 
 const SAFE_CLI_PROVIDER_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const SAFE_PACKAGE_ARG_RE = /^[a-zA-Z0-9@][a-zA-Z0-9@._/:+-]{0,213}$/;
@@ -155,7 +157,14 @@ export class CliAgentInstaller {
     dirs.push(this.getDefaultCustomInstallDir());
     dirs.push(...managedConnectorSearchDirs(this.rt.dataDir));
     dirs.push(join(homedir(), ".local", "share", "veloom", "cli-agents"));
+    dirs.push(...(this.rt.cachedPreferences.runtimeEnv?.extraPathDirs ?? []));
     return Array.from(new Set(dirs));
+  }
+
+  private getCliSpawnEnv(cliPath?: string | null) {
+    const customVars = sanitizeRuntimeEnvVars(this.rt.cachedPreferences.runtimeEnv?.customVars);
+    const baseEnv = Object.keys(customVars).length > 0 ? { ...process.env, ...customVars } : process.env;
+    return buildCliSpawnEnv(cliPath, this.getSearchDirs(), undefined, { baseEnv });
   }
 
   async loadCachedDynamicRecipes(): Promise<DynamicCliAgentRecipe[]> {
@@ -194,7 +203,7 @@ export class CliAgentInstaller {
         dynamicRecipes,
         onlyInstalledOrAdded: false,
         includeAuthStatus: true,
-        extraEnv: buildCliSpawnEnv(null, this.getSearchDirs()),
+        extraEnv: this.getCliSpawnEnv(null),
       })
     ).map((p) => isolateCodex(p, this.rt.appRoot, this.rt.cachedPreferences.codexSessionIsolation, true));
     const byId = new Map<string, ProviderInfo>(detected.map((p) => [p.id, p]));
@@ -342,7 +351,7 @@ export class CliAgentInstaller {
         entry,
         "npm",
         ["install", "--prefix", targetDir, "--no-audit", "--no-fund", recipe.adapterPackage],
-        buildCliSpawnEnv(null, this.getSearchDirs())
+        this.getCliSpawnEnv(null)
       );
       return await this.finalizeInstalledProvider(providerId, {
         installDir: targetDir,
@@ -396,8 +405,9 @@ export class CliAgentInstaller {
       }
 
       if (option.kind === "manual") {
-        if (option.manualUrl && option.manualUrl.startsWith("https://")) {
-          await shell.openExternal(option.manualUrl).catch(() => {});
+        const safeUrl = option.manualUrl ? sanitizeExternalHttpUrl(option.manualUrl) : null;
+        if (safeUrl?.startsWith("https://")) {
+          await shell.openExternal(safeUrl).catch(() => {});
         }
         return {
           ok: false,
@@ -417,7 +427,7 @@ export class CliAgentInstaller {
         this.rt.cachedPreferences = updatedPrefs;
       }
 
-      const env = buildCliSpawnEnv(null, this.getSearchDirs());
+      const env = this.getCliSpawnEnv(null);
       const overridePatch: CliOverrideConfig = {
         addedByUser: true,
         label: item.label,
@@ -808,7 +818,7 @@ export class CliAgentInstaller {
         dynamicRecipes,
         onlyInstalledOrAdded: false,
         includeAuthStatus: false,
-        extraEnv: buildCliSpawnEnv(null, this.getSearchDirs()),
+        extraEnv: this.getCliSpawnEnv(null),
       })
     ).map((p) => isolateCodex(p, this.rt.appRoot, this.rt.cachedPreferences.codexSessionIsolation, true));
     const provider = detected.find((p) => p.id === providerId);
@@ -818,11 +828,7 @@ export class CliAgentInstaller {
       return { ok: false, provider, error: msg };
     }
 
-    const auth = await probeCliAuthStatus(
-      provider,
-      buildCliSpawnEnv(provider.cliPath, this.getSearchDirs()),
-      true
-    );
+    const auth = await probeCliAuthStatus(provider, this.getCliSpawnEnv(provider.cliPath), true);
     provider.authStatus = auth.authStatus;
     provider.authDetail = auth.detail;
 

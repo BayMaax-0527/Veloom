@@ -20,7 +20,11 @@ import {
   type ManagedGuestRecord,
   safeWcMeta,
 } from "./BrowserBridgeDomOps.js";
-import { ALLOWED_BROWSER_BRIDGE_PARTITION, classifyBrowserHostScope } from "./BrowserBridgePolicy.js";
+import {
+  ALLOWED_BROWSER_BRIDGE_PARTITION,
+  classifyBrowserHostScope,
+  inspectBrowserNavigationTarget,
+} from "./BrowserBridgePolicy.js";
 import {
   type PendingHumanHandoff,
   type PendingOpenRequest,
@@ -33,6 +37,7 @@ export interface BrowserBridgeHost {
   openBrowserTab: (url: string) => void;
   emitState: (state: BrowserBridgeControlState) => void;
   onDownloadSaved?: (absPath: string, relativePath: string) => void;
+  lookupImpl?: Parameters<typeof inspectBrowserNavigationTarget>[1];
 }
 
 const IDLE_STATE: BrowserBridgeControlState = {
@@ -66,6 +71,8 @@ export class BrowserBridge {
   private readonly tabControlGraceUntil = new Map<number, { sessionId: string; until: number }>();
   private readonly sessionProjectRoots = new Map<string, string>();
   private readonly approvedPrivateHostsBySession = new Map<string, Set<string>>();
+  private readonly blockedSsrfByGuest = new Map<number, string>();
+  private readonly preApprovedNavUrls = new WeakMap<WebContents, Map<string, number>>();
   private readonly reservedDownloadPaths = new Set<string>();
   private readonly cancelledSessions = new Set<string>();
   private readonly pendingOpens: PendingOpenRequest[] = [];
@@ -83,6 +90,9 @@ export class BrowserBridge {
       resetToIdle: (decision) => this.resetToIdle(decision),
       assertSessionOwnership: (sessionId) => this.assertSessionOwnership(sessionId),
       assertSessionUrlAllowed: (sessionId, rawUrl) => this.assertSessionUrlAllowed(sessionId, rawUrl),
+      assertSessionUrlAllowedAsync: (sessionId, rawUrl, guestId) =>
+        this.assertSessionUrlAllowedAsync(sessionId, rawUrl, guestId),
+      clearGuestSsrfBlock: (guestId) => this.clearGuestSsrfBlock(guestId),
       waitIfPaused: (sessionId, signal) => this.waitIfPaused(sessionId, signal),
       checkPostAwait: (sessionId, rec, signal) => this.checkPostAwait(sessionId, rec, signal),
       setSessionProjectRoot: (sessionId, projectRoot) => {
@@ -167,6 +177,58 @@ export class BrowserBridge {
     return { allowed: true };
   }
 
+  markGuestBlockedForSsrf(guestId: number, reason: string): void {
+    this.blockedSsrfByGuest.set(guestId, reason);
+    const rec = this.guests.get(guestId);
+    if (!rec) return;
+    rec.refMap.clear();
+    rec.snapshotUrl = "";
+    if (!rec.webContents.isDestroyed()) {
+      try {
+        rec.webContents.stop?.();
+      } catch {
+        // ignore stop failure on closing guest
+      }
+      try {
+        void rec.webContents.loadURL?.("about:blank")?.catch?.(() => {});
+      } catch {
+        // ignore blank failure on mock/closing guest
+      }
+    }
+  }
+
+  getGuestSsrfBlockReason(guestId: number): string | undefined {
+    return this.blockedSsrfByGuest.get(guestId);
+  }
+
+  clearGuestSsrfBlock(guestId: number): void {
+    this.blockedSsrfByGuest.delete(guestId);
+  }
+
+  private getOwnerSessionIdForGuest(guestId: number): string | null {
+    return this.state.phase !== "idle" && this.state.tabWebContentsId === guestId
+      ? this.state.sessionId
+      : (this.tabOwners.get(guestId) ?? null);
+  }
+
+  private grantPreApprovedNavUrl(guest: WebContents, url: string): void {
+    let map = this.preApprovedNavUrls.get(guest);
+    if (!map) {
+      map = new Map();
+      this.preApprovedNavUrls.set(guest, map);
+    }
+    map.set(url, Date.now() + 5_000);
+  }
+
+  private consumePreApprovedNavUrl(guest: WebContents, url: string): boolean {
+    const map = this.preApprovedNavUrls.get(guest);
+    if (!map) return false;
+    const expiresAt = map.get(url);
+    if (expiresAt === undefined) return false;
+    map.delete(url);
+    return expiresAt > Date.now();
+  }
+
   private assertSessionUrlAllowed(sessionId: string, rawUrl: string): string | null {
     if (!rawUrl || rawUrl === "about:blank") return null;
     const scope = classifyBrowserHostScope(rawUrl);
@@ -180,6 +242,35 @@ export class BrowserBridge {
       return `安全拦截：当前页面位于未经确认的本机/内网地址（${scope.host}），请先通过导航工具逐主机确认授权。`;
     }
     return null;
+  }
+
+  private async assertSessionUrlAllowedAsync(
+    sessionId: string,
+    rawUrl: string,
+    guestId?: number
+  ): Promise<string | null> {
+    if (guestId !== undefined) {
+      const blockedReason = this.blockedSsrfByGuest.get(guestId);
+      if (blockedReason) return blockedReason;
+    }
+    const syncErr = this.assertSessionUrlAllowed(sessionId, rawUrl);
+    if (syncErr) return syncErr;
+    if (!rawUrl || rawUrl === "about:blank") return null;
+    try {
+      const target = await inspectBrowserNavigationTarget(rawUrl, this.host.lookupImpl);
+      if (target.scope === "blocked_metadata") {
+        return `安全拦截：域名「${target.host}」解析至链路本地、未指定或云元数据地址，已拒绝访问。`;
+      }
+      if (
+        (target.scope === "loopback" || target.scope === "private_network") &&
+        !this.isPrivateHostApproved(sessionId, target.host)
+      ) {
+        return `安全拦截：域名「${target.host}」解析至未经确认的本机/内网地址${target.resolvedIp ? `（${target.resolvedIp}）` : ""}，请先通过导航工具逐主机确认授权。`;
+      }
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : `安全拦截：无法核验目标地址（${rawUrl}）。`;
+    }
   }
 
   private updateState(patch: Partial<BrowserBridgeControlState>): void {
@@ -260,14 +351,54 @@ export class BrowserBridge {
       record.refMap.clear();
       record.snapshotUrl = "";
     });
-    const guardGuestNavigation = (event: { preventDefault: () => void }, targetUrl: string) => {
+    const guardGuestNavigation = (
+      event: { preventDefault: () => void },
+      targetUrl: string,
+      isRedirect: boolean
+    ) => {
+      if (!targetUrl || targetUrl === "about:blank") return;
+      if (this.consumePreApprovedNavUrl(guest, targetUrl)) return;
       const check = this.checkGuestNavigationAllowed(id, targetUrl);
       if (!check.allowed) {
         event.preventDefault();
+        return;
+      }
+      const ownerSessionId = this.getOwnerSessionIdForGuest(id);
+      if (!ownerSessionId && !isRedirect) return;
+      const scope = classifyBrowserHostScope(targetUrl);
+      const isIpHost = /^[0-9.]+$/.test(scope.host) || scope.host.includes(":");
+      if (scope.scope === "public" && !isIpHost) {
+        event.preventDefault();
+        void inspectBrowserNavigationTarget(targetUrl)
+          .then((target) => {
+            if (guest.isDestroyed()) return;
+            const currentOwner = this.getOwnerSessionIdForGuest(id);
+            if (
+              target.scope === "blocked_metadata" ||
+              ((target.scope === "loopback" || target.scope === "private_network") &&
+                currentOwner &&
+                !this.isPrivateHostApproved(currentOwner, target.host))
+            ) {
+              this.blockedSsrfByGuest.set(
+                id,
+                `安全拦截：导航/重定向域名「${target.host}」解析至未授权的本机/内网或元数据地址${target.resolvedIp ? `（${target.resolvedIp}）` : ""}。`
+              );
+              return;
+            }
+            this.grantPreApprovedNavUrl(guest, target.safeUrl);
+            void guest.loadURL?.(target.safeUrl)?.catch?.(() => {});
+          })
+          .catch((err) => {
+            if (guest.isDestroyed()) return;
+            this.blockedSsrfByGuest.set(
+              id,
+              err instanceof Error ? err.message : `安全拦截：无法核验跳转域名（${scope.host}）。`
+            );
+          });
       }
     };
-    guest.on("will-navigate", guardGuestNavigation);
-    guest.on("will-redirect", guardGuestNavigation);
+    guest.on("will-navigate", (event, targetUrl) => guardGuestNavigation(event, targetUrl, false));
+    guest.on("will-redirect", (event, targetUrl) => guardGuestNavigation(event, targetUrl, true));
 
     const onPhysicalInput = (inputType?: string) => {
       if (record.dispatchingCdpInput) return;
@@ -289,6 +420,7 @@ export class BrowserBridge {
 
     guest.once("destroyed", () => {
       this.guests.delete(id);
+      this.blockedSsrfByGuest.delete(id);
       this.tabControlGraceUntil.delete(id);
       const owner = this.tabOwners.get(id);
       if (owner) {
@@ -643,6 +775,7 @@ export class BrowserBridge {
       }
     }
     this.guests.clear();
+    this.blockedSsrfByGuest.clear();
     this.sessionTabs.clear();
     this.tabOwners.clear();
     this.tabControlGraceUntil.clear();

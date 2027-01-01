@@ -1,4 +1,3 @@
-import { checkTurnCompletion } from "@veloom/shared/TurnCompletion.js";
 import { randomUUID } from "node:crypto";
 import {
   type ApiChatTurnMessage,
@@ -11,6 +10,7 @@ import { assertAllowedApiProfile, assertAllowedCliProvider } from "@veloom/share
 import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
 import { evaluatePrivacySignals, isLocalOnlyModelEndpoint } from "@veloom/shared/PrivacyRouting.js";
 import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
+import { checkTurnCompletion } from "@veloom/shared/TurnCompletion.js";
 import type {
   ApiProviderProfile,
   MessageRecord,
@@ -69,6 +69,7 @@ export interface SidechatAcpRunnerParams {
   projectId?: string;
   providerId: ProviderId;
   modelId?: string | null;
+  thoughtLevel?: string | null;
   projectPath: string;
   systemPrompt: string;
   promptText: string;
@@ -99,6 +100,7 @@ export interface SidechatServiceOptions {
   } | null>;
   listApiProfiles: () => Promise<ApiProviderProfile[]>;
   getDefaultProviderId?: () => ProviderId | null | undefined;
+  getCustomInstructions?: () => string;
   recordUsageEvent?: (input: UsageEventInput) => void;
   fetchImpl?: typeof fetch;
   breaker?: EndpointCircuitBreaker;
@@ -354,9 +356,15 @@ export class SidechatService {
     const textUnmasker = shield ? shield.createStreamUnmasker() : null;
     const thoughtUnmasker = shield ? shield.createStreamUnmasker() : null;
 
-    const systemPrompt = buildSidechatSystemPrompt(
+    const rawCustomInstructions = this.opts.getCustomInstructions?.().trim() ?? "";
+    const maskedCustomInstructions =
+      rawCustomInstructions && shield ? shield.mask(rawCustomInstructions).text : rawCustomInstructions;
+    const baseSystemPrompt = buildSidechatSystemPrompt(
       shield && thread.quoteText ? shield.mask(thread.quoteText).text : thread.quoteText
     );
+    const systemPrompt = maskedCustomInstructions
+      ? `${baseSystemPrompt}\n\n<veloom_user_instructions>\n${maskedCustomInstructions}\n</veloom_user_instructions>`
+      : baseSystemPrompt;
     const onTextDelta = (chunk: string) => {
       if (!chunk || controller.signal.aborted) return;
       const outChunk = textUnmasker ? textUnmasker.push(chunk) : chunk;
@@ -474,6 +482,7 @@ export class SidechatService {
           projectId: thread.projectId,
           providerId: runner.providerId,
           modelId: runner.modelId,
+          thoughtLevel: parentSession?.thoughtLevel ?? null,
           projectPath: thread.projectPath,
           systemPrompt,
           promptText: transcript,

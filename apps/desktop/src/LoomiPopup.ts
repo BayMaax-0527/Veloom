@@ -15,6 +15,7 @@ import { ExternalSelectionEpochGate, readMacExternalSelection } from "./MacExter
 import { type MainRuntime, sendEvent } from "./MainRuntime.js";
 import { resolvePoolEventSession } from "./MainRuntimeWorkspace.js";
 import { headlessSmoke, installHostSessionCsp } from "./MainWindow.js";
+import { filterAttestedNativeDropPaths } from "./NativeDropGuard.js";
 import { registerTypedIpc } from "./SecureIpc.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { cancelLoomiPopupSpeechSession } from "./SpeechIpc.js";
@@ -144,9 +145,14 @@ export function registerLoomiPopup(
     },
     { scope: "main-or-loomi" }
   );
-  registerTypedIpc(rt, "veloom:loomi:drop", (event, paths) => selectFiles(event.sender, paths), {
-    scope: "main-or-loomi",
-  });
+  registerTypedIpc(
+    rt,
+    "veloom:loomi:drop",
+    (event, paths) => selectFiles(event.sender, filterAttestedNativeDropPaths(event.sender, paths)),
+    {
+      scope: "main-or-loomi",
+    }
+  );
   registerTypedIpc(
     rt,
     "veloom:loomi:stop",

@@ -30,7 +30,7 @@ import { loomQuery } from "./LiteTools.js";
 import { LoomRunQueue, resolveRunFocus } from "./LoomRunQueue.js";
 import { type MainRuntime, notifyLoom2Updated, revokeExtensionConnections } from "./MainRuntime.js";
 import { migrateQuickInbox } from "./QuickInboxMigration.js";
-import { surfaceRecord, type ActionReceipt } from "./SurfaceStorage.js";
+import { type ActionReceipt, surfaceRecord } from "./SurfaceStorage.js";
 import { veloomLogger } from "./VeloomLogger.js";
 import { isFatalWorkerFault, type WorkerHealthSnapshot, WorkerSupervisor } from "./WorkerSupervisor.js";
 
@@ -425,6 +425,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
       this.inspection?.abort();
       this.inspectionGrants.clear();
       this.continuity.interrupt();
+      this.continuity.clearDeferred();
       this.delivery?.reconfigure(this.assistant?.store);
       await this.stopRun("interruptRun", true);
       await closeCoreAcpPool(this.rt).catch(() => {});

@@ -11,6 +11,7 @@ import type {
   SessionRecord,
   TimelineBlock,
 } from "@veloom/shared/Types.js";
+import { extractAcpPromptUsage } from "./AcpPromptUsage.js";
 import {
   createAcpActiveSteerHandler,
   createConcurrentPromptTracker,
@@ -19,9 +20,14 @@ import {
 import type { prepareHandoff } from "./ChatHandoff.js";
 import type { restoreChatImageAttachments } from "./ChatImageHistory.js";
 import type { ChatMatterReferences, MatterDestination } from "./ChatMatterReferences.js";
-import { recordAcpTurnUsage, saveCancelledAssistant } from "./ChatTurnPersistence.js";
+import {
+  recordAcpTurnUsage,
+  saveCancelledAssistant,
+  shouldAutoCompactDirectTurn,
+} from "./ChatTurnPersistence.js";
 import { invalidateCoreAcpProviderCache } from "./CoreAcpCache.js";
 import type { MessageInput } from "./Database.js";
+const isLoomiSessionId = (id: string): boolean => id.startsWith("loomi-scope:") || id.startsWith("loomi:");
 import { notifyCompletedReply } from "./LoomNotification.js";
 import { ensureLiveSession } from "./MainAcpSession.js";
 import { closeLiveSession, type LiveSessionEntry, type MainRuntime, sendEvent } from "./MainRuntime.js";
@@ -77,6 +83,7 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
   error?: string;
   outcome?: "completed" | "cancelled" | "error";
   forceCloseLiveSession?: boolean;
+  shouldAutoCompact?: boolean;
 }> {
   const {
     rt,
@@ -277,6 +284,13 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
       handoff.commit({ model: confirmedAcpModel });
     }
     recordUsage();
+    const acpUsage = extractAcpPromptUsage(result, liveEntry.lastTurnUsage);
+    const shouldAutoCompact =
+      !privacyTargetOverride &&
+      shouldAutoCompactDirectTurn(rt, isLoomiSessionId(sessionId), {
+        maxContextUsed: acpUsage.contextUsed,
+        maxContextSize: acpUsage.contextSize,
+      });
     sendEvent(rt, {
       type: "turn_completed",
       sessionId,
@@ -289,6 +303,7 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
     return {
       ok: true,
       outcome: "completed",
+      shouldAutoCompact,
       ...(privacyTargetOverride ? { forceCloseLiveSession: true } : {}),
     };
   } catch (error) {

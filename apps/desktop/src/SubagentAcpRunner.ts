@@ -279,8 +279,12 @@ export async function runDesktopAcpSubagent(
     }
     if (modeViolationError) throw modeViolationError;
     params.signal.throwIfAborted();
+    const customInstructions = rt.cachedPreferences.agent?.customInstructions?.trim();
     const combinedPrompt = [
       params.systemPrompt,
+      ...(customInstructions
+        ? [`<veloom_user_instructions>\n${customInstructions}\n</veloom_user_instructions>`]
+        : []),
       ...(enforceReadOnlyMode ? [buildPlanModeSystemPrompt(true)] : []),
       params.promptText,
     ]

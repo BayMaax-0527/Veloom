@@ -43,6 +43,7 @@ import {
 } from "./HostToolsRegistration.js";
 import { OFFICE_EDIT_DRAFT_SCHEMA_FIELDS, runWorkspaceOfficeEdit } from "./OfficeEditDraftHelper.js";
 import { notifyOfficeFileWritten, requestOfficeWriteApproval } from "./OfficeWriteApproval.js";
+import { guardWorkspaceDocumentResult, guardWorkspaceTextOutput } from "./PrivacyOutputGuard.js";
 
 const stateFile = process.env.VELOOM_MCP_STATE_FILE;
 const draftsDir = process.env.VELOOM_DRAFTS_DIR;
@@ -65,6 +66,8 @@ const trustedExternalReadDirs: string[] = (() => {
 const liveGrantSchema = z.object({
   turnId: z.string().optional(),
   documentScratchDir: z.string().min(1).optional(),
+  privacyShield: z.boolean().optional(),
+  blockRawCloudImages: z.boolean().optional(),
   paths: z.array(z.string().min(1)),
   scopes: z
     .record(
@@ -198,16 +201,7 @@ if (projectRoot && (!rawPhase || rawPhase === "chat_read")) {
       });
       if (rawBefore !== JSON.stringify(await readRawAuthorizedChatPaths()))
         throw new Error("本轮附件授权已变化");
-      return {
-        content: [
-          { type: "text" as const, text: res.outputText },
-          ...res.images.map((img) => ({
-            type: "image" as const,
-            mimeType: img.mimeType,
-            data: img.dataBase64,
-          })),
-        ],
-      };
+      return guardWorkspaceDocumentResult(res, grant);
     }
   );
 }
@@ -229,14 +223,9 @@ if (canvasFile) {
     },
     async () => {
       await assertNoBranchRestriction();
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify({ workspace: workspaceName, activeCanvas: await activeCanvas() }),
-          },
-        ],
-      };
+      const grant = await readLiveAuthorizedChatPaths().catch(() => undefined);
+      const text = JSON.stringify({ workspace: workspaceName, activeCanvas: await activeCanvas() });
+      return { content: [{ type: "text", text: guardWorkspaceTextOutput(text, grant) }] };
     }
   );
 }

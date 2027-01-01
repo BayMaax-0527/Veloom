@@ -1,10 +1,13 @@
 import { createHash } from "node:crypto";
+import { lookup as dnsLookup } from "node:dns/promises";
 import { createWriteStream } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
+import { isIP } from "node:net";
 import { basename, join } from "node:path";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type { AppUpdaterStatus } from "@veloom/shared/Types.js";
 import { classifyBrowserHostScope } from "./BrowserBridgePolicy.js";
+import { isPrivateOrReservedIp } from "./PublicWebDns.js";
 import { atomicReplaceFile } from "./SafeArchiveExtract.js";
 
 export interface UpdatePlatformAsset {
@@ -26,6 +29,7 @@ export interface AppAutoUpdaterOptions {
   feedUrl?: string | null;
   platformKey?: string;
   fetchImpl?: typeof fetch;
+  lookupImpl?: (hostname: string) => Promise<Array<{ address: string }>>;
   allowLoopbackHttp?: boolean;
 }
 
@@ -39,6 +43,43 @@ interface ParsedSemver {
 const SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
 const SHA256_RE = /^[a-f0-9]{64}$/i;
 const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
+const MAX_MANIFEST_BYTES = 1024 * 1024;
+
+async function readResponseTextCapped(res: Response, maxBytes: number): Promise<string> {
+  const declared = Number(res.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error("Update manifest size out of bounds");
+  }
+  if (!res.body) {
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.byteLength > maxBytes) throw new Error("Update manifest size out of bounds");
+    return buf.toString("utf8");
+  }
+  const reader = res.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error("Update manifest size out of bounds");
+      }
+      chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // ignore
+    }
+  }
+  return Buffer.concat(chunks, total).toString("utf8");
+}
 
 function parseSemver(raw: string): ParsedSemver | null {
   const match = SEMVER_RE.exec(raw.trim());
@@ -156,6 +197,7 @@ export class AppAutoUpdater {
   private readonly feedUrl: string | null;
   private readonly platformKey: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly lookupImpl?: (hostname: string) => Promise<Array<{ address: string }>>;
   private readonly allowLoopbackHttp: boolean;
   private status: AppUpdaterStatus;
   private latestAsset: UpdatePlatformAsset | null = null;
@@ -166,11 +208,35 @@ export class AppAutoUpdater {
     this.feedUrl = options.feedUrl?.trim() || null;
     this.platformKey = options.platformKey ?? `${process.platform}-${process.arch}`;
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+    this.lookupImpl = options.lookupImpl;
     this.allowLoopbackHttp = Boolean(options.allowLoopbackHttp);
     this.status = {
       state: "idle",
       currentVersion: this.currentVersion,
     };
+  }
+
+  private async assertPublicUpdateHost(urlStr: string): Promise<void> {
+    const parsed = new URL(urlStr);
+    const scope = classifyBrowserHostScope(parsed.href).scope;
+    if (this.allowLoopbackHttp && scope === "loopback") return;
+    const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    if (isIP(host) !== 0) {
+      if (isPrivateOrReservedIp(host)) {
+        throw new Error("Update feed URL resolved to a non-public IP address");
+      }
+      return;
+    }
+    const lookup =
+      this.lookupImpl ??
+      (this.fetchImpl === globalThis.fetch
+        ? (h: string) => dnsLookup(h, { all: true, verbatim: true })
+        : null);
+    if (!lookup) return;
+    const addrs = await lookup(host);
+    if (!addrs.length || addrs.some((a) => isPrivateOrReservedIp(a.address))) {
+      throw new Error("Update feed URL resolved to a non-public IP address");
+    }
   }
 
   getStatus(): AppUpdaterStatus {
@@ -194,16 +260,19 @@ export class AppAutoUpdater {
     };
     try {
       const safeUrl = validateUpdateFeedUrl(this.feedUrl, this.allowLoopbackHttp);
+      await this.assertPublicUpdateHost(safeUrl);
       const res = await this.fetchImpl(safeUrl, { signal, redirect: "error" });
       if (!res.ok) {
         throw new Error(`Update check failed with HTTP ${res.status}`);
       }
-      const json = (await res.json()) as unknown;
+      const rawText = await readResponseTextCapped(res, MAX_MANIFEST_BYTES);
+      const json = JSON.parse(rawText) as unknown;
       const manifest = parseUpdateManifest(json);
       const checkedAt = new Date().toISOString();
       const asset = manifest.platforms[this.platformKey] ?? null;
       if (compareSemver(manifest.version, this.currentVersion) > 0 && asset) {
-        validateUpdateFeedUrl(asset.url, this.allowLoopbackHttp);
+        const safeAsset = validateUpdateFeedUrl(asset.url, this.allowLoopbackHttp);
+        await this.assertPublicUpdateHost(safeAsset);
         this.latestAsset = asset;
         this.status = {
           state: "available",

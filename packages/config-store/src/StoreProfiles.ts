@@ -1,6 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import type {
+  ApiProviderProfile,
+  AppPreferences,
+  AppPreferencesPatch,
+  CliOverrideConfig,
+  MarketplaceSourceConfig,
+  PermissionPolicy,
+} from "@veloom/shared";
 import { normalizeLoomiAppearance } from "@veloom/shared";
 import {
   assertAllowedApiProfile,
@@ -11,18 +19,10 @@ import {
   isBlockedMarketplaceSource,
   isBlockedModelId,
 } from "@veloom/shared/BlockedProviders.js";
-import { renameWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
 import { apiCredentialIssue } from "@veloom/shared/CoreTypes.js";
 import { isBlockedRuntimeEnvVarName } from "@veloom/shared/SecurityRules.js";
 import { writeStateJson } from "@veloom/shared/StateFiles.js";
-import type {
-  ApiProviderProfile,
-  AppPreferences,
-  AppPreferencesPatch,
-  CliOverrideConfig,
-  MarketplaceSourceConfig,
-  PermissionPolicy,
-} from "@veloom/shared";
+import { renameWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
 import {
   DEFAULT_MARKETPLACE_SOURCES,
   decryptRecord,
@@ -30,6 +30,7 @@ import {
   ENCRYPTED_PREFIX,
   encryptRecord,
   encryptSecret,
+  isSecretUnreadable,
   MASKED_SECRET,
   marketplaceSourceIdentity,
   maskRecord,
@@ -87,12 +88,41 @@ export function maskApiProfileForIpc(profile: ApiProviderProfile): ApiProviderPr
   };
 }
 
+interface RawCustomVarsMeta {
+  raw: Record<string, string>;
+  unreadableKeys: string[];
+}
+
+const RAW_CUSTOM_VARS_META = Symbol("veloom.rawCustomVarsMeta");
+
+function attachRawCustomVarsMeta(prefs: AppPreferences, meta: RawCustomVarsMeta): AppPreferences {
+  Object.defineProperty(prefs, RAW_CUSTOM_VARS_META, {
+    value: meta,
+    enumerable: false,
+    configurable: true,
+  });
+  return prefs;
+}
+
 export function maskAppPreferencesForIpc(prefs: AppPreferences): AppPreferences {
+  const meta = (prefs as { [RAW_CUSTOM_VARS_META]?: RawCustomVarsMeta })[RAW_CUSTOM_VARS_META];
+  const rawVars = meta?.raw;
+  const decodedVars = prefs.runtimeEnv?.customVars ?? {};
+  const maskedVars: Record<string, string> = {};
+  if (rawVars) {
+    for (const key of new Set([...Object.keys(rawVars), ...Object.keys(decodedVars)])) {
+      maskedVars[key] = rawVars[key] || decodedVars[key] ? MASKED_SECRET : "";
+    }
+  } else {
+    Object.assign(maskedVars, maskRecord(decodedVars) ?? {});
+  }
+  const hasUnavailable = Boolean(meta && meta.unreadableKeys.length > 0);
   return {
     ...prefs,
     runtimeEnv: {
-      customVars: maskRecord(prefs.runtimeEnv?.customVars) ?? {},
+      customVars: maskedVars,
       extraPathDirs: [...(prefs.runtimeEnv?.extraPathDirs ?? [])],
+      ...(hasUnavailable ? { credentialsUnavailable: true } : {}),
     },
   };
 }
@@ -100,13 +130,20 @@ export function maskAppPreferencesForIpc(prefs: AppPreferences): AppPreferences 
 function decodePreferencesCustomVars(prefs: AppPreferences, secretCodec?: SecretCodec): AppPreferences {
   const rawVars = prefs.runtimeEnv?.customVars ?? {};
   const decoded = decryptRecord(secretCodec, rawVars) ?? {};
-  return {
+  const unreadableKeys = Object.entries(rawVars)
+    .filter(([, value]) => isSecretUnreadable(secretCodec, value))
+    .map(([key]) => key);
+  const next: AppPreferences = {
     ...prefs,
     runtimeEnv: {
       customVars: decoded,
       extraPathDirs: [...(prefs.runtimeEnv?.extraPathDirs ?? [])],
     },
   };
+  return attachRawCustomVarsMeta(next, {
+    raw: { ...rawVars },
+    unreadableKeys,
+  });
 }
 
 async function readRawAppPreferencesOp(

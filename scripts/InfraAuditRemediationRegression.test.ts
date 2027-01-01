@@ -171,7 +171,7 @@ test("Batch 2: PII shield history+thought+unmaskArgs, taint guard requireLiveCon
   });
   assert.ok(!history[0]!.content.includes("alice@example.com"));
   assert.ok(!history[0]!.content.includes("13800138000"));
-  const emailPlaceholder = /\{\{EMAIL_\d+\}\}/.exec(history[0]!.content)?.[0];
+  const emailPlaceholder = /\[\[VPII_[0-9a-f]{8}_EMAIL_\d+\]\]/.exec(history[0]!.content)?.[0];
   assert.ok(emailPlaceholder);
   const unmaskedArgs = ctx.unmaskArgs({ to: emailPlaceholder, nested: [emailPlaceholder] }) as {
     to: string;

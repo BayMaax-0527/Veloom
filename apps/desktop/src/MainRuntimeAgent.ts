@@ -161,6 +161,7 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
     isSessionPrivacyTainted: (sessionId) => hasSessionPrivacyTainted(rt, sessionId),
     listApiProfiles: () => rt.configStore?.listApiProfiles() ?? Promise.resolve([]),
     getDefaultProviderId: () => rt.cachedPreferences?.defaultProviderId ?? null,
+    getCustomInstructions: () => rt.cachedPreferences?.agent?.customInstructions?.trim() ?? "",
     recordUsageEvent: (input) => {
       rt.db?.recordUsageEvent?.(input);
     },

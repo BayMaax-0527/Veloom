@@ -112,7 +112,17 @@ function AppChatComposerSeat({
   const teamMode = Boolean(agentCollab?.teamBoard?.enabled);
   const privacyModeEnabled = isPrivacyModeEnabled(prefs.preferences);
   const [turnPrivacyOverride, setTurnPrivacyOverride] = useState<boolean | undefined>(undefined);
-  const turnPrivacyProtected = turnPrivacyOverride === true;
+  const [lockedPrivacySessions, setLockedPrivacySessions] = useState<Set<string>>(() => new Set());
+  const persistedPrivacyLocked = Boolean(
+    activeSessionId &&
+      (app.messages ?? []).some((m) =>
+        m.blocks?.some((b) => b.type === "notice" && typeof b.id === "string" && b.id.startsWith("privacy-"))
+      )
+  );
+  const sessionPrivacyLocked = Boolean(
+    activeSessionId && (persistedPrivacyLocked || lockedPrivacySessions.has(activeSessionId))
+  );
+  const turnPrivacyProtected = sessionPrivacyLocked || turnPrivacyOverride === true;
 
   useEffect(() => {
     if (!privacyModeEnabled && turnPrivacyOverride !== undefined) {
@@ -129,10 +139,14 @@ function AppChatComposerSeat({
   }, [activeSessionId, activeProjectId]);
 
   const handleTogglePrivacyProtected = useCallback(() => {
+    if (sessionPrivacyLocked) {
+      pushFloatingToast(tr("composer.privacyLockedToast"));
+      return;
+    }
     const next = !turnPrivacyProtected;
     setTurnPrivacyOverride(next);
     pushFloatingToast(next ? tr("composer.privacyToastOn") : tr("composer.privacyToastOff"));
-  }, [turnPrivacyProtected, tr]);
+  }, [sessionPrivacyLocked, turnPrivacyProtected, tr]);
 
   const handleToggleTeamMode = useCallback(() => {
     if (!activeSessionId || !agentCollab) return;
@@ -559,9 +573,12 @@ function AppChatComposerSeat({
           }}
           onSend={() => {
             const flags =
-              privacyModeEnabled && turnPrivacyOverride !== undefined
-                ? { privacyProtected: turnPrivacyOverride }
+              privacyModeEnabled && (sessionPrivacyLocked || turnPrivacyOverride !== undefined)
+                ? { privacyProtected: sessionPrivacyLocked ? true : turnPrivacyOverride }
                 : undefined;
+            if (activeSessionId && turnPrivacyOverride === true) {
+              setLockedPrivacySessions((prev) => new Set(prev).add(activeSessionId));
+            }
             if (turnPrivacyOverride !== undefined) setTurnPrivacyOverride(undefined);
             void actions.handleSend(inline, replay ? { ...flags, replay } : flags);
           }}

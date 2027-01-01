@@ -130,6 +130,7 @@ export interface LiveSessionEntry {
   handoffInjected: boolean;
   requestedForegroundMode?: string | null;
   customInstructionsInjected: boolean;
+  customInstructionsHash?: string;
   workspaceInstructionsHash?: string;
   workbenchGuideHash?: string;
   approvedPermissionKeys: Set<string>;

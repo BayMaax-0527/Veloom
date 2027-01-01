@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
-  inspectNativeSearchCapability,
-  isApiProviderId,
   type ApiNativeSearchTurnOptions,
   type ApiToolDefinition,
+  inspectNativeSearchCapability,
+  isApiProviderId,
   type NativeSearchCapabilityInfo,
 } from "@veloom/acp-gateway";
 import type {
@@ -579,17 +579,27 @@ export function resolveWebSearchTurnPlan(input: ResolveWebSearchPlanInput): Reso
   const eligibleNative = !requirePreviewable && nativeDescriptor?.available ? [nativeDescriptor] : [];
   const eligibleMcp = mcpInfo.descriptors.filter((s) => s.available);
   const eligibleHost = hostDescriptors.filter((s) => s.available);
+  const effectivePreferredChannel =
+    review && input.config.preferredChannel === "native" && !localOnly && input.config.allowControlledFallback
+      ? "auto"
+      : localOnly && input.config.preferredChannel === "native"
+        ? "auto"
+        : input.config.preferredChannel;
   const chosen = selectSingleService({
-    preferredChannel:
-      localOnly && input.config.preferredChannel === "native" ? "auto" : input.config.preferredChannel,
+    preferredChannel: effectivePreferredChannel,
     nativeList: eligibleNative,
     mcpList: eligibleMcp,
     hostList: eligibleHost,
   });
 
   if (!chosen.selected) {
+    const reviewNativeReason =
+      review && input.config.preferredChannel === "native" && !input.config.allowControlledFallback
+        ? "前台逐次确认模式需要可预览查询词的通道（宿主搜索或搜索 MCP）；当前已固定为模型原生搜索且未允许受控回退，请切换通道或开启受控回退"
+        : undefined;
     return baseDisabledPlan(
-      chosen.reason ||
+      reviewNativeReason ||
+        chosen.reason ||
         "尚未配置可用的搜索服务，请前往「设置 → 数据与环境 → 网络与环境」配置搜索服务，或连接搜索 MCP"
     );
   }
@@ -712,14 +722,17 @@ export function buildWebSearchStatusSnapshot(params: {
   sessionGrant: WebSearchSessionGrant | null;
   localOnlyMaterial: boolean;
   displayCompliant?: boolean;
+  foregroundPolicy?: "review" | "deny";
   proxyActive?: boolean;
 }): WebSearchStatusSnapshot {
+  const effectiveForegroundPolicy = params.foregroundPolicy;
   const plan = resolveWebSearchTurnPlan({
     providerId: params.providerId,
     modelId: params.modelId,
     profile: params.profile,
     config: params.config,
     mcpServers: params.mcpServers,
+    foregroundPolicy: effectiveForegroundPolicy,
     request: {
       enabled: true,
       approvalMode: params.sessionGrant?.approvalMode ?? "session",
@@ -732,15 +745,17 @@ export function buildWebSearchStatusSnapshot(params: {
     proxyActive: params.proxyActive,
   });
 
-  const services = params.localOnlyMaterial
+  const requirePreviewableUi = params.localOnlyMaterial || effectiveForegroundPolicy === "review";
+  const services = requirePreviewableUi
     ? plan.services.map((svc) =>
         svc.queryPreviewable
           ? svc
           : {
               ...svc,
               available: false,
-              unavailableReason:
-                "包含「仅本机」材料时不可使用由厂商自主生成查询词的原生搜索，请改选可预览查询词的宿主搜索或搜索 MCP",
+              unavailableReason: params.localOnlyMaterial
+                ? "包含「仅本机」材料时不可使用由厂商自主生成查询词的原生搜索，请改选可预览查询词的宿主搜索或搜索 MCP"
+                : "前台逐次确认模式需要可预览查询词的服务，原生搜索暂不用于前台自动调用",
             }
       )
     : plan.services;

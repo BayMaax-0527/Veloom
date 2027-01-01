@@ -1,5 +1,7 @@
+import { lookup as dnsLookup } from "node:dns/promises";
 import net from "node:net";
 import tls from "node:tls";
+import { isBlockedCloudMetadataHost } from "@veloom/shared/SecurityRules.js";
 
 export const IMAP_LITERAL_KEEP_BYTES = 512 * 1024;
 
@@ -182,13 +184,25 @@ export class LineSocket {
   }
 }
 
-export function connectSocket(
+export async function connectSocket(
   host: string,
   port: number,
   useTls: boolean,
   timeoutMs = 12_000,
   signal?: AbortSignal
 ): Promise<LineSocket> {
+  signal?.throwIfAborted();
+  const cleanHost = host.trim();
+  if (isBlockedCloudMetadataHost(cleanHost)) {
+    throw new Error("安全策略已阻止连接云元数据、链路本地或保留地址");
+  }
+  if (!net.isIP(cleanHost.replace(/^\[|\]$/g, "")) && !isLoopbackMailHost(cleanHost)) {
+    const resolved = await dnsLookup(cleanHost, { all: true, verbatim: true }).catch(() => null);
+    if (resolved?.some((entry) => isBlockedCloudMetadataHost(entry.address))) {
+      throw new Error("安全策略已阻止连接解析到云元数据或链路本地地址的邮件主机");
+    }
+    signal?.throwIfAborted();
+  }
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
     const dispose = () => {
@@ -206,14 +220,19 @@ export function connectSocket(
     };
     const sock = useTls
       ? tls.connect(
-          { host, port, servername: net.isIP(host) ? undefined : host, rejectUnauthorized: true },
+          {
+            host: cleanHost,
+            port,
+            servername: net.isIP(cleanHost) ? undefined : cleanHost,
+            rejectUnauthorized: true,
+          },
           onReady
         )
-      : net.connect({ host, port }, onReady);
+      : net.connect({ host: cleanHost, port }, onReady);
     const timer = setTimeout(() => {
       dispose();
       sock.destroy();
-      reject(new Error(`连接邮件服务器 ${host}:${port} 超时`));
+      reject(new Error(`连接邮件服务器 ${cleanHost}:${port} 超时`));
     }, timeoutMs);
     signal?.addEventListener("abort", abort, { once: true });
     sock.once("error", (e) => {

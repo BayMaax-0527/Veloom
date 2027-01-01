@@ -93,11 +93,15 @@ export function isBlockedVeloomMediaRequest(headers: Pick<Headers, "get">): bool
   if (dest && BLOCKED_MEDIA_FETCH_DESTS.has(dest)) {
     return true;
   }
-  if (
-    isSandboxedMediaOriginHeader(headers.get("referer")) ||
-    isSandboxedMediaOriginHeader(headers.get("origin"))
-  ) {
+  const originRaw = headers.get("origin");
+  if (isSandboxedMediaOriginHeader(headers.get("referer")) || isSandboxedMediaOriginHeader(originRaw)) {
     return true;
+  }
+  if (originRaw && originRaw.trim().toLowerCase() === "null") {
+    const fetchSite = (headers.get("sec-fetch-site") ?? "").trim().toLowerCase();
+    if (!fetchSite || fetchSite === "cross-site") {
+      return true;
+    }
   }
   return false;
 }

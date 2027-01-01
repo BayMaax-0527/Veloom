@@ -7,7 +7,9 @@ import {
   extractProviderConfigState,
 } from "@veloom/acp-gateway";
 import { loomTools } from "@veloom/shared/LoomTools.js";
+import { evaluatePrivacySignals, isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
+import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 import { isContainedPath } from "@veloom/shared/SensitivePathRules.js";
 import type { McpServerConfig, ProjectRecord, ProviderId } from "@veloom/shared/Types.js";
 import { toProjectRelativePosixPath } from "@veloom/shared/WinFsHelpers.js";
@@ -21,6 +23,7 @@ import {
 import { createAcpHostWorkspaceToolHandler } from "./AcpHostWorkspaceTools.js";
 import { canonicalPathForContainment, classifyToolScope } from "./AcpScopePolicy.js";
 import { requestDirectPermission } from "./DirectPermission.js";
+import { recordDynamicEgressRead } from "./EgressLedgerService.js";
 import { attachInteractiveMcp } from "./InteractiveMcp.js";
 import { scopedTools } from "./LiteTools.js";
 import { isLoomiSessionId } from "./LoomiSessionPool.js";
@@ -47,6 +50,7 @@ import {
 } from "./NativeCuaDetector.js";
 import { stageOfficeEditDraft } from "./OfficeDraftStaging.js";
 import type { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
+import { getAcpPiiUnmasker, markSessionPrivacyTainted, setAcpPiiUnmasker } from "./TurnPrivacyRouter.js";
 import { evaluateVeloomHardDeny } from "./VeloomHardDenyGuard.js";
 
 export function resolveAcpWorkspaceHostTools(isLoomiAcp: boolean): {
@@ -529,13 +533,44 @@ export function createAcpFsBroker(input: {
       ensureCurrent(targetPath);
       const raw = await readFile(targetPath, "utf8");
       ensureCurrent(targetPath);
-      if (params.line != null || params.limit != null) {
-        const lines = raw.split(/\r?\n/);
-        const startIdx = Math.max(0, Math.trunc(params.line ?? 1) - 1);
-        const endIdx = params.limit == null ? lines.length : startIdx + Math.max(0, Math.trunc(params.limit));
-        return { content: lines.slice(startIdx, endIdx).join("\n") };
+      const sliced =
+        params.line != null || params.limit != null
+          ? (() => {
+              const lines = raw.split(/\r?\n/);
+              const startIdx = Math.max(0, Math.trunc(params.line ?? 1) - 1);
+              const endIdx =
+                params.limit == null ? lines.length : startIdx + Math.max(0, Math.trunc(params.limit));
+              return lines.slice(startIdx, endIdx).join("\n");
+            })()
+          : raw;
+      let activeShield = getAcpPiiUnmasker(entry)?.shield;
+      if (
+        !activeShield &&
+        sliced.length > 0 &&
+        isPrivacyModeEnabled(rt.cachedPreferences) &&
+        evaluatePrivacySignals({ texts: [sliced] }).isPrivate
+      ) {
+        markSessionPrivacyTainted(rt, eventSessionId);
+        if (eventSessionId !== sessionId) markSessionPrivacyTainted(rt, sessionId);
+        activeShield = createReversiblePiiShield();
+        setAcpPiiUnmasker(entry, {
+          shield: activeShield,
+          text: activeShield.createStreamUnmasker(),
+          thought: activeShield.createStreamUnmasker(),
+        });
       }
-      return { content: raw };
+      recordDynamicEgressRead(
+        typeof rt.db?.getRawDatabase === "function" ? rt.db.getRawDatabase() : null,
+        {
+          sessionId: eventSessionId,
+          turnId: entry.activePythonRunId ?? eventSessionId,
+          providerId: entry.providerId,
+          modelId: entry.configState.currentModelId ?? null,
+        },
+        targetPath,
+        "acp_fs_read"
+      );
+      return { content: activeShield && sliced ? activeShield.mask(sliced).text : sliced };
     },
     writeTextFile: async (params, signal) => {
       const eventSessionId = entry.activeEventSessionId ?? sessionId;
@@ -580,7 +615,9 @@ export function createAcpFsBroker(input: {
       if (verifiedPath !== safePath) {
         throw new Error("目标路径在授权后发生变化，已中止写入");
       }
-      await writeFile(verifiedPath, params.content, "utf8");
+      const activeShield = getAcpPiiUnmasker(entry)?.shield;
+      const contentToWrite = activeShield ? activeShield.unmask(params.content) : params.content;
+      await writeFile(verifiedPath, contentToWrite, "utf8");
       markAppWritten(rt, verifiedPath);
       rt.loomCore?.workspaceSaved?.(verifiedPath);
       const relPosix = toProjectRelativePosixPath(project.path, verifiedPath);

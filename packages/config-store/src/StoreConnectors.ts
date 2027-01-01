@@ -5,17 +5,17 @@ import type {
   MailAccountConfig,
   MailAccountUpsertInput,
 } from "@veloom/shared/OfficeConnectorTypes.js";
-import { writeStateJson } from "@veloom/shared/StateFiles.js";
 import {
   hasSameMailCredentialBinding,
   normalizeMailConnection,
 } from "@veloom/shared/OfficeConnectorTypes.js";
+import { writeStateJson } from "@veloom/shared/StateFiles.js";
 import {
-  ENCRYPTED_PREFIX,
-  MASKED_SECRET,
   decryptSecret,
+  ENCRYPTED_PREFIX,
   encryptSecret,
   isSecretUnreadable,
+  MASKED_SECRET,
   readJson,
   type SecretCodec,
 } from "./StoreHelpers.js";
@@ -286,11 +286,31 @@ export async function deleteMailAccountOp(ctx: StoreConnectorsContext, id: strin
   });
 }
 
+interface RawIcsLocationMeta {
+  hasLocation: boolean;
+  unreadable: boolean;
+}
+
+const RAW_ICS_LOCATION_META = Symbol("veloom.rawIcsLocationMeta");
+
+function attachRawIcsLocationMeta(feed: CalendarFeedConfig, meta: RawIcsLocationMeta): CalendarFeedConfig {
+  Object.defineProperty(feed, RAW_ICS_LOCATION_META, {
+    value: meta,
+    enumerable: false,
+    configurable: true,
+  });
+  return feed;
+}
+
 export function maskCalendarFeedForIpc(feed: CalendarFeedConfig): CalendarFeedConfig {
   if (feed.sourceKind !== "ics_url") return feed;
+  const meta = (feed as { [RAW_ICS_LOCATION_META]?: RawIcsLocationMeta })[RAW_ICS_LOCATION_META];
+  const hasLocation = meta ? meta.hasLocation : Boolean(feed.location);
+  const unreadable = Boolean(meta?.unreadable);
   return {
     ...feed,
-    location: feed.location ? MASKED_SECRET : "",
+    location: hasLocation ? MASKED_SECRET : "",
+    ...(unreadable ? { credentialsUnavailable: true } : {}),
   };
 }
 
@@ -311,13 +331,17 @@ export async function listCalendarFeedsOp(
       hasPlaintextIcsUrl = true;
     }
     const unreadable = isSecretUnreadable(ctx.secretCodec, rawLoc);
-    const location = rawLoc ? decryptSecret(ctx.secretCodec, rawLoc) : "";
-    return {
+    const location = includeSecrets ? (rawLoc ? decryptSecret(ctx.secretCodec, rawLoc) : "") : "";
+    const entry: CalendarFeedConfig = {
       ...item,
       location,
       domainScope,
       ...(unreadable ? { lastError: item.lastError || "私有日历订阅地址凭据不可用，请重新填写" } : {}),
     };
+    return attachRawIcsLocationMeta(entry, {
+      hasLocation: Boolean(rawLoc),
+      unreadable,
+    });
   });
   if (hasPlaintextIcsUrl && ctx.secretCodec?.isAvailable()) {
     const migrated = raw.map((item) => {
@@ -408,7 +432,14 @@ export async function upsertCalendarFeedOp(
     if (existingIdx >= 0) safeList[existingIdx] = record;
     else safeList.push(record);
     await writeStateJson(ctx.calendarFeedsPath, safeList);
-    return { ...record, location: publicDecodedLocation };
+    const returned: CalendarFeedConfig = { ...record, location: publicDecodedLocation };
+    if (record.sourceKind === "ics_url") {
+      return attachRawIcsLocationMeta(returned, {
+        hasLocation: Boolean(storedLocation),
+        unreadable: isSecretUnreadable(ctx.secretCodec, storedLocation),
+      });
+    }
+    return returned;
   });
 }
 

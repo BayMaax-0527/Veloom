@@ -1,4 +1,6 @@
 import { relative } from "node:path";
+import { evaluatePrivacySignals, isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
+import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 import type { ProjectRecord } from "@veloom/shared/Types.js";
 import { toProjectRelativePosixPath } from "@veloom/shared/WinFsHelpers.js";
 import type { HostWorkspaceToolHandler } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
@@ -6,6 +8,7 @@ import { writeAcpTurnAccess } from "./AcpTurnAccess.js";
 import { executeAgentWorkflowTool, PRESENT_FILES_TOOL_NAME } from "./AgentWorkflowTools.js";
 import { executeAudioTranscribeTool } from "./AudioTranscribeTool.js";
 import { requestDirectPermission } from "./DirectPermission.js";
+import { recordDynamicEgressRead, unmaskToolArgsDeep } from "./EgressLedgerService.js";
 import { executeBoundGoalTool, GET_GOAL_TOOL_NAME, UPDATE_GOAL_TOOL_NAME } from "./GoalTools.js";
 import { executeJobTool } from "./JobTools.js";
 import { isLoomiSessionId } from "./LoomiSessionPool.js";
@@ -20,10 +23,9 @@ import { normalizeMountTable } from "./ProjectMountTable.js";
 import { createRehearsal } from "./RehearsalContext.js";
 import { replicationPythonArgs } from "./ReplicationPrompt.js";
 import { loadSkillContext, readSkillInstructions } from "./SkillContext.js";
-import { hasLocalOnlyTurnMaterial } from "./WebSearchTurnRuntime.js";
-import { unmaskToolArgsDeep } from "./EgressLedgerService.js";
-import { getAcpPiiUnmasker } from "./TurnPrivacyRouter.js";
+import { getAcpPiiUnmasker, markSessionPrivacyTainted, setAcpPiiUnmasker } from "./TurnPrivacyRouter.js";
 import { applyTaintGateToPermission } from "./TurnTaintGuard.js";
+import { hasLocalOnlyTurnMaterial } from "./WebSearchTurnRuntime.js";
 import { executeOpenWorkbenchViewTool } from "./WorkbenchFocusTool.js";
 import { executeGlobProjectFilesTool } from "./WorkspaceFileSearch.js";
 import { executeGitInspectTool } from "./WorkspaceGitTools.js";
@@ -55,11 +57,43 @@ export function createAcpHostWorkspaceToolHandler(
     }
     const signal = AbortSignal.any([turn.signal, reqSignal]);
     const shield = getAcpPiiUnmasker(entry)?.shield;
-    const args = shield ? (unmaskToolArgsDeep(shield, rawArgs) as typeof rawArgs) : rawArgs;
-    const finalize = (res: Awaited<ReturnType<HostWorkspaceToolHandler>>) =>
-      shield && typeof res.outputText === "string" && res.outputText.length > 0
-        ? { ...res, outputText: shield.mask(res.outputText).text }
-        : res;
+    const args = shield ? (unmaskToolArgsDeep(shield, rawArgs, 0, name) as typeof rawArgs) : rawArgs;
+    const finalize = (res: Awaited<ReturnType<HostWorkspaceToolHandler>>) => {
+      if (
+        !res.isError &&
+        typeof args.path === "string" &&
+        /read_document|pdf_read|document_render/.test(name)
+      ) {
+        recordDynamicEgressRead(
+          typeof rt.db?.getRawDatabase === "function" ? rt.db.getRawDatabase() : null,
+          {
+            sessionId: eventSessionId,
+            turnId: entry.activePythonRunId ?? eventSessionId,
+            providerId: entry.providerId,
+            modelId: entry.configState.currentModelId ?? null,
+          },
+          args.path,
+          name
+        );
+      }
+      if (typeof res.outputText !== "string" || res.outputText.length === 0) return res;
+      let activeShield = getAcpPiiUnmasker(entry)?.shield;
+      if (
+        !activeShield &&
+        isPrivacyModeEnabled(rt.cachedPreferences) &&
+        evaluatePrivacySignals({ texts: [res.outputText] }).isPrivate
+      ) {
+        markSessionPrivacyTainted(rt, eventSessionId);
+        if (eventSessionId !== sessionId) markSessionPrivacyTainted(rt, sessionId);
+        activeShield = createReversiblePiiShield();
+        setAcpPiiUnmasker(entry, {
+          shield: activeShield,
+          text: activeShield.createStreamUnmasker(),
+          thought: activeShield.createStreamUnmasker(),
+        });
+      }
+      return activeShield ? { ...res, outputText: activeShield.mask(res.outputText).text } : res;
+    };
     const isLoomi =
       Boolean(input.isLoomi) ||
       isLoomiSessionId(sessionId) ||

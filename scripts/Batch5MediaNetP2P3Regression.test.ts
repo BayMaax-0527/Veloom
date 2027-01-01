@@ -274,7 +274,12 @@ test("R1-P2-09, R4-P3-03 & R4-P3-04: BrowserBridge same-session concurrent reque
       isAttached: () => false,
       attach: () => {},
       detach: () => {},
-      sendCommand: async () => ({}),
+      sendCommand: async (method: string) => {
+        if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main" } } };
+        if (method === "Page.createIsolatedWorld") return { executionContextId: 7 };
+        if (method === "Runtime.evaluate") return { result: { value: { scrollY: 200, ok: true } } };
+        return {};
+      },
     });
     isDestroyed = () => false;
     isLoadingMainFrame = () => false;
@@ -285,7 +290,11 @@ test("R1-P2-09, R4-P3-03 & R4-P3-04: BrowserBridge same-session concurrent reque
   }
 
   const guest = new FakeGuest();
-  const bridge = new BrowserBridge({ openBrowserTab: () => {}, emitState: () => {} });
+  const bridge = new BrowserBridge({
+    openBrowserTab: () => {},
+    emitState: () => {},
+    lookupImpl: async () => [{ address: "93.184.216.34", family: 4 }],
+  });
   t.after(() => bridge.dispose());
   assert.equal(bridge.registerGuest(guest as unknown as WebContents, ALLOWED_BROWSER_BRIDGE_PARTITION), true);
 

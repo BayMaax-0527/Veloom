@@ -493,19 +493,24 @@ export function SettingsChatAgentSection({
                     {t("sc.chat.providerUnavailable", { id: preferences.privacyProviderId })}
                   </option>
                 )}
-              {visibleProviders.map((p) => (
-                <option key={p.id} value={p.id} disabled={!p.ready}>
-                  {t("sc.chat.providerOption", {
-                    label: p.label,
-                    kind: p.kind === "api" ? t("sc.chat.directApi") : p.vendor,
-                    status: p.credentialsUnavailable
-                      ? t("sc.chat.statusMissingKey")
-                      : p.ready
-                        ? ""
-                        : t("sc.chat.statusNotReady"),
-                  })}
-                </option>
-              ))}
+              {visibleProviders.map((p) => {
+                const isCloudAcp = p.kind !== "api";
+                return (
+                  <option key={p.id} value={p.id} disabled={!p.ready || isCloudAcp}>
+                    {t("sc.chat.providerOption", {
+                      label: p.label,
+                      kind: p.kind === "api" ? t("sc.chat.directApi") : p.vendor,
+                      status: isCloudAcp
+                        ? t("sc.chat.statusCloudAcpUnsafe")
+                        : p.credentialsUnavailable
+                          ? t("sc.chat.statusMissingKey")
+                          : p.ready
+                            ? ""
+                            : t("sc.chat.statusNotReady"),
+                    })}
+                  </option>
+                );
+              })}
             </Select>
           </div>
 
@@ -764,6 +769,12 @@ export function SettingsChatAgentSection({
                     }
                   >
                     <option value="">{t("sc.chat.followChatModel")}</option>
+                    {preferences.summaryProviderId &&
+                      !enabledApiProfiles.some((p) => `api:${p.id}` === preferences.summaryProviderId) && (
+                        <option value={preferences.summaryProviderId} disabled>
+                          {t("sc.chat.providerUnavailable", { id: preferences.summaryProviderId })}
+                        </option>
+                      )}
                     {enabledApiProfiles.map((p) => (
                       <option key={p.id} value={`api:${p.id}`} disabled={p.credentialsUnavailable}>
                         {t("sc.chat.summaryApiOption", {

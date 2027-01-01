@@ -10,6 +10,7 @@ import type {
   TranscribeWorkspaceMediaInput,
 } from "@veloom/shared";
 import type { VeloomPushEventMap } from "@veloom/shared/IpcContract.js";
+import { isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
 import { isBlockedSensitiveHostPath } from "@veloom/shared/SecurityRules.js";
 import { session, systemPreferences } from "electron";
 import { z } from "zod";
@@ -27,6 +28,57 @@ import { hasLocalOnlyTurnMaterial } from "./WebSearchTurnRuntime.js";
 
 const loomiSpeechCleanupByRuntime = new WeakMap<MainRuntime, () => Promise<void>>();
 const speechEventObserverByRuntime = new WeakMap<MainRuntime, (event: SpeechSessionEvent) => void>();
+const sessionOwnerByRuntime = new WeakMap<MainRuntime, Map<string, number>>();
+
+function getSessionOwnerMap(rt: MainRuntime): Map<string, number> {
+  let map = sessionOwnerByRuntime.get(rt);
+  if (!map) {
+    map = new Map<string, number>();
+    sessionOwnerByRuntime.set(rt, map);
+  }
+  return map;
+}
+
+function findWindowByWebContentsId(
+  rt: MainRuntime,
+  webContentsId: number | undefined
+): Electron.BrowserWindow | null {
+  if (webContentsId === undefined) return null;
+  if (rt.mainWindow && !rt.mainWindow.isDestroyed() && rt.mainWindow.webContents.id === webContentsId) {
+    return rt.mainWindow;
+  }
+  if (rt.loomiPopup && !rt.loomiPopup.isDestroyed() && rt.loomiPopup.webContents.id === webContentsId) {
+    return rt.loomiPopup;
+  }
+  for (const win of rt.workbenchHub?.getDetachedBrowserWindows?.() ?? []) {
+    if (!win.isDestroyed() && win.webContents.id === webContentsId) return win;
+  }
+  return null;
+}
+
+function isTerminalSpeechEvent(event: SpeechSessionEvent): boolean {
+  return (
+    event.type === "final" ||
+    event.type === "error" ||
+    (event.type === "status" && event.message.startsWith(SPEECH_EVENT_CANCELLED_PREFIX))
+  );
+}
+
+async function isSpeechProjectLocalOnly(
+  rt: MainRuntime,
+  projectId: string | null | undefined
+): Promise<boolean> {
+  if (!projectId) return false;
+  if (isPrivacyModeEnabled(rt.cachedPreferences)) {
+    return hasLocalOnlyTurnMaterial(rt, projectId, []);
+  }
+  const overview = await rt.loomCore?.overview?.().catch(() => null);
+  return Boolean(
+    overview?.options?.sources?.some(
+      (s) => s.category === "workspace" && s.account === projectId && s.localOnly
+    )
+  );
+}
 
 export async function cancelLoomiPopupSpeechSession(rt: MainRuntime): Promise<void> {
   const cleanup = loomiSpeechCleanupByRuntime.get(rt);
@@ -94,10 +146,7 @@ function createMediaTranscriptHost(rt: MainRuntime): MediaTranscriptHost {
       };
     },
     isCloudSpeechEngine: () => rt.cachedPreferences.speech?.engine === "cloud_api",
-    isProjectLocalOnly: async (projectId) => {
-      if (!projectId) return false;
-      return hasLocalOnlyTurnMaterial(rt, projectId, []);
-    },
+    isProjectLocalOnly: (projectId) => isSpeechProjectLocalOnly(rt, projectId),
     notifyWorkspaceChanged: async (projectId, filePath) => {
       rt.loomCore.workspaceSaved(filePath);
       await rt.loomCore.sourceChanged("workspace", projectId).catch(() => {});
@@ -146,7 +195,15 @@ export function createSpeechService(rt: MainRuntime): SpeechService {
       broadcastSpeechChannel(rt, "veloom:speech:installProgress", progress),
     emitSessionEvent: (event: SpeechSessionEvent) => {
       speechEventObserverByRuntime.get(rt)?.(event);
-      broadcastSpeechChannel(rt, "veloom:speech:event", event);
+      const owners = getSessionOwnerMap(rt);
+      const ownerId = owners.get(event.sessionId);
+      const ownerWin = findWindowByWebContentsId(rt, ownerId);
+      if (ownerWin) {
+        sendTypedRendererEvent(ownerWin, "veloom:speech:event", event);
+      }
+      if (isTerminalSpeechEvent(event)) {
+        owners.delete(event.sessionId);
+      }
     },
   });
 }
@@ -250,6 +307,32 @@ export function registerSpeechIpc(rt: MainRuntime): void {
   handleShared("veloom:speech:startSession", async (event, rawInput?: SpeechStartSessionInput) => {
     const popup = rt.loomiPopup?.webContents === event.sender;
     let validatedInput: SpeechStartSessionInput | undefined = rawInput ? { ...rawInput } : undefined;
+    const requestedEngine =
+      validatedInput?.engine ?? rt.cachedPreferences.speech?.engine ?? "local_sensevoice";
+    const explicitPrivacy = Boolean(
+      (rawInput as { privacyProtected?: boolean } | undefined)?.privacyProtected
+    );
+    const matchedProjectId =
+      validatedInput?.projectId ??
+      (validatedInput?.projectRoot
+        ? (rt.db.listProjects().find((p) => p.path === validatedInput?.projectRoot)?.id ?? null)
+        : null) ??
+      (!popup ? rt.activeProjectId : null);
+
+    if (requestedEngine === "cloud_api") {
+      if (explicitPrivacy && isPrivacyModeEnabled(rt.cachedPreferences)) {
+        return {
+          ok: false,
+          error: "当前回合已开启隐私保护，禁止将实时语音上传至云端转写；请切换为本机离线语音模型。",
+        };
+      }
+      if (matchedProjectId && (await isSpeechProjectLocalOnly(rt, matchedProjectId))) {
+        return {
+          ok: false,
+          error: "当前项目已标记为「仅本机」，禁止将实时语音上传至云端转写；请切换为本机离线语音模型。",
+        };
+      }
+    }
 
     if (rawInput?.recordAudioPath) {
       if (popup) {
@@ -287,6 +370,9 @@ export function registerSpeechIpc(rt: MainRuntime): void {
 
     try {
       const res = await rt.speechService.startSession(validatedInput);
+      if (res.ok && res.sessionId) {
+        getSessionOwnerMap(rt).set(res.sessionId, event.sender.id);
+      }
       if (popup) {
         if (loomiStartEpoch !== popupStartEpoch) {
           if (res.ok && res.sessionId) {
@@ -311,16 +397,26 @@ export function registerSpeechIpc(rt: MainRuntime): void {
 
   handleShared(
     "veloom:speech:pushAudioChunk",
-    (_e, sessionId: string, pcm16Base64: string) => rt.speechService.pushAudioChunk(sessionId, pcm16Base64),
+    (event, sessionId: string, pcm16Base64: string) => {
+      if (getSessionOwnerMap(rt).get(sessionId) !== event.sender.id) {
+        return { ok: false };
+      }
+      return rt.speechService.pushAudioChunk(sessionId, pcm16Base64);
+    },
     { argsSchema: z.tuple([z.string().min(1).max(256), z.string().max(1_000_000)]) }
   );
 
   handleShared(
     "veloom:speech:stopSession",
-    async (_event, sessionId: string) => {
+    async (event, sessionId: string) => {
+      const owners = getSessionOwnerMap(rt);
+      if (owners.get(sessionId) !== event.sender.id) {
+        return { ok: false, text: "", error: "无权操作该语音会话或会话已结束" };
+      }
       try {
         return await rt.speechService.stopSession(sessionId);
       } finally {
+        owners.delete(sessionId);
         if (activeLoomiSessionId === sessionId) {
           activeLoomiSessionId = null;
           syncLoomiRecordingFlag();
@@ -332,10 +428,15 @@ export function registerSpeechIpc(rt: MainRuntime): void {
 
   handleShared(
     "veloom:speech:cancelSession",
-    async (_event, sessionId: string) => {
+    async (event, sessionId: string) => {
+      const owners = getSessionOwnerMap(rt);
+      if (owners.get(sessionId) !== event.sender.id) {
+        return { ok: false };
+      }
       try {
         return await rt.speechService.cancelSession(sessionId);
       } finally {
+        owners.delete(sessionId);
         if (activeLoomiSessionId === sessionId) {
           activeLoomiSessionId = null;
           syncLoomiRecordingFlag();
@@ -374,7 +475,10 @@ export function registerSpeechIpc(rt: MainRuntime): void {
           (progress) => {
             // Writing commits the finished transcript. A later click must not claim it was cancelled.
             if (key && progress.phase === "writing") fileJobs.delete(key);
-            broadcastSpeechChannel(rt, "veloom:speech:fileTranscribeProgress", progress);
+            const ownerWin = findWindowByWebContentsId(rt, event.sender.id);
+            if (ownerWin) {
+              sendTypedRendererEvent(ownerWin, "veloom:speech:fileTranscribeProgress", progress);
+            }
           },
           controller.signal
         );

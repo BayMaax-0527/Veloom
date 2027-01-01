@@ -555,7 +555,8 @@ export const EN_SETTINGS_CORE = {
     "Enabled by default as a last line of defense for cloud models: routes sensitive PII, protected paths, or local-only sources to your privacy model and applies reversible local masking before external calls. Turn off if you exclusively use local or private enterprise models to route everything through your regular model.",
   "sc.chat.privacyEngineLabel": "Privacy Model Engine",
   "sc.chat.privacyEngineDesc":
-    "Pick a local, enterprise server, or any API / ACP model. Loomi inherits this by default and can override it.",
+    "Pick a local, enterprise server, or Direct API model (cloud ACP CLIs are blocked because their native tools bypass the local masking shield). Loomi inherits this by default and can override it.",
+  "sc.chat.statusCloudAcpUnsafe": " · External CLI unshielded",
   "sc.chat.privacyEngineNone": "Not set (apply reversible local masking on external models)",
   "sc.chat.privacyModelLabel": "Privacy Model",
   "sc.chat.privacyThoughtLabel": "Privacy Model Reasoning Effort",

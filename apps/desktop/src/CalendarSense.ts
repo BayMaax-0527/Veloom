@@ -1,6 +1,3 @@
-import { readFile } from "node:fs/promises";
-import type { CalendarFeedConfig } from "@veloom/shared/OfficeConnectorTypes.js";
-
 export interface ParsedCalendarEvent {
   uid: string;
   summary: string;
@@ -221,12 +218,19 @@ function embeddedIcsInstant(wallTime: string, zone: EmbeddedTimezone): string | 
               untilParts.second
             )
           : Infinity;
+        const count = parts.COUNT ? Number(parts.COUNT) : Infinity;
+        if (Number.isFinite(count) && count <= 0) continue;
+        const lastYear = Number.isFinite(count)
+          ? obs.dtStart.year + (Math.max(1, Math.floor(count)) - 1) * interval
+          : Infinity;
+        if (lastYear < targetYear - 2) continue;
         const startYear = Math.max(obs.dtStart.year, targetYear - 2);
         const alignedStart =
           startYear === obs.dtStart.year
             ? startYear
             : obs.dtStart.year + Math.ceil((startYear - obs.dtStart.year) / interval) * interval;
-        for (let year = alignedStart; year <= targetYear + 1; year += interval) {
+        const loopEnd = Math.min(targetYear + 1, lastYear);
+        for (let year = alignedStart; year <= loopEnd; year += interval) {
           let day: number | null = parts.BYMONTHDAY ? Number(parts.BYMONTHDAY) : obs.dtStart.day;
           if (byDayMatch) {
             day = nthWeekdayDay(year, month, ICS_WEEKDAY[byDayMatch[2]], Number(byDayMatch[1] ?? "1"));
@@ -385,25 +389,4 @@ export function parseIcsEvents(
   }
 
   return events.sort((a, b) => a.startIso.localeCompare(b.startIso) || a.uid.localeCompare(b.uid));
-}
-
-export async function collectCalendarFeedEvents(
-  feed: CalendarFeedConfig,
-  fetchImpl: typeof fetch,
-  signal?: AbortSignal
-): Promise<ParsedCalendarEvent[]> {
-  if (feed.sourceKind === "macos_calendar") {
-    throw new Error("请通过 EventKit 宿主通道（CoreCalendarMac）只读访问 macOS 系统日历");
-  }
-  if (feed.sourceKind === "ics_file") {
-    const raw = await readFile(feed.location, "utf8");
-    return parseIcsEvents(raw);
-  }
-  const resp = await fetchImpl(feed.location, {
-    headers: { Accept: "text/calendar, text/plain, */*" },
-    signal,
-  });
-  if (!resp.ok) throw new Error(`拉取日程订阅失败 (HTTP ${resp.status})`);
-  const text = await resp.text();
-  return parseIcsEvents(text);
 }

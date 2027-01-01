@@ -1,4 +1,15 @@
 import {
+  ENCRYPTED_PREFIX,
+  encryptSecret,
+  type SecretCodec,
+  sanitizePermissionPolicy,
+  sanitizePreferences,
+} from "@veloom/config-store/StoreHelpers.js";
+import {
+  PERSONAL_SKILLS_REGISTRY_FILE,
+  type PersistedPersonalSkillsRegistry,
+} from "@veloom/config-store/StorePersonalSkills.js";
+import {
   filterAllowedModelIds,
   isBlockedApiProfile,
   isBlockedCliCommand,
@@ -8,17 +19,6 @@ import {
   isBlockedModelId,
 } from "@veloom/shared/BlockedProviders.js";
 import { isBlockedRuntimeEnvVarName } from "@veloom/shared/SecurityRules.js";
-import {
-  decryptSecret,
-  encryptSecret,
-  sanitizePermissionPolicy,
-  sanitizePreferences,
-  type SecretCodec,
-} from "@veloom/config-store/StoreHelpers.js";
-import {
-  PERSONAL_SKILLS_REGISTRY_FILE,
-  type PersistedPersonalSkillsRegistry,
-} from "@veloom/config-store/StorePersonalSkills.js";
 import { readOptional, resolveUnder } from "./BackupFiles.js";
 
 type Fields = Record<string, unknown>;
@@ -30,9 +30,26 @@ function asFields(value: unknown, label = "备份中的配置格式错误"): Fie
   return value as Fields;
 }
 
-function decodeSecretString(codec: SecretCodec | undefined, value: unknown): string {
+function decodeSecretStringStrict(codec: SecretCodec | undefined, value: unknown): string {
   if (typeof value !== "string" || !value) return "";
-  return decryptSecret(codec, value);
+  if (!value.startsWith(ENCRYPTED_PREFIX)) return value;
+  if (!codec?.isAvailable()) {
+    throw new Error(
+      "系统安全存储不可用，无法解密本地凭据以创建加密备份。请先解锁钥匙串或配置系统密钥服务后重试。"
+    );
+  }
+  let plain = "";
+  try {
+    plain = codec.decrypt(value.slice(ENCRYPTED_PREFIX.length));
+  } catch (error) {
+    throw new Error(
+      `解密本地凭据失败，已中止创建加密备份：${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+  if (typeof plain !== "string" || !plain) {
+    throw new Error("本地凭据解密结果为空，已中止创建加密备份。请确认系统钥匙串已解锁且凭据未损坏后重试。");
+  }
+  return plain;
 }
 
 function encodeSecretString(codec: SecretCodec | undefined, value: unknown): string {
@@ -40,12 +57,12 @@ function encodeSecretString(codec: SecretCodec | undefined, value: unknown): str
   return encryptSecret(codec, value);
 }
 
-function decodeSecretRecord(codec: SecretCodec | undefined, raw: unknown): Record<string, string> {
+function decodeSecretRecordStrict(codec: SecretCodec | undefined, raw: unknown): Record<string, string> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     if (["__proto__", "prototype", "constructor"].includes(k)) continue;
-    if (typeof v === "string") out[k] = decodeSecretString(codec, v);
+    if (typeof v === "string") out[k] = decodeSecretStringStrict(codec, v);
   }
   return out;
 }
@@ -67,6 +84,21 @@ function encodeSecretRecord(codec: SecretCodec | undefined, raw: unknown): Recor
  * machine's Keychain / DPAPI codec. Blocked providers are still stripped unconditionally.
  */
 export function exportEncryptedConfig(name: string, input: unknown, codec?: SecretCodec): unknown {
+  if (name === "preferences.json") {
+    const root = asFields(input, "偏好配置格式错误");
+    const rawRuntimeEnv = root.runtimeEnv;
+    if (!rawRuntimeEnv || typeof rawRuntimeEnv !== "object" || Array.isArray(rawRuntimeEnv)) {
+      return root;
+    }
+    const runtimeEnv = asFields(rawRuntimeEnv, "运行环境配置格式错误");
+    return {
+      ...root,
+      runtimeEnv: {
+        ...runtimeEnv,
+        customVars: decodeSecretRecordStrict(codec, runtimeEnv.customVars),
+      },
+    };
+  }
   if (name === "api-providers.json") {
     const profiles = asFields(input, "模型配置格式错误").profiles;
     if (!Array.isArray(profiles)) throw new Error("模型配置格式错误");
@@ -86,8 +118,8 @@ export function exportEncryptedConfig(name: string, input: unknown, codec?: Secr
         )
         .map((p) => ({
           ...p,
-          apiKey: decodeSecretString(codec, p.apiKey),
-          headers: decodeSecretRecord(codec, p.headers),
+          apiKey: decodeSecretStringStrict(codec, p.apiKey),
+          headers: decodeSecretRecordStrict(codec, p.headers),
           models: filterAllowedModelIds(Array.isArray(p.models) ? p.models.map((m) => String(m ?? "")) : []),
         })),
     };
@@ -101,7 +133,7 @@ export function exportEncryptedConfig(name: string, input: unknown, codec?: Secr
       const entry = asFields(rawEntry);
       out[id] = {
         ...entry,
-        apiKey: decodeSecretString(codec, entry.apiKey),
+        apiKey: decodeSecretStringStrict(codec, entry.apiKey),
       };
     }
     return { ...root, providers: out };
@@ -112,12 +144,12 @@ export function exportEncryptedConfig(name: string, input: unknown, codec?: Secr
       const item = asFields(raw);
       return {
         ...item,
-        encryptedPassword: decodeSecretString(codec, item.encryptedPassword),
+        encryptedPassword: decodeSecretStringStrict(codec, item.encryptedPassword),
         ...(Object.hasOwn(item, "encryptedOauthAccessToken")
-          ? { encryptedOauthAccessToken: decodeSecretString(codec, item.encryptedOauthAccessToken) }
+          ? { encryptedOauthAccessToken: decodeSecretStringStrict(codec, item.encryptedOauthAccessToken) }
           : {}),
         ...(Object.hasOwn(item, "encryptedOauthRefreshToken")
-          ? { encryptedOauthRefreshToken: decodeSecretString(codec, item.encryptedOauthRefreshToken) }
+          ? { encryptedOauthRefreshToken: decodeSecretStringStrict(codec, item.encryptedOauthRefreshToken) }
           : {}),
       };
     });
@@ -129,7 +161,7 @@ export function exportEncryptedConfig(name: string, input: unknown, codec?: Secr
       if (item.sourceKind !== "ics_url") return item;
       return {
         ...item,
-        location: decodeSecretString(codec, item.location),
+        location: decodeSecretStringStrict(codec, item.location),
       };
     });
   }
@@ -140,7 +172,7 @@ export function exportEncryptedConfig(name: string, input: unknown, codec?: Secr
     for (const [id, rawEntry] of Object.entries(servers)) {
       if (["__proto__", "prototype", "constructor"].includes(id)) continue;
       const item = asFields(rawEntry);
-      const decodedHeaders = decodeSecretRecord(codec, item.headers);
+      const decodedHeaders = decodeSecretRecordStrict(codec, item.headers);
       if (
         isBlockedMcpServer({
           id,
@@ -157,9 +189,9 @@ export function exportEncryptedConfig(name: string, input: unknown, codec?: Secr
       out[id] = {
         ...item,
         headers: decodedHeaders,
-        env: decodeSecretRecord(codec, item.env),
+        env: decodeSecretRecordStrict(codec, item.env),
         ...(typeof item.oauthClientSecret === "string"
-          ? { oauthClientSecret: decodeSecretString(codec, item.oauthClientSecret) }
+          ? { oauthClientSecret: decodeSecretStringStrict(codec, item.oauthClientSecret) }
           : {}),
       };
     }
@@ -172,21 +204,23 @@ export function exportEncryptedConfig(name: string, input: unknown, codec?: Secr
     for (const [id, rawEntry] of Object.entries(tokens)) {
       if (["__proto__", "prototype", "constructor"].includes(id)) continue;
       if (typeof rawEntry === "string") {
-        out[id] = decodeSecretString(codec, rawEntry);
+        out[id] = decodeSecretStringStrict(codec, rawEntry);
       } else if (rawEntry && typeof rawEntry === "object" && !Array.isArray(rawEntry)) {
         const entry = asFields(rawEntry);
         out[id] = {
           ...entry,
           ...(typeof entry.accessToken === "string"
-            ? { accessToken: decodeSecretString(codec, entry.accessToken) }
+            ? { accessToken: decodeSecretStringStrict(codec, entry.accessToken) }
             : {}),
           ...(typeof entry.refreshToken === "string"
-            ? { refreshToken: decodeSecretString(codec, entry.refreshToken) }
+            ? { refreshToken: decodeSecretStringStrict(codec, entry.refreshToken) }
             : {}),
-          ...(typeof entry.token === "string" ? { token: decodeSecretString(codec, entry.token) } : {}),
-          ...(typeof entry.secret === "string" ? { secret: decodeSecretString(codec, entry.secret) } : {}),
+          ...(typeof entry.token === "string" ? { token: decodeSecretStringStrict(codec, entry.token) } : {}),
+          ...(typeof entry.secret === "string"
+            ? { secret: decodeSecretStringStrict(codec, entry.secret) }
+            : {}),
           ...(typeof entry.legacyToken === "string"
-            ? { legacyToken: decodeSecretString(codec, entry.legacyToken) }
+            ? { legacyToken: decodeSecretStringStrict(codec, entry.legacyToken) }
             : {}),
         };
       }
@@ -210,7 +244,17 @@ export function restoreEncryptedConfig(
   let result: unknown = parsed;
 
   if (name === "preferences.json") {
-    result = sanitizePreferences(asFields(parsed));
+    const sanitized = sanitizePreferences(asFields(parsed));
+    const rawVars = sanitized.runtimeEnv?.customVars;
+    result = rawVars
+      ? {
+          ...sanitized,
+          runtimeEnv: {
+            ...sanitized.runtimeEnv,
+            customVars: encodeSecretRecord(codec, rawVars),
+          },
+        }
+      : sanitized;
   } else if (name === "permission-policy.json") {
     result = sanitizePermissionPolicy(asFields(parsed));
   } else if (name === "plugin-marketplaces.json") {

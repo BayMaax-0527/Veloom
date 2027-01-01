@@ -19,6 +19,7 @@ import {
   loomBriefExportPreviewRequestSchema,
   loomBriefExportRequestSchema,
   promptTemplateItemSchema,
+  saveExportFileSchema,
   selectionQuoteSaveRequestSchema,
 } from "./IpcSchemasPhase1.js";
 import { PHASE2_IPC_SCHEMAS, webSearchTurnRequestSchema } from "./IpcSchemasPhase2.js";
@@ -753,11 +754,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
       documentPath: nullableStr,
     }),
   ]),
-  "veloom:files:saveExportFile": z.tuple([
-    z.looseObject({
-      defaultFileName: nonEmptyStr,
-    }),
-  ]),
+  "veloom:files:saveExportFile": z.tuple([saveExportFileSchema]),
   "veloom:files:exportHtmlToPdf": z.tuple([
     z.looseObject({
       defaultFileName: nonEmptyStr,
@@ -788,6 +785,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
     nullableStr,
     z.enum(["replicate", "replay"]).optional(),
   ]),
+  "veloom:files:attestNativeDrop": z.tuple([z.array(z.string().min(1).max(4096)).max(64)]),
   "veloom:files:inspectNativeDrop": z.tuple([z.array(z.string().max(4096)).max(64), nullableStr]),
   "veloom:files:searchContent": z.tuple([nonEmptyStr, z.string(), contentSearchOptsSchema]),
   "veloom:files:generateOffice": z.tuple([generateOfficeSchema]),

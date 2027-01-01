@@ -5,8 +5,8 @@ import { basename, dirname, extname, join } from "node:path";
 import type { BrowserSnapshotElement } from "@veloom/shared/BrowserBridgeTypes.js";
 import { isBlockedSensitiveHostPath, isContainedPath } from "@veloom/shared/SecurityRules.js";
 import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
-import { isPrivateOrReservedIp } from "./PublicWebDns.js";
-import { isBenchmarkAddress } from "./PublicWebTunnel.js";
+import { isPrivateOrReservedIp, verifyPublicWebAddresses } from "./PublicWebDns.js";
+import { isBenchmarkAddress, webTunnelSource } from "./PublicWebTunnel.js";
 
 export const ALLOWED_BROWSER_BRIDGE_PARTITION = "persist:veloom-browser";
 export const MAX_OPEN_BROWSER_TABS = 12;
@@ -252,47 +252,219 @@ export function assertSafeBrowserNavigationUrl(rawUrl: string): string {
   return parsed.href;
 }
 
+const DNS_TIMEOUT_SENTINEL = Symbol("browser_dns_timeout");
+const PROXY_ENV_KEYS = [
+  "HTTPS_PROXY",
+  "https_proxy",
+  "HTTP_PROXY",
+  "http_proxy",
+  "ALL_PROXY",
+  "all_proxy",
+] as const;
+
+export interface InspectBrowserNavigationOptions {
+  proxyActive?: boolean;
+  resolveProxyActive?: (url: string) => Promise<boolean>;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  verifyPublicWeb?: typeof verifyPublicWebAddresses;
+  tunnelSource?: typeof webTunnelSource;
+}
+
+function addProxyHost(target: Set<string>, rawHost: string): void {
+  const clean = rawHost
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.$/, "");
+  if (clean) target.add(clean);
+}
+
+export function extractProxyHostsFromPac(pac: string): Set<string> {
+  const hosts = new Set<string>();
+  for (const rawPart of pac.split(";")) {
+    const part = rawPart.trim();
+    if (!part || /^DIRECT$/i.test(part)) continue;
+    const match = part.match(/^(?:PROXY|HTTPS|HTTP|SOCKS|SOCKS4|SOCKS5)\s+(\[[^\]]+\]|[^:\s]+)(?::\d+)?$/i);
+    if (match?.[1]) addProxyHost(hosts, match[1]);
+  }
+  return hosts;
+}
+
+export async function resolveBrowserProxyHostsForUrl(
+  targetUrl: string
+): Promise<{ proxyActive: boolean; proxyHosts: Set<string> }> {
+  const proxyHosts = new Set<string>();
+  let envProxyActive = false;
+  for (const key of PROXY_ENV_KEYS) {
+    const raw = process.env[key]?.trim();
+    if (!raw) continue;
+    envProxyActive = true;
+    try {
+      const normalized = raw.includes("://") ? raw : `http://${raw}`;
+      addProxyHost(proxyHosts, new URL(normalized).hostname);
+    } catch {
+      // ignore unparseable proxy env string while still marking proxy active
+    }
+  }
+  if (process.versions.electron) {
+    try {
+      const { session } = await import("electron");
+      const pac = await session.defaultSession?.resolveProxy?.(targetUrl);
+      if (typeof pac === "string" && pac.trim() && !/^\s*DIRECT\s*$/i.test(pac)) {
+        for (const host of extractProxyHostsFromPac(pac)) proxyHosts.add(host);
+        return { proxyActive: true, proxyHosts };
+      }
+    } catch {
+      // fall back to env proxy state
+    }
+  }
+  return { proxyActive: envProxyActive, proxyHosts };
+}
+
+export async function isBrowserProxyActiveForUrl(targetUrl: string): Promise<boolean> {
+  return (await resolveBrowserProxyHostsForUrl(targetUrl)).proxyActive;
+}
+
+export function isBlockedBrowserResponseIp(params: {
+  url: string;
+  ip?: string;
+  approvedPrivateHosts?: ReadonlySet<string>;
+  proxyHosts?: ReadonlySet<string>;
+  proxyActive?: boolean;
+  tunnelVerified?: boolean;
+}): { blocked: boolean; scope?: BrowserHostScope; reason?: string } {
+  const rawIp = params.ip?.trim();
+  if (!rawIp) return { blocked: false };
+  const cleanIp = rawIp.toLowerCase().replace(/^\[|\]$/g, "");
+  const scope = classifyIpAddressScope(cleanIp);
+  if (scope === "blocked_metadata") {
+    return {
+      blocked: true,
+      scope,
+      reason: `安全拦截：响应来源 IP（${cleanIp}）属于链路本地、未指定或云元数据地址，已中止访问。`,
+    };
+  }
+  if (scope === "loopback" || scope === "private_network") {
+    if (isBenchmarkAddress(cleanIp) && (params.tunnelVerified || params.proxyActive)) {
+      return { blocked: false, scope };
+    }
+    const hostScope = classifyBrowserHostScope(params.url);
+    let urlHost = "";
+    try {
+      urlHost = new URL(params.url).host.toLowerCase();
+    } catch {
+      urlHost = "";
+    }
+    if (
+      (hostScope.host && params.approvedPrivateHosts?.has(hostScope.host)) ||
+      (urlHost && params.approvedPrivateHosts?.has(urlHost))
+    ) {
+      return { blocked: false, scope };
+    }
+    if (params.proxyActive && params.proxyHosts?.has(cleanIp)) {
+      return { blocked: false, scope };
+    }
+    return {
+      blocked: true,
+      scope,
+      reason: `安全拦截：响应来源 IP（${cleanIp}）属于未经授权的本机/内网地址，已中止访问。`,
+    };
+  }
+  return { blocked: false, scope };
+}
+
 export async function inspectBrowserNavigationTarget(
   rawUrl: string,
-  lookupImpl?: (host: string) => Promise<Array<{ address: string }>>
+  lookupImpl?: (host: string) => Promise<Array<{ address: string }>>,
+  options?: InspectBrowserNavigationOptions
 ): Promise<{ safeUrl: string; host: string; scope: BrowserHostScope; resolvedIp?: string }> {
   const safeUrl = assertSafeBrowserNavigationUrl(rawUrl);
   const base = classifyBrowserHostScope(safeUrl);
   if (base.scope !== "public" || isIP(base.host) !== 0) {
     return { safeUrl, host: base.host, scope: base.scope };
   }
+  const checkProxyActive = async (): Promise<boolean> => {
+    if (typeof options?.proxyActive === "boolean") return options.proxyActive;
+    if (options?.resolveProxyActive)
+      return Boolean(await options.resolveProxyActive(safeUrl).catch(() => false));
+    return isBrowserProxyActiveForUrl(safeUrl);
+  };
+  let resolved: Array<{ address: string }>;
   try {
     const lookupPromise = lookupImpl
       ? lookupImpl(base.host)
       : dnsLookup(base.host, { all: true, verbatim: true });
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const resolved = await Promise.race([
+    const timeoutMs = options?.timeoutMs ?? 1500;
+    const raced = await Promise.race([
       lookupPromise,
-      new Promise<Array<{ address: string }>>((resolve) => {
-        timer = setTimeout(() => resolve([]), 1500);
+      new Promise<typeof DNS_TIMEOUT_SENTINEL>((resolve) => {
+        timer = setTimeout(() => resolve(DNS_TIMEOUT_SENTINEL), timeoutMs);
         timer.unref?.();
       }),
     ]).finally(() => {
       if (timer) clearTimeout(timer);
     });
-    if (!lookupImpl && resolved.length > 0 && resolved.every((entry) => isBenchmarkAddress(entry.address))) {
-      // Synthetic TUN Fake-IP (RFC 2544 198.18.0.0/15) returned by local proxy TUN for hostnames.
-      return { safeUrl, host: base.host, scope: "public" };
+    if (raced === DNS_TIMEOUT_SENTINEL) {
+      throw new Error(`DNS 解析超时（>${timeoutMs}ms）`);
     }
-    for (const entry of resolved) {
-      const ipScope = classifyIpAddressScope(entry.address);
-      if (ipScope === "blocked_metadata") {
-        throw new Error(
-          `安全拦截：域名「${base.host}」解析至链路本地、未指定或云元数据地址（${entry.address}），已拒绝访问。`
-        );
-      }
-      if (ipScope === "loopback" || ipScope === "private_network") {
-        return { safeUrl, host: base.host, scope: ipScope, resolvedIp: entry.address };
-      }
+    resolved = raced;
+    if (!Array.isArray(resolved) || resolved.length === 0) {
+      throw new Error("DNS 未返回有效地址");
     }
   } catch (err) {
     if (err instanceof Error && err.message.startsWith("安全拦截：")) throw err;
-    // Allow non-resolvable hostnames when proxy or offline test stubs handle them
+    if (await checkProxyActive()) {
+      return { safeUrl, host: base.host, scope: "public" };
+    }
+    const reason = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `安全拦截：无法核验域名「${base.host}」的 DNS 解析结果（${reason}），且未检测到系统代理，已拒绝访问以防 SSRF。`
+    );
+  }
+
+  if (resolved.every((entry) => isBenchmarkAddress(entry.address))) {
+    const verifyFn = options?.verifyPublicWeb ?? verifyPublicWebAddresses;
+    const tunnelFn = options?.tunnelSource ?? webTunnelSource;
+    const verifyTimeout = AbortSignal.timeout(4000);
+    const verifySignal = options?.signal ? AbortSignal.any([options.signal, verifyTimeout]) : verifyTimeout;
+    const proxyActive = await checkProxyActive();
+    let verifiedEntries = resolved;
+    try {
+      verifiedEntries = await verifyFn(new URL(safeUrl), resolved, verifySignal);
+    } catch (err) {
+      const tunnelSrc = await tunnelFn(resolved[0]!.address, verifySignal).catch(() => undefined);
+      if (tunnelSrc || proxyActive) {
+        return { safeUrl, host: base.host, scope: "public" };
+      }
+      if (err instanceof Error && err.message.startsWith("安全拦截：")) throw err;
+      throw new Error(
+        `安全拦截：域名「${base.host}」返回保留基准地址（${resolved[0]!.address}），未能核实公网解析且未检测到已核验的代理/TUN，已拒绝访问。`
+      );
+    }
+    if (verifiedEntries.every((entry) => isBenchmarkAddress(entry.address))) {
+      const tunnelSrc = await tunnelFn(resolved[0]!.address, verifySignal).catch(() => undefined);
+      if (tunnelSrc || proxyActive) {
+        return { safeUrl, host: base.host, scope: "public" };
+      }
+      throw new Error(
+        `安全拦截：域名「${base.host}」解析至 Fake-IP/保留基准地址（${resolved[0]!.address}），未检测到已核验的代理/TUN 或公网 DNS 核实结果，已拒绝访问。`
+      );
+    }
+    resolved = verifiedEntries;
+  }
+
+  for (const entry of resolved) {
+    const ipScope = classifyIpAddressScope(entry.address);
+    if (ipScope === "blocked_metadata") {
+      throw new Error(
+        `安全拦截：域名「${base.host}」解析至链路本地、未指定或云元数据地址（${entry.address}），已拒绝访问。`
+      );
+    }
+    if (ipScope === "loopback" || ipScope === "private_network") {
+      return { safeUrl, host: base.host, scope: ipScope, resolvedIp: entry.address };
+    }
   }
   return { safeUrl, host: base.host, scope: "public" };
 }
