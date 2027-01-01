@@ -602,6 +602,25 @@ export class LoomLiteDb {
   }
   prune(now = Date.now()) {
     this.tx(() => pruneLite(this.db, now));
-    if (!this.db.isTransaction) this.db.exec("PRAGMA incremental_vacuum(512)");
+    if (!this.db.isTransaction) {
+      const autoVacuum = Number(
+        (this.db.prepare("PRAGMA auto_vacuum").get() as { auto_vacuum?: number } | undefined)?.auto_vacuum ??
+          0
+      );
+      if (autoVacuum === 0) {
+        const pageCount = Number(
+          (this.db.prepare("PRAGMA page_count").get() as { page_count?: number } | undefined)?.page_count ?? 0
+        );
+        const freelistCount = Number(
+          (this.db.prepare("PRAGMA freelist_count").get() as { freelist_count?: number } | undefined)
+            ?.freelist_count ?? 0
+        );
+        if (freelistCount >= 64 || pageCount <= 8192) {
+          this.db.exec("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;");
+          return;
+        }
+      }
+      this.db.exec("PRAGMA incremental_vacuum(512)");
+    }
   }
 }

@@ -303,7 +303,8 @@ export function updatePptxTableCell(
       const r = createA("r");
       if (rPrTemplate) r.appendChild(rPrTemplate.cloneNode(true));
       const t = createA("t");
-      t.appendChild(doc.createTextNode(line));
+      const cleanLine = line.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
+      t.appendChild(doc.createTextNode(cleanLine));
       r.appendChild(t);
       p.appendChild(r);
     } else if (endParaRPrTemplate) {

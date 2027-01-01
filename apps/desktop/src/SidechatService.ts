@@ -7,7 +7,7 @@ import {
   runApiTurn,
 } from "@veloom/acp-gateway";
 import { assertAllowedApiProfile, assertAllowedCliProvider } from "@veloom/shared/BlockedProviders.js";
-import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
+import { resolveTurnCostsByCurrency } from "./DirectUsageCounter.js";
 import { evaluatePrivacySignals, isLocalOnlyModelEndpoint } from "@veloom/shared/PrivacyRouting.js";
 import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 import { checkTurnCompletion } from "@veloom/shared/TurnCompletion.js";
@@ -437,15 +437,16 @@ export class SidechatService {
               Object.keys(totals.costsByCurrency).length > 0)
           ) {
             try {
-              const hasUpstreamCost = Object.keys(totals.costsByCurrency).length > 0;
-              const estUsd =
-                !hasUpstreamCost && totals.inputTokens + totals.outputTokens > 0
-                  ? estimateModelCostUsd(runner.modelId, {
-                      inputTokens: totals.inputTokens,
-                      outputTokens: totals.outputTokens,
-                      cachedTokens: totals.cachedTokens,
-                    })
-                  : null;
+              const { costsByCurrency, costEstimated } = resolveTurnCostsByCurrency({
+                modelId: runner.modelId,
+                protocol: runner.profile.protocol,
+                baseUrl: runner.profile.baseUrl,
+                inputTokens: totals.inputTokens,
+                outputTokens: totals.outputTokens,
+                thoughtTokens: totals.thoughtTokens,
+                cachedTokens: totals.cachedTokens,
+                costsByCurrency: totals.costsByCurrency,
+              });
               this.opts.recordUsageEvent({
                 sessionId: thread.parentSessionId,
                 projectId: thread.projectId,
@@ -460,8 +461,8 @@ export class SidechatService {
                 totalTokens: totals.totalTokens,
                 contextUsed: totals.maxContextUsed,
                 contextSize: totals.maxContextSize,
-                costsByCurrency: estUsd && estUsd > 0 ? { USD: estUsd } : totals.costsByCurrency,
-                costEstimated: Boolean(estUsd && estUsd > 0),
+                costsByCurrency,
+                costEstimated,
                 actorKind: "sidechat",
                 searchCount: 0,
                 durationMs: Date.now() - startedAt,

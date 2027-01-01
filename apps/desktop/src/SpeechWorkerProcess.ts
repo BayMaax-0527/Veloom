@@ -479,7 +479,10 @@ async function handleTranscribePcm(req: Extract<WorkerRequest, { type: "transcri
   });
 }
 
-async function dispatch(req: WorkerRequest): Promise<void> {
+const MAX_PENDING_AUDIO_CHUNKS = 32;
+let cancelledEpoch = 0;
+
+async function dispatch(req: WorkerRequest, enqueuedEpoch: number): Promise<void> {
   try {
     if (req.type === "init") {
       await handleInit(req);
@@ -494,6 +497,9 @@ async function dispatch(req: WorkerRequest): Promise<void> {
       vad?.reset();
       send({ type: "response", id: req.id, ok: true });
     } else if (req.type === "audio_chunk") {
+      if (enqueuedEpoch !== cancelledEpoch || req.sessionId !== activeSessionId) {
+        return;
+      }
       await handleAudioChunk(req);
     } else if (req.type === "finish_session") {
       await handleFinish(req);
@@ -537,9 +543,18 @@ rl.on("line", (line) => {
   } catch {
     return;
   }
-  if (parsed.type === "audio_chunk") pendingAudioChunks += 1;
-  if (parsed.type === "finish_session") pendingFinishCount += 1;
-  queue = queue.then(() => dispatch(parsed));
+  if (parsed.type === "cancel_session") {
+    cancelledEpoch += 1;
+  } else if (parsed.type === "audio_chunk") {
+    if (pendingAudioChunks >= MAX_PENDING_AUDIO_CHUNKS) {
+      return;
+    }
+    pendingAudioChunks += 1;
+  } else if (parsed.type === "finish_session") {
+    pendingFinishCount += 1;
+  }
+  const enqueuedEpoch = cancelledEpoch;
+  queue = queue.then(() => dispatch(parsed, enqueuedEpoch));
 });
 rl.on("close", () => {
   process.exit(0);

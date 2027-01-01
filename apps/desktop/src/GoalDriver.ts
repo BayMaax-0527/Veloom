@@ -396,6 +396,9 @@ export class GoalDriver {
     if (updated.status !== "complete" || !this.restoreSuspended(sessionId, updated)) {
       this.saveGoal(sessionId, updated);
     }
+    if (updated.status === "complete" && existing.status !== "complete" && existing.replication) {
+      this.opts.onGoalRetired?.(sessionId, updated.id);
+    }
     return {
       ok: true,
       goal: { ...updated },

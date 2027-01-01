@@ -7,6 +7,7 @@ import {
   type MindMapNode,
   parseMindMapJson,
   reviseMindMapText,
+  sanitizeMindMapWebUrl,
 } from "./MindmapCore.js";
 
 export type MindMapProposedOp =
@@ -78,15 +79,19 @@ export function diffMindMapDocuments(base: MindMapDocument, proposed: MindMapDoc
     const id = queue.shift()!;
     if (visited.has(id)) continue;
     visited.add(id);
-    const pNode = proposed.nodes[id];
+    const pNode = Object.hasOwn(proposed.nodes, id) ? proposed.nodes[id] : undefined;
     if (!pNode) continue;
 
-    if (!base.nodes[id] && id !== proposed.rootId) {
+    if (!Object.hasOwn(base.nodes, id) && id !== proposed.rootId) {
       const parentId =
-        pNode.parentId && (base.nodes[pNode.parentId] || proposed.nodes[pNode.parentId])
+        pNode.parentId &&
+        (Object.hasOwn(base.nodes, pNode.parentId) || Object.hasOwn(proposed.nodes, pNode.parentId))
           ? pNode.parentId
           : base.rootId;
-      const parentLabel = base.nodes[parentId]?.label ?? proposed.nodes[parentId]?.label ?? "根节点";
+      const parentLabel =
+        (Object.hasOwn(base.nodes, parentId) ? base.nodes[parentId]?.label : undefined) ??
+        (Object.hasOwn(proposed.nodes, parentId) ? proposed.nodes[parentId]?.label : undefined) ??
+        "根节点";
       items.push({
         id: nextId("add"),
         kind: "add_node",
@@ -96,21 +101,36 @@ export function diffMindMapDocuments(base: MindMapDocument, proposed: MindMapDoc
         parentLabel,
         label: pNode.label,
         note: pNode.note,
-        url: pNode.url,
+        url: sanitizeMindMapWebUrl(pNode.url),
         filePath: pNode.filePath,
       });
-    } else if (base.nodes[id]) {
+    } else if (Object.hasOwn(base.nodes, id)) {
       const bNode = base.nodes[id];
-      if (bNode.label !== pNode.label) {
+      const safeProposedUrl = sanitizeMindMapWebUrl(pNode.url);
+      const labelChanged = bNode.label !== pNode.label;
+      const urlChanged = (bNode.url ?? "") !== (safeProposedUrl ?? "");
+      const filePathChanged = (bNode.filePath ?? "") !== (pNode.filePath ?? "");
+      const moved =
+        id !== base.rootId &&
+        pNode.parentId !== null &&
+        bNode.parentId !== pNode.parentId &&
+        (Object.hasOwn(base.nodes, pNode.parentId) || Object.hasOwn(proposed.nodes, pNode.parentId));
+      if (labelChanged || urlChanged || filePathChanged || moved) {
+        const summary = labelChanged
+          ? `修改节点「${bNode.label}」→「${pNode.label}」`
+          : moved
+            ? `移动节点「${pNode.label}」`
+            : `更新节点「${pNode.label}」关联链接/文件`;
         items.push({
           id: nextId("upd"),
           kind: "update_node",
-          summary: `修改节点「${bNode.label}」→「${pNode.label}」`,
+          summary,
           nodeId: id,
+          ...(moved && pNode.parentId ? { parentId: pNode.parentId } : {}),
           label: pNode.label,
           oldLabel: bNode.label,
-          url: pNode.url,
-          filePath: pNode.filePath,
+          ...(urlChanged ? { url: safeProposedUrl ?? "" } : {}),
+          ...(filePathChanged ? { filePath: pNode.filePath ?? "" } : {}),
         });
       }
       if ((bNode.note ?? "") !== (pNode.note ?? "")) {
@@ -209,7 +229,8 @@ export function parseMindMapDraftItems(base: MindMapDocument, replacement: strin
       const pendingLabels = new Map<string, string>();
       let seq = 0;
 
-      const resolveNodeLabel = (id: string): string => base.nodes[id]?.label ?? pendingLabels.get(id) ?? id;
+      const resolveNodeLabel = (id: string): string =>
+        (Object.hasOwn(base.nodes, id) ? base.nodes[id]?.label : undefined) ?? pendingLabels.get(id) ?? id;
 
       for (const rawOp of parsed.ops as Array<Record<string, unknown>>) {
         if (!rawOp || typeof rawOp !== "object") continue;
@@ -236,13 +257,13 @@ export function parseMindMapDraftItems(base: MindMapDocument, replacement: strin
             parentLabel,
             label,
             note: typeof rawOp.note === "string" && rawOp.note.trim() ? rawOp.note.trim() : undefined,
-            url: typeof rawOp.url === "string" && rawOp.url.trim() ? rawOp.url.trim() : undefined,
+            url: sanitizeMindMapWebUrl(rawOp.url),
             filePath:
               typeof rawOp.filePath === "string" && rawOp.filePath.trim() ? rawOp.filePath.trim() : undefined,
           });
         } else if (op === "update_node") {
           const nodeId = typeof rawOp.nodeId === "string" ? rawOp.nodeId : "";
-          const existing = base.nodes[nodeId];
+          const existing = Object.hasOwn(base.nodes, nodeId) ? base.nodes[nodeId] : undefined;
           if (!existing) continue;
           const nextLabel =
             typeof rawOp.label === "string" && rawOp.label.trim()
@@ -250,7 +271,9 @@ export function parseMindMapDraftItems(base: MindMapDocument, replacement: strin
               : undefined;
           const hasNote = typeof rawOp.note === "string";
           const nextNote = hasNote ? String(rawOp.note).slice(0, MINDMAP_MAX_NOTE_LENGTH) : undefined;
-          const nextUrl = typeof rawOp.url === "string" ? rawOp.url.trim() : undefined;
+          const rawUrl = typeof rawOp.url === "string" ? rawOp.url.trim() : undefined;
+          const nextUrl =
+            rawUrl === undefined ? undefined : rawUrl === "" ? "" : sanitizeMindMapWebUrl(rawUrl);
           const nextFilePath = typeof rawOp.filePath === "string" ? rawOp.filePath.trim() : undefined;
           const labelChanged = Boolean(nextLabel && nextLabel !== existing.label);
           const urlChanged = nextUrl !== undefined && nextUrl !== (existing.url ?? "");
@@ -283,7 +306,7 @@ export function parseMindMapDraftItems(base: MindMapDocument, replacement: strin
           }
         } else if (op === "delete_node") {
           const nodeId = typeof rawOp.nodeId === "string" ? rawOp.nodeId : "";
-          const existing = base.nodes[nodeId];
+          const existing = Object.hasOwn(base.nodes, nodeId) ? base.nodes[nodeId] : undefined;
           if (!existing || nodeId === base.rootId) continue;
           const subCount = countDescendants(base, nodeId);
           items.push({
@@ -341,7 +364,7 @@ export function applySelectedMindMapDiffs(
   items: MindMapDiffItem[],
   selectedIds: Set<string>
 ): MindMapDocument {
-  const nodes: Record<string, MindMapNode> = {};
+  const nodes: Record<string, MindMapNode> = Object.create(null);
   for (const [id, node] of Object.entries(base.nodes)) {
     nodes[id] = {
       ...node,
@@ -352,16 +375,34 @@ export function applySelectedMindMapDiffs(
   }
   let links = base.links.map((l) => ({ ...l }));
   let frames = base.frames.map((f) => ({ ...f, ids: [...f.ids] }));
+  const renamedIds = new Map<string, string>();
+  const resolveId = (id: string): string => renamedIds.get(id) ?? id;
+  const hasNode = (id: string): boolean => Object.hasOwn(nodes, id);
+  const wouldCreateCycle = (nodeId: string, candidateParentId: string): boolean => {
+    let cur: string | null = candidateParentId;
+    const seen = new Set<string>();
+    while (cur) {
+      if (cur === nodeId || seen.has(cur)) return true;
+      seen.add(cur);
+      cur = hasNode(cur) ? nodes[cur].parentId : null;
+    }
+    return false;
+  };
 
   let seq = 0;
   for (const item of items) {
     if (!selectedIds.has(item.id)) continue;
 
     if (item.kind === "add_node" && item.label) {
-      const parentId = item.parentId && nodes[item.parentId] ? item.parentId : base.rootId;
-      let nodeId = item.nodeId || `ai-node-${Date.now().toString(36)}-${++seq}`;
-      while (nodes[nodeId]) {
-        nodeId = `${nodeId}-${++seq}`;
+      const requestedParent = item.parentId ? resolveId(item.parentId) : base.rootId;
+      const parentId = hasNode(requestedParent) ? requestedParent : base.rootId;
+      const originalNodeId = item.nodeId || `ai-node-${Date.now().toString(36)}-${++seq}`;
+      let nodeId = originalNodeId;
+      while (hasNode(nodeId)) {
+        nodeId = `${originalNodeId}-${++seq}`;
+      }
+      if (item.nodeId && nodeId !== item.nodeId) {
+        renamedIds.set(item.nodeId, nodeId);
       }
       nodes[nodeId] = {
         id: nodeId,
@@ -369,35 +410,61 @@ export function applySelectedMindMapDiffs(
         parentId,
         children: [],
         note: item.note?.slice(0, MINDMAP_MAX_NOTE_LENGTH),
-        url: item.url,
+        url: sanitizeMindMapWebUrl(item.url),
         filePath: item.filePath,
       };
-      if (nodes[parentId] && !nodes[parentId].children.includes(nodeId)) {
+      if (hasNode(parentId) && !nodes[parentId].children.includes(nodeId)) {
         nodes[parentId].children.push(nodeId);
         nodes[parentId].collapsed = false;
       }
-    } else if (item.kind === "update_node" && item.nodeId && nodes[item.nodeId]) {
-      const target = nodes[item.nodeId];
-      nodes[item.nodeId] = {
+    } else if (item.kind === "update_node" && item.nodeId && hasNode(resolveId(item.nodeId))) {
+      const resolvedNodeId = resolveId(item.nodeId);
+      const target = nodes[resolvedNodeId];
+      const nextUrl =
+        item.url === undefined
+          ? target.url
+          : item.url === ""
+            ? undefined
+            : (sanitizeMindMapWebUrl(item.url) ?? target.url);
+      let nextParentId = target.parentId;
+      if (item.parentId && resolvedNodeId !== base.rootId && hasNode(resolveId(item.parentId))) {
+        const candidateParent = resolveId(item.parentId);
+        if (candidateParent !== target.parentId && !wouldCreateCycle(resolvedNodeId, candidateParent)) {
+          if (target.parentId && hasNode(target.parentId)) {
+            nodes[target.parentId].children = nodes[target.parentId].children.filter(
+              (cid) => cid !== resolvedNodeId
+            );
+          }
+          if (!nodes[candidateParent].children.includes(resolvedNodeId)) {
+            nodes[candidateParent].children.push(resolvedNodeId);
+            nodes[candidateParent].collapsed = false;
+          }
+          nextParentId = candidateParent;
+        }
+      }
+      nodes[resolvedNodeId] = {
         ...(item.label ? reviseMindMapText(target, item.label.slice(0, MINDMAP_MAX_TEXT_LENGTH)) : target),
-        url: item.url !== undefined ? item.url || undefined : target.url,
+        parentId: nextParentId,
+        url: nextUrl,
         filePath: item.filePath !== undefined ? item.filePath || undefined : target.filePath,
       };
-    } else if (item.kind === "update_note" && item.nodeId && nodes[item.nodeId]) {
-      nodes[item.nodeId] = {
-        ...nodes[item.nodeId],
+    } else if (item.kind === "update_note" && item.nodeId && hasNode(resolveId(item.nodeId))) {
+      const resolvedNodeId = resolveId(item.nodeId);
+      nodes[resolvedNodeId] = {
+        ...nodes[resolvedNodeId],
         note: item.note?.trim() ? item.note.slice(0, MINDMAP_MAX_NOTE_LENGTH) : undefined,
       };
     } else if (
       item.kind === "delete_node" &&
       item.nodeId &&
-      item.nodeId !== base.rootId &&
-      nodes[item.nodeId]
+      resolveId(item.nodeId) !== base.rootId &&
+      hasNode(resolveId(item.nodeId))
     ) {
+      const resolvedNodeId = resolveId(item.nodeId);
       const tempDoc: MindMapDocument = { ...base, nodes, links, frames };
-      const toRemove = collectBranchIds(tempDoc, [item.nodeId]);
-      const parentId = nodes[item.nodeId]?.parentId;
-      if (parentId && nodes[parentId]) {
+      const toRemove = collectBranchIds(tempDoc, [resolvedNodeId]);
+      const parentId = nodes[resolvedNodeId]?.parentId;
+      if (parentId && hasNode(parentId)) {
         nodes[parentId].children = nodes[parentId].children.filter((cid) => !toRemove.has(cid));
       }
       for (const rid of toRemove) {
@@ -408,15 +475,19 @@ export function applySelectedMindMapDiffs(
         .map((f) => ({ ...f, ids: f.ids.filter((id) => !toRemove.has(id)) }))
         .filter((f) => f.ids.length >= 2);
     } else if (item.kind === "add_link" && item.link) {
-      const { from, to, label } = item.link;
-      if (from !== to && nodes[from] && nodes[to]) {
+      const from = resolveId(item.link.from);
+      const to = resolveId(item.link.to);
+      const { label } = item.link;
+      if (from !== to && hasNode(from) && hasNode(to)) {
         const dup = links.some((l) => l.from === from && l.to === to && (l.label ?? "") === (label ?? ""));
         if (!dup) {
           links.push({ id: `link-${Date.now().toString(36)}-${++seq}`, from, to, label });
         }
       }
     } else if (item.kind === "add_frame" && item.frame) {
-      const validIds = Array.from(new Set(item.frame.ids.filter((id) => Boolean(nodes[id]))));
+      const validIds = Array.from(
+        new Set(item.frame.ids.map((id) => resolveId(id)).filter((id) => hasNode(id)))
+      );
       if (validIds.length >= 2) {
         frames.push({
           id: `frame-${Date.now().toString(36)}-${++seq}`,
@@ -429,7 +500,7 @@ export function applySelectedMindMapDiffs(
 
   return {
     ...base,
-    title: nodes[base.rootId]?.label || base.title,
+    title: hasNode(base.rootId) ? nodes[base.rootId]?.label || base.title : base.title,
     nodes,
     links,
     frames,

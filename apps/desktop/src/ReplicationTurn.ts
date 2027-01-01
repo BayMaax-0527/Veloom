@@ -27,17 +27,8 @@ export async function prepareReplicationTurn(
   signal.throwIfAborted();
   const driver = rt.goalDriver;
   const previous = command && driver?.findWaitingReplication?.(sessionId, binding.mode, binding.skillId);
-  let goal = driver ? startReplicationGoal(driver, sessionId, text, binding) : undefined;
-  let runId = goal?.id ?? randomUUID();
-  const conflict = previous && previous.id !== runId ? previous : undefined;
-  driver?.bindReplicationTurn?.(signal, runId);
-  const prior = goal && driver.replicationFiles?.(sessionId, runId);
-  const saved = prior || [];
-  const fresh = select(
-    goal?.replication?.inputMessageId,
-    goal?.replication?.supplementIds,
-    Boolean(prior) || Boolean(command)
-  );
+  let goal: SessionGoalState | undefined;
+  let runId: string = randomUUID();
   const load = (
     items: ReadonlyMap<string, PromptAttachment>,
     records: ReplicationFile[],
@@ -54,14 +45,52 @@ export async function prepareReplicationTurn(
       materialHistory,
       current
     );
-  const inputs = await load(fresh, saved);
   const scratch = rt.portableRuntimeService?.scratch;
+  // Validate inputs before committing a new goal to SQLite, so pre-turn aborts or read errors
+  // never leave an orphaned active goal or leaked scratch. Only load a saved goal's files
+  // AFTER `startReplicationGoal` resolves the exact target goal ID.
+  const preFresh = select(binding.inputMessageId, undefined, Boolean(command));
+  const preInputs = await load(preFresh, []);
+  signal.throwIfAborted();
+  const prevGoal = driver ? driver.getGoal?.(sessionId) : null;
+  goal = (driver ? startReplicationGoal(driver, sessionId, text, binding) : undefined) ?? undefined;
+  runId = goal?.id ?? runId;
+  const createdNewGoal = Boolean(goal && goal.id !== prevGoal?.id);
+  const conflict = previous && previous.id !== runId ? previous : undefined;
+  driver?.bindReplicationTurn?.(signal, runId);
+  let inputs = preInputs;
+  let copies: { source: string; path: string }[] | undefined;
+  let prior: ReplicationFile[] | undefined;
+  try {
+    prior = goal && driver.replicationFiles?.(sessionId, runId);
+    if (prior) {
+      const goalFresh = select(goal?.replication?.inputMessageId, goal?.replication?.supplementIds, true);
+      inputs = await load(goalFresh, prior);
+    } else if (
+      goal &&
+      (goal.replication?.inputMessageId !== binding.inputMessageId || goal.replication?.supplementIds?.length)
+    ) {
+      const goalFresh = select(
+        goal?.replication?.inputMessageId,
+        goal?.replication?.supplementIds,
+        Boolean(command)
+      );
+      inputs = await load(goalFresh, []);
+    }
+    signal.throwIfAborted();
+    if (goal && inputs.records.length) driver.saveReplicationFiles?.(sessionId, runId, inputs.records);
+    copies = await scratch?.prepareInputCopies(sessionId, runId, inputs.paths, signal);
+  } catch (err) {
+    if (createdNewGoal) {
+      driver?.clearGoal?.(sessionId);
+      await scratch?.finish(sessionId, runId).catch(() => {});
+    }
+    throw err;
+  }
   function remember() {
     signal.throwIfAborted();
     if (goal && inputs.records.length) driver.saveReplicationFiles?.(sessionId, runId, inputs.records);
   }
-  remember();
-  const copies = await scratch?.prepareInputCopies(sessionId, runId, inputs.paths, signal);
   let reviewed = false;
   async function describe(continuation: boolean, copies: { source: string; path: string }[] | undefined) {
     const available = goal && continuation ? await scratch?.existingFiles(sessionId, runId) : undefined;

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
@@ -7,9 +7,27 @@ import { renameSyncWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
 
 const CACHE_FILE_NAME = "mcp-catalog-cache.json";
 const DEFAULT_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_CACHED_SERVERS = 128;
 const BACKOFF_STEPS_MS = [5_000, 15_000, 45_000, 120_000] as const;
 const QUARANTINE_STRIKE_THRESHOLD = 3;
 const QUARANTINE_DURATION_MS = 5 * 60 * 1000;
+
+const VOLATILE_AUTH_HEADER_RE =
+  /^(?:authorization|proxy-authorization|x-api-key|api-key|cookie|x-auth-token)$/i;
+
+function normalizeHeadersForFingerprint(headers?: Record<string, string>): Array<[string, string]> {
+  if (!headers) return [];
+  return Object.entries(headers)
+    .map(([k, v]): [string, string] => {
+      const lower = k.trim().toLowerCase();
+      const val = String(v ?? "");
+      if (VOLATILE_AUTH_HEADER_RE.test(lower) || /^bearer\s+/i.test(val.trim())) {
+        return [lower, "<auth>"];
+      }
+      return [lower, val];
+    })
+    .sort((a, b) => a[0].localeCompare(b[0]));
+}
 
 export interface CachedMcpServerCatalog {
   serverId: string;
@@ -94,7 +112,7 @@ export function computeMcpServerFingerprint(srv: McpServerConfig): string {
         url: srv.url ?? "",
         httpMode: srv.httpMode ?? "",
         env: Object.entries(srv.env ?? {}).sort(),
-        headers: Object.entries(srv.headers ?? {}).sort(),
+        headers: normalizeHeadersForFingerprint(srv.headers),
         connectTimeoutMs: srv.connectTimeoutMs ?? 0,
         toolTimeoutMs: srv.toolTimeoutMs ?? 0,
         scriptMtimes,
@@ -129,6 +147,31 @@ export class McpCatalogCache {
     this.cachePath = dataDir ? join(dataDir, "cache", CACHE_FILE_NAME) : null;
   }
 
+  private pruneAndCap(now = Date.now(), maxAgeMs = DEFAULT_CACHE_MAX_AGE_MS): void {
+    for (const [id, entry] of this.servers) {
+      if (now - entry.updatedAt > maxAgeMs) {
+        this.servers.delete(id);
+      }
+    }
+    if (this.servers.size > MAX_CACHED_SERVERS) {
+      const oldestFirst = [...this.servers.entries()].sort((a, b) => a[1].updatedAt - b[1].updatedAt);
+      const excess = oldestFirst.length - MAX_CACHED_SERVERS;
+      for (let i = 0; i < excess; i += 1) {
+        this.servers.delete(oldestFirst[i]![0]);
+      }
+    }
+    for (const [id, rec] of this.health) {
+      if (now >= rec.nextRetryAt && now >= rec.quarantinedUntil) {
+        this.health.delete(id);
+      }
+    }
+    while (this.health.size > MAX_CACHED_SERVERS) {
+      const oldestKey = this.health.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.health.delete(oldestKey);
+    }
+  }
+
   private ensureLoaded(): void {
     if (this.loaded) return;
     this.loaded = true;
@@ -151,6 +194,7 @@ export class McpCatalogCache {
           });
         }
       }
+      this.pruneAndCap();
     } catch {
       // Corrupt cache is ignored and rebuilt lazily.
     }
@@ -158,6 +202,7 @@ export class McpCatalogCache {
 
   private persist(): void {
     if (!this.cachePath) return;
+    this.pruneAndCap();
     const payload: PersistedCatalogFile = {
       version: 1,
       servers: Object.fromEntries(this.servers.entries()),
@@ -165,7 +210,7 @@ export class McpCatalogCache {
     let tmp: string | null = null;
     try {
       mkdirSync(dirname(this.cachePath), { recursive: true });
-      tmp = `${this.cachePath}.${process.pid}.${Date.now()}.tmp`;
+      tmp = `${this.cachePath}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`;
       writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
       renameSyncWithWinRetry(tmp, this.cachePath);
     } catch {
@@ -237,7 +282,9 @@ export class McpCatalogCache {
       quarantinedUntil,
       lastError: errorMessage.slice(0, 300),
     };
+    this.health.delete(srv.id);
     this.health.set(srv.id, next);
+    this.pruneAndCap(now);
     return next;
   }
 

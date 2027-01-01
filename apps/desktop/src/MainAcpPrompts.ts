@@ -160,16 +160,8 @@ export async function handleAcpPermissionRequest(
       ((mcpApproval?.server === "veloom-workspace" &&
         Boolean(mcpApproval.tool && PLAN_MODE_SAFE_WORKSPACE_MCP_TOOLS.has(mcpApproval.tool))) ||
         matchScopedMcpPermissionRequest(params, "veloom-workspace", PLAN_MODE_SAFE_WORKSPACE_MCP_TOOLS));
-    const isPlanReadSafeExternalMcp =
-      !isCuaMcp &&
-      Boolean(mcpApproval && mcpApproval.server !== "veloom-workspace") &&
-      (toolKind === "read" || toolKind === "search") &&
-      !/write|edit|delete|remove|create|update|send|post|exec|run|click|type|move|drag|press/i.test(
-        mcpApproval?.tool ?? ""
-      );
     const isPlanReadSafe =
       isPlanReadSafeWorkspaceMcp ||
-      isPlanReadSafeExternalMcp ||
       (!isCuaMcp &&
         !mcpApproval &&
         params._meta?.is_mcp_tool_approval !== true &&

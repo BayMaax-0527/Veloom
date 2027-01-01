@@ -37,6 +37,7 @@ export interface AcpWorkbenchGuideInput {
   isLoomi: boolean;
   managed?: boolean;
   replication?: boolean;
+  loomToolsEnabled?: boolean;
   skills: readonly SkillNameLike[];
 }
 
@@ -60,7 +61,12 @@ export function buildAcpWorkbenchGuide(input: AcpWorkbenchGuideInput): string {
       managed: input.managed,
     }),
     `- PDF 文档：读取 PDF（含页码、书签、表单与扫描件 OCR 回退）优先调 veloom_read_pdf，合并/拆分/抽页/旋转删页/水印页眉页脚/填表/审阅批注优先调 veloom_edit_pdf（勿手写 Python 脚本替代）。`,
-    ...buildAcpMountedToolsSummary({ ...input, hasCharts, hasSurface }),
+    ...buildAcpMountedToolsSummary({
+      ...input,
+      hasCharts,
+      hasSurface,
+      loomToolsEnabled: input.loomToolsEnabled,
+    }),
   ];
 
   if (hasCharts) {

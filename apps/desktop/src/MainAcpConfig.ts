@@ -8,7 +8,12 @@ import {
   isApiProviderId,
 } from "@veloom/acp-gateway";
 import { projectCanvasFile } from "@veloom/shared/CanvasState.js";
-import type { ProviderConfigState, ProviderId, ScheduledTaskRecord } from "@veloom/shared/Types.js";
+import type {
+  McpServerConfig,
+  ProviderConfigState,
+  ProviderId,
+  ScheduledTaskRecord,
+} from "@veloom/shared/Types.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import {
   closeLiveSession,
@@ -21,9 +26,28 @@ import {
 import { detectNativeCuaFromHandshake, recordNativeCuaSignal } from "./NativeCuaDetector.js";
 import { mergeInteractiveMcpServersWithOfficialPrecedence } from "./StdioMcpPathResolver.js";
 import { scheduleBlockReason } from "./TaskPermissions.js";
+import { isRecognizedSearchMcpServer } from "./WebSearchPolicy.js";
+import { hasLocalOnlyTurnMaterial } from "./WebSearchTurnRuntime.js";
+
+export async function filterAcpMcpServersForPolicy(
+  rt: MainRuntime,
+  projectId: string,
+  servers: McpServerConfig[]
+): Promise<McpServerConfig[]> {
+  const localOnly = await hasLocalOnlyTurnMaterial(rt, projectId);
+  const ws = await rt.configStore.getWebSearchConfig?.().catch(() => null);
+  const blockSearch =
+    localOnly ||
+    Boolean(
+      ws &&
+        (ws.preferredChannel === "native" || ws.preferredChannel === "host") &&
+        !ws.allowControlledFallback
+    );
+  return blockSearch ? servers.filter((s) => !isRecognizedSearchMcpServer({ server: s })) : servers;
+}
 
 export const INTERACTIVE_ACP_HOST_TOOLS =
-  "skill,pdf_read,pdf_edit,present_files,goal,python,jobs,skill_save,document_render,office_convert,git_inspect,audio_transcribe,workbench_focus,mail_calendar,ask_user,project_glob";
+  "skill,pdf_read,pdf_edit,present_files,goal,python,jobs,skill_save,document_render,office_convert,git_inspect,audio_transcribe,workbench_focus,mail_calendar,ask_user,plan_exit,project_glob";
 
 export async function buildMcpServersForSession(
   rt: MainRuntime,
@@ -62,6 +86,10 @@ export async function buildMcpServersForSession(
       name: "VELOOM_OFFICE_WRITE_MODE",
       value: taskOfficeWrites ? "task" : officeApprovalEndpoint && !task ? "interactive" : "disabled",
     },
+    {
+      name: "VELOOM_OFFICE_DEFAULT_DRAFT_MODE",
+      value: task || isLoomiProject ? "apply" : "propose",
+    },
     { name: "VELOOM_OFFICE_APPROVAL_SOCKET", value: officeApprovalEndpoint ?? "" },
     { name: "VELOOM_LOOM_TOOLS", value: loomToolsEnabled ? (task ? "read" : "chat") : "" },
     { name: "VELOOM_HOST_TOOLS", value: effectiveHostTools },
@@ -77,7 +105,7 @@ export async function buildMcpServersForSession(
     { name: "VELOOM_DATA_DIR", value: rt.dataDir },
     {
       name: "VELOOM_AUTHORIZED_PATHS_FILE",
-      value: task ? "" : (vendorLaunch?.authorizationFile ?? ""),
+      value: vendorLaunch?.authorizationFile ?? "",
     },
     ...(!task && policy?.trustedExternalReadDirs?.length
       ? [{ name: "VELOOM_TRUSTED_EXTERNAL_DIRS", value: JSON.stringify(policy.trustedExternalReadDirs) }]

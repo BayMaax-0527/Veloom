@@ -154,6 +154,44 @@ export interface OpenAiUsage {
   total_tokens?: number;
   completion_tokens_details?: { reasoning_tokens?: number };
   prompt_tokens_details?: { cached_tokens?: number };
+  cost?: number | { total_cost?: number; amount?: number; currency?: string };
+  cost_details?: { upstream_inference_cost?: number };
+}
+
+function parseOpenAiUsageCost(raw: OpenAiUsage): UsageInfo["cost"] {
+  if (typeof raw.cost === "number" && Number.isFinite(raw.cost) && raw.cost >= 0) {
+    return { amount: raw.cost, currency: "USD" };
+  }
+  if (raw.cost && typeof raw.cost === "object") {
+    const currency =
+      typeof raw.cost.currency === "string" && /^[A-Za-z]{3}$/.test(raw.cost.currency.trim())
+        ? raw.cost.currency.trim().toUpperCase()
+        : "USD";
+    const val =
+      typeof raw.cost.amount === "number"
+        ? raw.cost.amount
+        : typeof raw.cost.total_cost === "number"
+          ? raw.cost.total_cost
+          : null;
+    if (val !== null && Number.isFinite(val) && val >= 0) {
+      return { amount: val, currency };
+    }
+  }
+  const upstream = raw.cost_details?.upstream_inference_cost;
+  if (typeof upstream === "number" && Number.isFinite(upstream) && upstream >= 0) {
+    return { amount: upstream, currency: "USD" };
+  }
+  return undefined;
+}
+
+export function setHeaderCaseInsensitive(headers: Record<string, string>, name: string, value: string): void {
+  const lower = name.toLowerCase();
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() === lower) {
+      delete headers[key];
+    }
+  }
+  headers[name] = value;
 }
 
 export function openAiUsage(raw?: OpenAiUsage | null, modelId?: string | null): UsageInfo | undefined {
@@ -163,6 +201,7 @@ export function openAiUsage(raw?: OpenAiUsage | null, modelId?: string | null): 
     raw.total_tokens ??
     (inputTokens !== undefined && outputTokens !== undefined ? inputTokens + outputTokens : undefined);
   if (typeof total !== "number" || !Number.isFinite(total) || total < 0) return undefined;
+  const cost = parseOpenAiUsageCost(raw);
   return {
     used: total,
     size: resolveModelContextWindow(modelId, 128_000),
@@ -171,6 +210,7 @@ export function openAiUsage(raw?: OpenAiUsage | null, modelId?: string | null): 
     outputTokens,
     thoughtTokens: raw.completion_tokens_details?.reasoning_tokens,
     cachedTokens: raw.prompt_tokens_details?.cached_tokens,
+    ...(cost ? { cost } : {}),
   };
 }
 
@@ -180,6 +220,30 @@ export function normalizeBaseUrl(raw: string, fallback: string): string {
 }
 
 export { sanitizeApiBaseUrl };
+
+function joinEndpointUrl(base: string, path: string): string {
+  const qIdx = path.indexOf("?");
+  const suffixPath = qIdx >= 0 ? path.slice(0, qIdx) : path;
+  const suffixQuery = qIdx >= 0 ? path.slice(qIdx + 1) : "";
+  try {
+    const parsed = new URL(base);
+    const cleanBasePath = parsed.pathname.replace(/\/+$/, "");
+    if (!cleanBasePath.endsWith(suffixPath)) {
+      parsed.pathname = `${cleanBasePath}${suffixPath.startsWith("/") ? suffixPath : `/${suffixPath}`}`;
+    }
+    if (suffixQuery) {
+      const extra = new URLSearchParams(suffixQuery);
+      for (const [k, v] of extra.entries()) {
+        if (!parsed.searchParams.has(k)) parsed.searchParams.append(k, v);
+      }
+    }
+    return parsed.href;
+  } catch {
+    const cleanBase = base.replace(/\/+$/, "");
+    if (cleanBase.endsWith(suffixPath)) return suffixQuery ? `${cleanBase}?${suffixQuery}` : cleanBase;
+    return `${cleanBase}${path}`;
+  }
+}
 
 /** OpenCode Go needs the same opaque identifier on every model request in a conversation. */
 export function apiSessionProfile(profile: ApiProviderProfile, session?: string) {
@@ -205,8 +269,7 @@ export function apiSessionProfile(profile: ApiProviderProfile, session?: string)
 export function buildOpenAiUrl(baseUrl: string, path: string): string {
   const sanitized = sanitizeApiBaseUrl(baseUrl, "openai-compatible").url;
   const base = normalizeBaseUrl(sanitized, "https://api.openai.com/v1");
-  if (base.endsWith(path)) return base;
-  return `${base}${path}`;
+  return joinEndpointUrl(base, path);
 }
 
 // GPT-6 tool turns with reasoning require Responses. Match the actual official
@@ -222,7 +285,7 @@ export function usesGpt6Responses(profile: ApiProviderProfile, model: string): b
 export function buildGeminiUrl(baseUrl: string, path: string, _deprecatedApiKey?: string): string {
   const sanitized = sanitizeApiBaseUrl(baseUrl, "gemini").url;
   const base = normalizeBaseUrl(sanitized, "https://generativelanguage.googleapis.com/v1beta");
-  return `${base}${path}`;
+  return joinEndpointUrl(base, path);
 }
 
 function tryRecoverJsonObject(raw: string): Record<string, unknown> | null {

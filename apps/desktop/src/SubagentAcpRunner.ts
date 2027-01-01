@@ -285,7 +285,7 @@ export async function runDesktopAcpSubagent(
       ...(customInstructions
         ? [`<veloom_user_instructions>\n${customInstructions}\n</veloom_user_instructions>`]
         : []),
-      ...(enforceReadOnlyMode ? [buildPlanModeSystemPrompt(true)] : []),
+      ...(enforceReadOnlyMode ? [buildPlanModeSystemPrompt(true, { hasExitPlanTool: false })] : []),
       params.promptText,
     ]
       .filter(Boolean)

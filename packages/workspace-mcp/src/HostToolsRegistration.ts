@@ -655,6 +655,23 @@ export function registerHostWorkspaceTools(options: RegisterHostWorkspaceToolsOp
     );
   }
 
+  if (enabledCaps.has("plan_exit")) {
+    server.registerTool(
+      "veloom_exit_plan_mode",
+      {
+        title: "Submit Plan for Approval and Exit Plan Mode",
+        description:
+          "Available only while plan mode is active. Submit your Markdown plan starting with a `#` heading for user review and wait for approval, revision feedback, or dismissal. Approval exits plan mode.",
+        annotations: { readOnlyHint: false, destructiveHint: false },
+        inputSchema: {
+          plan: z.string().min(1).describe("Complete Markdown plan starting with a `#` heading"),
+          summary: z.string().optional().describe("Optional one-line summary of the plan"),
+        },
+      },
+      forward("veloom_exit_plan_mode")
+    );
+  }
+
   if (enabledCaps.has("goal")) {
     server.registerTool(
       "veloom_get_goal",

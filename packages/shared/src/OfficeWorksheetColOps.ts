@@ -322,6 +322,64 @@ export async function insertCols(
   book.changed(sheet.path);
 }
 
+function preserveMergedMastersOnColDelete(
+  root: Element,
+  deletion: { startCol: number; count: number }
+): void {
+  const sheetData = children(root, "sheetData")[0];
+  if (!sheetData) return;
+  const delStart = deletion.startCol;
+  const delEnd = deletion.startCol + deletion.count - 1;
+  const ns = root.namespaceURI;
+  const doc = root.ownerDocument;
+  if (!doc) return;
+
+  for (const mergeNode of elements(root, "mergeCell")) {
+    const refAttr = mergeNode.getAttribute("ref");
+    if (!refAttr) continue;
+    const match = /^\$?([A-Z]{1,3})\$?(\d+):\$?([A-Z]{1,3})\$?(\d+)$/i.exec(refAttr.trim());
+    if (!match) continue;
+    const cA = colLettersToIndex(match[1]!);
+    const cB = colLettersToIndex(match[3]!);
+    const leftCol = Math.min(cA, cB);
+    const rightCol = Math.max(cA, cB);
+    if (leftCol < delStart || leftCol > delEnd || rightCol <= delEnd) continue;
+    const topRow = Math.min(Number(match[2]), Number(match[4]));
+    const rowEl = children(sheetData, "row").find((r) => Number(r.getAttribute("r") || 0) === topRow);
+    if (!rowEl) continue;
+    const srcAddr = `${indexToColLetters(leftCol)}${topRow}`;
+    const srcCell = children(rowEl, "c").find((c) => (c.getAttribute("r") ?? "").toUpperCase() === srcAddr);
+    if (!srcCell) continue;
+    const hasPayload =
+      children(srcCell, "v").length > 0 ||
+      children(srcCell, "is").length > 0 ||
+      children(srcCell, "f").length > 0 ||
+      srcCell.hasAttribute("s");
+    if (!hasPayload) continue;
+    const dstCol = delEnd + 1;
+    const dstAddr = `${indexToColLetters(dstCol)}${topRow}`;
+    let dstCell = children(rowEl, "c").find((c) => (c.getAttribute("r") ?? "").toUpperCase() === dstAddr);
+    if (!dstCell) {
+      dstCell = ns ? doc.createElementNS(ns, "c") : doc.createElement("c");
+      dstCell.setAttribute("r", dstAddr);
+      const nextCell = children(rowEl, "c").find((c) => {
+        const parsed = splitCellAddr(c.getAttribute("r") ?? "");
+        return parsed ? parsed.col > dstCol : false;
+      });
+      rowEl.insertBefore(dstCell, nextCell ?? null);
+    }
+    while (dstCell.firstChild) dstCell.removeChild(dstCell.firstChild);
+    for (const attr of ["t", "s"] as const) {
+      const val = srcCell.getAttribute(attr);
+      if (val !== null) dstCell.setAttribute(attr, val);
+      else dstCell.removeAttribute(attr);
+    }
+    for (let i = 0; i < srcCell.childNodes.length; i++) {
+      dstCell.appendChild(srcCell.childNodes[i]!.cloneNode(true));
+    }
+  }
+}
+
 export async function deleteCols(
   book: OfficeWorkbookPackage,
   sheet: SheetPart,
@@ -338,6 +396,7 @@ export async function deleteCols(
   }
   const root = await book.xml(sheet.path);
   const rows = validateBoundsAndCells(root, deletion);
+  preserveMergedMastersOnColDelete(root, deletion);
   const tableUpdates = await checkAndAdjustTablesCols(book, sheet, root, deletion);
 
   for (const name of ["mergeCell", "autoFilter", "sortState", "sortCondition", "hyperlink"]) {

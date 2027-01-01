@@ -16,9 +16,9 @@ import {
   encryptSecret,
   isSecretUnreadable,
   MASKED_SECRET,
-  readJson,
   type SecretCodec,
 } from "./StoreHelpers.js";
+import { readJsonOrQuarantine } from "./StoreQuarantine.js";
 
 interface StoredMailAccount
   extends Omit<
@@ -91,7 +91,9 @@ export async function listMailAccountsOp(
   ctx: StoreConnectorsContext,
   includeSecrets = false
 ): Promise<MailAccountConfig[]> {
-  const raw = await readJson<StoredMailAccount[]>(ctx.mailAccountsPath);
+  const raw = await readJsonOrQuarantine<StoredMailAccount[]>(ctx.mailAccountsPath, {
+    label: "邮箱账号配置",
+  });
   if (!Array.isArray(raw)) return [];
   return raw.map((item) => {
     const pub = toPublicMailAccount(item, ctx.secretCodec);
@@ -114,7 +116,11 @@ export async function upsertMailAccountOp(
   input: MailAccountUpsertInput
 ): Promise<MailAccountConfig> {
   return ctx.serialize(async () => {
-    const list = await readJson<StoredMailAccount[]>(ctx.mailAccountsPath);
+    const list = await readJsonOrQuarantine<StoredMailAccount[]>(ctx.mailAccountsPath, {
+      quarantine: true,
+      throwOnCorrupt: true,
+      label: "邮箱账号配置",
+    });
     const safeList = Array.isArray(list) ? list : [];
     const existingIdx = input.id ? safeList.findIndex((x) => x.id === input.id) : -1;
     const prev = existingIdx >= 0 ? safeList[existingIdx] : null;
@@ -216,7 +222,11 @@ export async function updateMailOAuthTokensOp(
   }
 ): Promise<MailAccountConfig | null> {
   return ctx.serialize(async () => {
-    const list = await readJson<StoredMailAccount[]>(ctx.mailAccountsPath);
+    const list = await readJsonOrQuarantine<StoredMailAccount[]>(ctx.mailAccountsPath, {
+      quarantine: true,
+      throwOnCorrupt: true,
+      label: "邮箱账号配置",
+    });
     if (!Array.isArray(list)) return null;
     const idx = list.findIndex((x) => x.id === id);
     if (idx < 0) return null;
@@ -262,7 +272,11 @@ export async function updateMailAccountStatusOp(
   }
 ): Promise<void> {
   await ctx.serialize(async () => {
-    const list = await readJson<StoredMailAccount[]>(ctx.mailAccountsPath);
+    const list = await readJsonOrQuarantine<StoredMailAccount[]>(ctx.mailAccountsPath, {
+      quarantine: true,
+      throwOnCorrupt: true,
+      label: "邮箱账号配置",
+    });
     if (!Array.isArray(list)) return;
     const idx = list.findIndex((x) => x.id === id);
     if (idx < 0) return;
@@ -280,7 +294,11 @@ export async function updateMailAccountStatusOp(
 
 export async function deleteMailAccountOp(ctx: StoreConnectorsContext, id: string): Promise<void> {
   await ctx.serialize(async () => {
-    const list = await readJson<StoredMailAccount[]>(ctx.mailAccountsPath);
+    const list = await readJsonOrQuarantine<StoredMailAccount[]>(ctx.mailAccountsPath, {
+      quarantine: true,
+      throwOnCorrupt: true,
+      label: "邮箱账号配置",
+    });
     const next = (Array.isArray(list) ? list : []).filter((x) => x.id !== id);
     await writeStateJson(ctx.mailAccountsPath, next);
   });
@@ -318,7 +336,9 @@ export async function listCalendarFeedsOp(
   ctx: StoreConnectorsContext,
   includeSecrets = true
 ): Promise<CalendarFeedConfig[]> {
-  const raw = await readJson<CalendarFeedConfig[]>(ctx.calendarFeedsPath);
+  const raw = await readJsonOrQuarantine<CalendarFeedConfig[]>(ctx.calendarFeedsPath, {
+    label: "日历订阅配置",
+  });
   if (!Array.isArray(raw)) return [];
   let hasPlaintextIcsUrl = false;
   const decoded = raw.map((item): CalendarFeedConfig => {
@@ -361,7 +381,11 @@ export async function upsertCalendarFeedOp(
   input: CalendarFeedUpsertInput
 ): Promise<CalendarFeedConfig> {
   return ctx.serialize(async () => {
-    const list = await readJson<CalendarFeedConfig[]>(ctx.calendarFeedsPath);
+    const list = await readJsonOrQuarantine<CalendarFeedConfig[]>(ctx.calendarFeedsPath, {
+      quarantine: true,
+      throwOnCorrupt: true,
+      label: "日历订阅配置",
+    });
     const safeList = Array.isArray(list) ? list : [];
     const existingIdx = input.id ? safeList.findIndex((x) => x.id === input.id) : -1;
     const prev = existingIdx >= 0 ? safeList[existingIdx] : null;
@@ -456,7 +480,11 @@ export async function updateCalendarFeedStatusOp(
   }
 ): Promise<void> {
   await ctx.serialize(async () => {
-    const list = await readJson<CalendarFeedConfig[]>(ctx.calendarFeedsPath);
+    const list = await readJsonOrQuarantine<CalendarFeedConfig[]>(ctx.calendarFeedsPath, {
+      quarantine: true,
+      throwOnCorrupt: true,
+      label: "日历订阅配置",
+    });
     if (!Array.isArray(list)) return;
     const idx = list.findIndex((x) => x.id === id);
     if (idx < 0) return;
@@ -475,7 +503,11 @@ export async function updateCalendarFeedStatusOp(
 
 export async function deleteCalendarFeedOp(ctx: StoreConnectorsContext, id: string): Promise<void> {
   await ctx.serialize(async () => {
-    const list = await readJson<CalendarFeedConfig[]>(ctx.calendarFeedsPath);
+    const list = await readJsonOrQuarantine<CalendarFeedConfig[]>(ctx.calendarFeedsPath, {
+      quarantine: true,
+      throwOnCorrupt: true,
+      label: "日历订阅配置",
+    });
     const next = (Array.isArray(list) ? list : []).filter((x) => x.id !== id);
     await writeStateJson(ctx.calendarFeedsPath, next);
   });

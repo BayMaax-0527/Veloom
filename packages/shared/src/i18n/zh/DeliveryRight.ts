@@ -251,7 +251,7 @@ export const ZH_DELIVERY_RIGHT = {
   "dr.work.inlineEditAria": "内联编辑工作",
   "dr.work.editTitleDueTooltip": "编辑标题与截止时间",
   "dr.work.previewInWorkbench": "在工作台预览 {path}",
-  "dr.work.revealInFinderAria": "在访达中定位 {path}",
+  "dr.work.revealInFinderAria": "在文件管理器中定位 {path}",
   "dr.work.showInFileManager": "在文件管理器中显示",
   "dr.work.cancelWork": "取消工作",
   "dr.work.dismissMute": "忽略并静音",

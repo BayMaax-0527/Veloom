@@ -21,7 +21,7 @@
     "command": "soffice",
     "versionArgs": ["--version"],
     "hint": "The Document Foundation 官方 LibreOffice CLI（soffice · MPL-2.0）",
-    "installCommand": "brew update && brew install --cask libreoffice"
+    "installCommand": "macOS: brew update && brew install --cask libreoffice | Windows: winget install --id TheDocumentFoundation.LibreOffice --exact | Linux: sudo apt install libreoffice"
   },
   "skills": [
     "skills/libreoffice-cli"

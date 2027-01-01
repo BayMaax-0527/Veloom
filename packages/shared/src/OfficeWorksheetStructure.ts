@@ -1,5 +1,6 @@
 import {
   colLettersToIndex,
+  formulaAreas,
   rewriteFormulaReferences,
   type StructureChange,
 } from "./OfficeFormulaReferences.js";
@@ -146,12 +147,82 @@ async function adjustTables(
   }
 }
 
+function preserveMergedMastersOnRowDelete(root: Element, deletion: RowDeletion): void {
+  const sheetData = children(root, "sheetData")[0];
+  if (!sheetData) return;
+  const delStart = deletion.startRow;
+  const delEnd = deletion.startRow + deletion.count - 1;
+  const ns = root.namespaceURI;
+  const doc = root.ownerDocument;
+  if (!doc) return;
+
+  const findRow = (rowNum: number): Element | undefined =>
+    children(sheetData, "row").find((r) => Number(r.getAttribute("r") || 0) === rowNum);
+
+  const ensureRow = (rowNum: number): Element => {
+    const existing = findRow(rowNum);
+    if (existing) return existing;
+    const rowEl = ns ? doc.createElementNS(ns, "row") : doc.createElement("row");
+    rowEl.setAttribute("r", String(rowNum));
+    const nextRow = children(sheetData, "row").find((r) => Number(r.getAttribute("r") || 0) > rowNum);
+    sheetData.insertBefore(rowEl, nextRow ?? null);
+    return rowEl;
+  };
+
+  for (const mergeNode of elements(root, "mergeCell")) {
+    const refAttr = mergeNode.getAttribute("ref");
+    if (!refAttr) continue;
+    const match = /^\$?([A-Z]{1,3})\$?(\d+):\$?([A-Z]{1,3})\$?(\d+)$/i.exec(refAttr.trim());
+    if (!match) continue;
+    const topRow = Math.min(Number(match[2]), Number(match[4]));
+    const botRow = Math.max(Number(match[2]), Number(match[4]));
+    if (topRow < delStart || topRow > delEnd || botRow <= delEnd) continue;
+    const leftCol = colLettersToIndex(match[1]!) <= colLettersToIndex(match[3]!) ? match[1]! : match[3]!;
+    const srcRow = findRow(topRow);
+    const masterAddr = `${leftCol.toUpperCase()}${topRow}`;
+    const srcCell = srcRow
+      ? children(srcRow, "c").find((c) => (c.getAttribute("r") ?? "").toUpperCase() === masterAddr)
+      : undefined;
+    if (!srcCell) continue;
+    const hasPayload =
+      children(srcCell, "v").length > 0 ||
+      children(srcCell, "is").length > 0 ||
+      children(srcCell, "f").length > 0 ||
+      srcCell.hasAttribute("s");
+    if (!hasPayload) continue;
+    const dstRowNum = delEnd + 1;
+    const dstRow = ensureRow(dstRowNum);
+    const dstAddr = `${leftCol.toUpperCase()}${dstRowNum}`;
+    const dstColIdx = colLettersToIndex(leftCol);
+    let dstCell = children(dstRow, "c").find((c) => (c.getAttribute("r") ?? "").toUpperCase() === dstAddr);
+    if (!dstCell) {
+      dstCell = ns ? doc.createElementNS(ns, "c") : doc.createElement("c");
+      dstCell.setAttribute("r", dstAddr);
+      const nextCell = children(dstRow, "c").find((c) => {
+        const colM = /^([A-Z]+)/i.exec(c.getAttribute("r") ?? "");
+        return colM ? colLettersToIndex(colM[1]!) > dstColIdx : false;
+      });
+      dstRow.insertBefore(dstCell, nextCell ?? null);
+    }
+    while (dstCell.firstChild) dstCell.removeChild(dstCell.firstChild);
+    for (const attr of ["t", "s"] as const) {
+      const val = srcCell.getAttribute(attr);
+      if (val !== null) dstCell.setAttribute(attr, val);
+      else dstCell.removeAttribute(attr);
+    }
+    for (let i = 0; i < srcCell.childNodes.length; i++) {
+      dstCell.appendChild(srcCell.childNodes[i]!.cloneNode(true));
+    }
+  }
+}
+
 export async function deleteRows(
   book: OfficeWorkbookPackage,
   sheet: SheetPart,
   deletion: RowDeletion
 ): Promise<void> {
   const root = await book.xml(sheet.path);
+  preserveMergedMastersOnRowDelete(root, deletion);
   await adjustTables(book, sheet, root, deletion);
   for (const name of ["mergeCell", "autoFilter", "sortState", "sortCondition", "hyperlink"]) {
     adjustRanges(root, name, "ref", deletion);
@@ -544,7 +615,29 @@ export async function updateStructuralFormulas(
         }
         const before = formula.textContent ?? "";
         const after = rewriteFormulaReferences(before, sheet.name, target.name, change);
-        if (before === after) continue;
+        if (before === after) {
+          const targetLower = target.name.toLowerCase();
+          const affectsCachedResult =
+            "startRow" in change || "insertBeforeRow" in change
+              ? formulaAreas(before, sheet.name).some(
+                  (area) =>
+                    area.sheet === targetLower &&
+                    area.bottom >= ("startRow" in change ? change.startRow : change.insertBeforeRow)
+                )
+              : "startCol" in change || "insertBeforeCol" in change
+                ? formulaAreas(before, sheet.name).some(
+                    (area) =>
+                      area.sheet === targetLower &&
+                      area.right >= ("startCol" in change ? change.startCol : change.insertBeforeCol)
+                  )
+                : false;
+          if (!affectsCachedResult) continue;
+          book.changedCells.add(cell);
+          for (const cached of children(cell, "v")) remove(cached);
+          cell.removeAttribute("t");
+          book.changed(sheet.path);
+          continue;
+        }
         formula.textContent = after;
         book.changedCells.add(cell);
         for (const cached of children(cell, "v")) remove(cached);

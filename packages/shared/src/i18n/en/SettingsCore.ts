@@ -361,8 +361,8 @@ export const EN_SETTINGS_CORE = {
   "sc.ws.saveId": "Save ID",
   "sc.ws.testBtn": "Test Search",
   "sc.ws.fixedQuery": "Fixed test query: {query}",
-  "sc.ws.testPass": "Passed ({ms}ms · {count} results)",
-  "sc.ws.testPassSample": "Passed ({ms}ms · {count} results · Sample: {sample})",
+  "sc.ws.testPass": "Passed ({ms}ms · {count} result(s))",
+  "sc.ws.testPassSample": "Passed ({ms}ms · {count} result(s) · Sample: {sample})",
   "sc.ws.testFail": "Test failed",
 
   // SettingsChatAgentSection
@@ -451,7 +451,7 @@ export const EN_SETTINGS_CORE = {
   "sc.data.chooseProject": "Select Project",
   "sc.data.dataDirLabel": "App Data Folder",
   "sc.data.dataDirFallback": "Local user data directory",
-  "sc.data.openInFinder": "Reveal in Finder",
+  "sc.data.openInFinder": "Reveal in File Manager",
   "sc.data.backupHeading": "Backup & Lossless Restore",
   "sc.data.backupNote":
     "Project folders live independently of the app and are never deleted on uninstall. Back up the app database and memory to any external or project folder for lossless restore after reinstalling.",

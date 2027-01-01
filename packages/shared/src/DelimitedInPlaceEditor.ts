@@ -37,16 +37,26 @@ function parseA1(cellRef: string): { row: number; col: number } {
   return { row, col };
 }
 
-function decodeDelimited(rawBuf: Buffer): { text: string; hasBom: boolean; eol: "\r\n" | "\n" } {
+type DelimitedEncoding = "utf-8" | "utf-16le" | "utf-16be" | "gb18030";
+
+function decodeDelimited(rawBuf: Buffer): {
+  text: string;
+  hasBom: boolean;
+  eol: "\r\n" | "\n";
+  encoding: DelimitedEncoding;
+} {
   const sniffed = sniffDelimitedEncoding(rawBuf);
   let decoded: string;
+  let encoding: DelimitedEncoding = "utf-8";
   if (sniffed === "utf-16le" || sniffed === "utf-16be") {
+    encoding = sniffed;
     decoded = new TextDecoder(sniffed, { fatal: false, ignoreBOM: true }).decode(rawBuf);
   } else {
     try {
       decoded = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(rawBuf);
     } catch {
       try {
+        encoding = "gb18030";
         decoded = new TextDecoder("gb18030", { fatal: false }).decode(rawBuf);
       } catch {
         decoded = rawBuf.toString("utf8");
@@ -56,7 +66,27 @@ function decodeDelimited(rawBuf: Buffer): { text: string; hasBom: boolean; eol: 
   const hasBom = decoded.charCodeAt(0) === 0xfeff;
   const text = hasBom ? decoded.slice(1) : decoded;
   const eol: "\r\n" | "\n" = text.includes("\r\n") ? "\r\n" : "\n";
-  return { text, hasBom, eol };
+  return { text, hasBom, eol, encoding };
+}
+
+function encodeDelimited(text: string, encoding: DelimitedEncoding, hasBom: boolean): Buffer {
+  if (encoding === "utf-16le") {
+    const content = (hasBom ? "\uFEFF" : "") + text;
+    return Buffer.from(content, "utf16le");
+  }
+  if (encoding === "utf-16be") {
+    const content = (hasBom ? "\uFEFF" : "") + text;
+    const le = Buffer.from(content, "utf16le");
+    for (let i = 0; i + 1 < le.length; i += 2) {
+      const tmp = le[i]!;
+      le[i] = le[i + 1]!;
+      le[i + 1] = tmp;
+    }
+    return le;
+  }
+  // When converting legacy GB18030 to UTF-8, emit a UTF-8 BOM so Windows Excel opens it without mojibake.
+  const emitBom = hasBom || encoding === "gb18030";
+  return Buffer.from((emitBom ? "\uFEFF" : "") + text, "utf8");
 }
 
 function parseDelimited(text: string, delimiter: "," | "\t"): string[][] {
@@ -98,6 +128,9 @@ function parseDelimited(text: string, delimiter: "," | "\t"): string[][] {
     } else {
       field += ch;
     }
+  }
+  if (inQuotes) {
+    throw new Error("表格存在未闭合的引号");
   }
   if (field.length > 0 || row.length > 0) {
     row.push(field);
@@ -146,7 +179,7 @@ export async function editDelimitedBuffer(
   ops: XlsxEditOp[]
 ): Promise<Omit<DelimitedInPlaceEditResult, "path"> & { buffer: Buffer }> {
   const delimiter: "," | "\t" = ext === ".tsv" ? "\t" : ",";
-  const { text, hasBom, eol } = decodeDelimited(rawBuf);
+  const { text, hasBom, eol, encoding } = decodeDelimited(rawBuf);
   const rows = parseDelimited(text, delimiter);
   const maxWidth = () => rows.reduce((max, r) => Math.max(max, r.length), 0);
   const summaryParts: string[] = [];
@@ -182,7 +215,15 @@ export async function editDelimitedBuffer(
       if (!Number.isSafeInteger(beforeRow) || beforeRow < 1) {
         throw new Error("insert_rows 需要有效的 1-based beforeRow");
       }
-      const insertAt = Math.min(rows.length, beforeRow - 1);
+      const insertIdx = beforeRow - 1;
+      if (insertIdx > rows.length) {
+        if (insertIdx - rows.length > 2000) {
+          throw new Error("insert_rows 目标行超出当前表尾过多");
+        }
+        const width = Math.max(1, maxWidth());
+        while (rows.length < insertIdx) rows.push(new Array<string>(width).fill(""));
+      }
+      const insertAt = insertIdx;
       if (Array.isArray(op.rows) && op.rows.length > 0) {
         const mapped = op.rows.map((r) => r.map((cell) => scalarToCsvCell(cell)));
         rows.splice(insertAt, 0, ...mapped);
@@ -206,9 +247,11 @@ export async function editDelimitedBuffer(
         throw new Error("delete_rows 参数无效");
       }
       const startIdx = startRow - 1;
-      if (startIdx < rows.length) {
-        rows.splice(startIdx, count);
+      if (startIdx >= rows.length) {
+        skippedOps.push(index + 1);
+        continue;
       }
+      rows.splice(startIdx, count);
       summaryParts.push(`删除第 ${startRow} 行起共 ${count} 行`);
       continue;
     }
@@ -250,10 +293,10 @@ export async function editDelimitedBuffer(
   }
 
   const appliedOps = summaryParts.length;
-  const serialized = (hasBom ? "\uFEFF" : "") + serializeDelimitedRows(rows, delimiter, eol);
+  const serialized = serializeDelimitedRows(rows, delimiter, eol);
   return {
     ok: appliedOps > 0,
-    buffer: appliedOps > 0 ? Buffer.from(serialized, "utf8") : rawBuf,
+    buffer: appliedOps > 0 ? encodeDelimited(serialized, encoding, hasBom) : rawBuf,
     appliedOps,
     requestedOps: ops.length,
     skippedOps,

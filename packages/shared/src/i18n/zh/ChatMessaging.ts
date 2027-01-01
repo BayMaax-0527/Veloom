@@ -271,7 +271,7 @@ export const ZH_CHAT_MESSAGING = {
   "cm.doc.syncedExternalUpdate": "已同步外部文件更新",
   "cm.doc.unknownExt": "未知",
   "cm.doc.unsupportedBinary":
-    "暂不支持直接预览该二进制格式（{ext}）。\n你可以点击右上角在访达中打开，或在对话中让 AI 读取处理：{path}",
+    "暂不支持直接预览该二进制格式（{ext}）。\n你可以点击右上角在文件管理器中打开，或在对话中让 AI 读取处理：{path}",
   "cm.doc.videoLabel": "视频",
   "cm.doc.zoomReadOnly": "{percent}% · 只读预览",
 

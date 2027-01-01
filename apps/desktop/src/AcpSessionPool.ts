@@ -14,9 +14,14 @@ export function forgetAcpSessionActivity(sessionId: string): void {
   lastActivityBySession.delete(sessionId);
 }
 
+function isLoomiManagedSessionId(sessionId: string): boolean {
+  return sessionId.startsWith("loomi:") || sessionId.startsWith("loomi-scope:");
+}
+
 /**
  * Evicts idle ACP sessions past TTL or over the idle pool cap.
- * Strictly preserves any session with `entry.inTurn === true` or an entry in `rt.activeTurns`.
+ * Strictly preserves any session with `entry.inTurn === true`, an entry in `rt.activeTurns`,
+ * or Loomi-managed sessions (coordinated exclusively by `LoomiSessionPool`).
  */
 export async function evictIdleAcpSessions(
   rt: MainRuntime,
@@ -33,6 +38,7 @@ export async function evictIdleAcpSessions(
 
   const idleEntries: Array<{ sessionId: string; lastActive: number }> = [];
   for (const [sessionId, entry] of rt.liveSessions.entries()) {
+    if (isLoomiManagedSessionId(sessionId)) continue;
     if (entry.inTurn || rt.activeTurns?.has(sessionId)) {
       touchAcpSessionActivity(sessionId, nowMs);
       continue;
@@ -62,19 +68,35 @@ export async function evictIdleAcpSessions(
   const closeFn =
     options?.closeSession ??
     (async (sid: string) => {
-      const target = rt.liveSessions.get(sid);
+      const { disposeSessionMcpPool } = await import("./SessionMcpPool.js");
+      for (const [id, pending] of rt.pendingPermissions ?? []) {
+        if (pending.sessionId !== sid || pending.lifecycleOwned) continue;
+        rt.pendingPermissions.delete(id);
+        rt.sessionWorkflows?.clearApprovalPending(sid, id);
+        pending.resolve(null);
+      }
+      for (const [id, pending] of rt.pendingElicitations ?? []) {
+        if (pending.sessionId !== sid) continue;
+        rt.pendingElicitations.delete(id);
+        rt.sessionWorkflows?.clearApprovalPending(sid, id);
+        pending.resolve({ action: "cancel" });
+      }
       rt.deferredSessionReloads?.delete(sid);
-      if (!target) return;
-      rt.liveSessions.delete(sid);
-      await Promise.all([
-        target.client.close(),
-        target.closeSessionBridges?.(),
-        target.authorizationFile
-          ? import("@veloom/shared/SafeTrash.js")
-              .then((m) => m.moveToSystemTrash(target.authorizationFile!).catch(() => {}))
-              .catch(() => {})
-          : Promise.resolve(),
-      ]);
+      forgetAcpSessionActivity(sid);
+      const target = rt.liveSessions.get(sid);
+      if (target) {
+        rt.liveSessions.delete(sid);
+        await Promise.all([
+          target.client.close(),
+          target.closeSessionBridges?.(),
+          target.authorizationFile
+            ? import("@veloom/shared/SafeTrash.js")
+                .then((m) => m.moveToSystemTrash(target.authorizationFile!).catch(() => {}))
+                .catch(() => {})
+            : Promise.resolve(),
+        ]);
+      }
+      await disposeSessionMcpPool(sid).catch(() => {});
     });
   const evicted: string[] = [];
   for (const sid of toEvict) {

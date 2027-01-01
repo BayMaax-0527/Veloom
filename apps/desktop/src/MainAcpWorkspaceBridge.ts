@@ -67,6 +67,8 @@ export function resolveAcpWorkspaceHostTools(isLoomiAcp: boolean): {
         ...HOST_WORKSPACE_READ_TOOL_NAMES,
         ...HOST_WORKSPACE_WRITE_TOOL_NAMES,
         ...HOST_WORKSPACE_LOOMI_TOOL_NAMES,
+        "veloom_read_document",
+        "veloom_get_canvas_selection",
       ],
     };
   }
@@ -77,6 +79,10 @@ export function resolveAcpWorkspaceHostTools(isLoomiAcp: boolean): {
       ...loomTools.map((tool) => tool.name),
       ...HOST_WORKSPACE_READ_TOOL_NAMES,
       ...HOST_WORKSPACE_WRITE_TOOL_NAMES,
+      "veloom_read_document",
+      "veloom_get_canvas_selection",
+      "veloom_propose_edit",
+      "veloom_propose_mindmap_edit",
     ],
   };
 }
@@ -264,9 +270,15 @@ export async function openAcpWorkspaceBridge(
   entry.closeSessionBridges = approval.close;
 
   const { hostTools, boundWorkspaceTools } = resolveAcpWorkspaceHostTools(isLoomiAcp);
+  const loomGlobalEnabled =
+    (rt.cachedPreferences as { loomEnabled?: boolean } | undefined)?.loomEnabled !== false;
+  const loomToolsEnabled = isLoomiAcp
+    ? loomGlobalEnabled
+    : Boolean(rt.db?.getSession?.(sessionId)?.loomReferenceEnabled && loomGlobalEnabled);
   const mcpServers = await buildMcpServersForSession(rt, project, undefined, approval.endpoint, {
     authorizationFile: entry.authorizationFile,
     extraMcpServers: extraMcpWithCua,
+    loomToolsEnabled,
     hostTools,
   });
   const relay = await attachInteractiveMcp(

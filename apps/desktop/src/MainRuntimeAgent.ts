@@ -340,21 +340,31 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
     checkBudget: () => {
       const budget = rt.cachedPreferences.budget;
       if (!budget?.pauseBackgroundOnLimit || !rt.db) return null;
-      const usdOf = (range: "today" | "30d") =>
-        rt.db.getUsageStats(range, null, "budget").totals.costsByCurrency?.USD ?? 0;
-      if (
-        budget.dailyLimitUsd != null &&
-        budget.dailyLimitUsd > 0 &&
-        usdOf("today") >= budget.dailyLimitUsd
-      ) {
+      const today = rt.db.getUsageStats("today", null, "budget").totals;
+      const month = rt.db.getUsageStats("30d", null, "budget").totals;
+      const todayUsd = today.costsByCurrency?.USD ?? 0;
+      const monthUsd = month.costsByCurrency?.USD ?? 0;
+      if (budget.dailyLimitUsd != null && budget.dailyLimitUsd > 0 && todayUsd >= budget.dailyLimitUsd) {
         return `已达今日预算上限（$${budget.dailyLimitUsd}），持续目标已自动暂停。`;
       }
       if (
         budget.monthlyLimitUsd != null &&
         budget.monthlyLimitUsd > 0 &&
-        usdOf("30d") >= budget.monthlyLimitUsd
+        monthUsd >= budget.monthlyLimitUsd
       ) {
         return `已达本月预算上限（$${budget.monthlyLimitUsd}），持续目标已自动暂停。`;
+      }
+      if (!budget.allowUnpricedBackground) {
+        if (budget.dailyLimitUsd != null && budget.dailyLimitUsd > 0 && (today.usdUnverifiedTurns ?? 0) > 0) {
+          return "今日存在未核实计费的模型调用，且未允许未定价模型在后台运行，持续目标已自动暂停。";
+        }
+        if (
+          budget.monthlyLimitUsd != null &&
+          budget.monthlyLimitUsd > 0 &&
+          (month.usdUnverifiedTurns ?? 0) > 0
+        ) {
+          return "本月存在未核实计费的模型调用，且未允许未定价模型在后台运行，持续目标已自动暂停。";
+        }
       }
       return null;
     },

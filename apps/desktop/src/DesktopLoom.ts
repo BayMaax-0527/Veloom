@@ -814,10 +814,18 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
       }
       const restore = this.assistant?.prepareRestore(value);
       const hasLitePayload = Boolean(restore && value.data.lite);
+      const previousState = hasLitePayload ? await this.client.call("backup") : undefined;
       await this.delivery?.invalidate();
       const result = await this.client.call("restore", value, hasLitePayload);
+      try {
+        restore?.();
+      } catch (liteErr) {
+        if (previousState) {
+          await this.client.call("restore", previousState, true).catch(() => {});
+        }
+        throw liteErr;
+      }
       this.delivery?.importGuards(value.data.deliveryGuards ?? []);
-      restore?.();
       this.epoch++;
       this.glossaryTerms = [];
       this.cachedActions = [];

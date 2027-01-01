@@ -432,8 +432,11 @@ export function App() {
               currentModelId={currentModelId}
               currentThoughtLevel={currentThoughtLevel}
               loomReferenceEnabled={
-                activeSession ? Boolean(activeSession.loomReferenceEnabled) : draftLoomRef
+                activeSession
+                  ? activeSession.projectId === activeProjectId && Boolean(activeSession.loomReferenceEnabled)
+                  : draftLoomRef
               }
+              loomEnabled={loom.loomEnabled}
               onRememberQuickFocus={nav.rememberQuickFocus}
               onOpenQuick={() => setQuickOpen(true)}
               onCollapseQuick={nav.collapseQuickChat}

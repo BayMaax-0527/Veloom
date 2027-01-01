@@ -12,7 +12,8 @@ import { type DocumentContent, type DocumentReadOptions, selectPages } from "./D
 import { createPlatformAdapter, platformAdapter } from "./PlatformAdapter.js";
 import { loadBoundedOfficeZip, readBoundedZipBuffer, readBoundedZipText } from "./SafeOfficeZip.js";
 import { moveToSystemTrash } from "./SafeTrash.js";
-import { readEnvPath, resolveSafeSpawnCommand } from "./WinFsHelpers.js";
+import { runSofficeProcessIsolated } from "./SofficeRunner.js";
+import { readEnvPath } from "./WinFsHelpers.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -364,20 +365,21 @@ export async function extractLegacyDocTextViaSoffice(
     let lastError: unknown;
     for (const format of ["txt:Text (encoded):UTF8", "txt"]) {
       try {
-        const launch = resolveSafeSpawnCommand(sofficePath, [
-          ...commonArgs,
-          "--convert-to",
-          format,
-          "--outdir",
-          workDir,
-          filePath,
-        ]);
-        await execFileAsync(launch.command, launch.args, {
-          timeout: 30_000,
-          maxBuffer: 8 * 1024 * 1024,
-          signal,
-          windowsHide: true,
-        });
+        const res = await runSofficeProcessIsolated(
+          sofficePath,
+          [...commonArgs, "--convert-to", format, "--outdir", workDir, filePath],
+          { timeoutMs: 30_000, maxOutputBytes: 256 * 1024, signal }
+        );
+        if (res.aborted) {
+          throw signal?.reason instanceof Error ? signal.reason : new Error("LibreOffice 转换已取消");
+        }
+        if (res.timedOut) {
+          throw new Error("LibreOffice 转换旧版 .doc 超时");
+        }
+        if (res.exitCode !== 0) {
+          const detail = (res.stderr || res.stdout).trim().slice(0, 400);
+          throw new Error(`LibreOffice 退出码 ${res.exitCode}${detail ? `: ${detail}` : ""}`);
+        }
         const outTxt = join(workDir, `${stem}.txt`);
         const text = (await readFile(outTxt, "utf8")).replace(/^\uFEFF/, "");
         return text;
@@ -403,25 +405,33 @@ async function convertLegacyPptToPptxViaSoffice(
   await mkdir(profileDir, { recursive: true, mode: 0o700 });
   const stem = basename(filePath, extname(filePath));
   try {
-    const launch = resolveSafeSpawnCommand(sofficePath, [
-      "--headless",
-      "--nologo",
-      "--nodefault",
-      "--nolockcheck",
-      "--norestore",
-      `-env:UserInstallation=${pathToFileURL(profileDir).href}`,
-      "--convert-to",
-      "pptx",
-      "--outdir",
-      workDir,
-      filePath,
-    ]);
-    await execFileAsync(launch.command, launch.args, {
-      timeout: 30_000,
-      maxBuffer: 8 * 1024 * 1024,
-      signal,
-      windowsHide: true,
-    });
+    const res = await runSofficeProcessIsolated(
+      sofficePath,
+      [
+        "--headless",
+        "--nologo",
+        "--nodefault",
+        "--nolockcheck",
+        "--norestore",
+        `-env:UserInstallation=${pathToFileURL(profileDir).href}`,
+        "--convert-to",
+        "pptx",
+        "--outdir",
+        workDir,
+        filePath,
+      ],
+      { timeoutMs: 30_000, maxOutputBytes: 256 * 1024, signal }
+    );
+    if (res.aborted) {
+      throw signal?.reason instanceof Error ? signal.reason : new Error("LibreOffice 转换已取消");
+    }
+    if (res.timedOut) {
+      throw new Error("LibreOffice 转换旧版 .ppt 超时");
+    }
+    if (res.exitCode !== 0) {
+      const detail = (res.stderr || res.stdout).trim().slice(0, 400);
+      throw new Error(`LibreOffice 退出码 ${res.exitCode}${detail ? `: ${detail}` : ""}`);
+    }
     return await readFile(join(workDir, `${stem}.pptx`), { signal });
   } finally {
     await moveToSystemTrash(workDir).catch(() => {});

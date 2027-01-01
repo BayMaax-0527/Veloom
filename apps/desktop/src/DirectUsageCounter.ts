@@ -1,6 +1,7 @@
 import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
-import type { ProviderId } from "@veloom/shared/Types.js";
+import type { ApiProtocol, ProviderId } from "@veloom/shared/Types.js";
 import type { MainRuntime } from "./MainRuntime.js";
+
 export interface DirectUsageTotals {
   tokensReported: boolean;
   inputTokens: number;
@@ -12,6 +13,62 @@ export interface DirectUsageTotals {
   maxContextSize: number;
   costsByCurrency: Record<string, number>;
   searchCount: number;
+}
+
+export function resolveTurnCostsByCurrency(params: {
+  modelId: string | null | undefined;
+  protocol?: ApiProtocol | null;
+  baseUrl?: string | null;
+  inputTokens: number;
+  outputTokens: number;
+  thoughtTokens?: number;
+  cachedTokens?: number;
+  searchCount?: number;
+  costsByCurrency?: Record<string, number>;
+  searchCostAmount?: number | null;
+}): { costsByCurrency: Record<string, number>; costEstimated: boolean } {
+  const costsByCurrency: Record<string, number> = { ...(params.costsByCurrency ?? {}) };
+  const searchCount = params.searchCount ?? 0;
+  const searchCost =
+    typeof params.searchCostAmount === "number" &&
+    Number.isFinite(params.searchCostAmount) &&
+    params.searchCostAmount > 0
+      ? params.searchCostAmount
+      : 0;
+  const hasUpstreamCost = Object.keys(costsByCurrency).length > 0;
+  // A tiny standalone search fee (e.g. $0.005) without full token cost must not wipe out token cost estimation.
+  const onlyTinySearchFee =
+    searchCount > 0 &&
+    hasUpstreamCost &&
+    Object.keys(costsByCurrency).length === 1 &&
+    typeof costsByCurrency.USD === "number" &&
+    costsByCurrency.USD <= searchCount * 0.015;
+  let costEstimated = false;
+  const inputTokens = Math.max(0, params.inputTokens);
+  const outputTokens = Math.max(0, params.outputTokens);
+  const thoughtTokens = Math.max(0, params.thoughtTokens ?? 0);
+  if ((!hasUpstreamCost || onlyTinySearchFee) && inputTokens + outputTokens + thoughtTokens > 0) {
+    const thoughtTokensIncludedInOutput =
+      params.protocol === "openai-compatible" ? true : params.protocol === "gemini" ? false : false;
+    const estimatedUsd = estimateModelCostUsd(
+      params.modelId,
+      {
+        inputTokens,
+        outputTokens,
+        thoughtTokens,
+        cachedTokens: params.cachedTokens ?? 0,
+      },
+      { thoughtTokensIncludedInOutput, baseUrl: params.baseUrl }
+    );
+    if (estimatedUsd !== null && estimatedUsd > 0) {
+      costsByCurrency.USD = Math.round(((costsByCurrency.USD ?? 0) + estimatedUsd) * 1_000_000) / 1_000_000;
+      costEstimated = true;
+    }
+  }
+  if (searchCost > 0 && (!hasUpstreamCost || costEstimated)) {
+    costsByCurrency.USD = Math.round(((costsByCurrency.USD ?? 0) + searchCost) * 1_000_000) / 1_000_000;
+  }
+  return { costsByCurrency, costEstimated };
 }
 
 export class TurnTelemetryTracker {
@@ -55,6 +112,8 @@ export function recordDirectTurnUsage(
     projectId: string;
     providerId: ProviderId;
     modelId: string | null;
+    protocol?: ApiProtocol | null;
+    baseUrl?: string | null;
     startedAt: number;
     totals: DirectUsageTotals;
     turnId?: string | null;
@@ -71,31 +130,17 @@ export function recordDirectTurnUsage(
   ) {
     return;
   }
-  const hasUpstreamCost = Object.keys(totals.costsByCurrency).length > 0;
-  // A tiny standalone search fee (e.g. $0.005) without full token cost must not wipe out token cost estimation.
-  const onlyTinySearchFee =
-    totals.searchCount > 0 &&
-    hasUpstreamCost &&
-    Object.keys(totals.costsByCurrency).length === 1 &&
-    typeof totals.costsByCurrency.USD === "number" &&
-    totals.costsByCurrency.USD <= totals.searchCount * 0.015;
-  let costsByCurrency = { ...totals.costsByCurrency };
-  let costEstimated = false;
-  if (
-    (!hasUpstreamCost || onlyTinySearchFee) &&
-    totals.inputTokens + totals.outputTokens + totals.thoughtTokens > 0
-  ) {
-    const estimatedUsd = estimateModelCostUsd(params.modelId, {
-      inputTokens: totals.inputTokens,
-      outputTokens: totals.outputTokens,
-      thoughtTokens: totals.thoughtTokens,
-      cachedTokens: totals.cachedTokens,
-    });
-    if (estimatedUsd !== null && estimatedUsd > 0) {
-      costsByCurrency.USD = Math.round(((costsByCurrency.USD ?? 0) + estimatedUsd) * 1_000_000) / 1_000_000;
-      costEstimated = true;
-    }
-  }
+  const { costsByCurrency, costEstimated } = resolveTurnCostsByCurrency({
+    modelId: params.modelId,
+    protocol: params.protocol,
+    baseUrl: params.baseUrl,
+    inputTokens: totals.inputTokens,
+    outputTokens: totals.outputTokens,
+    thoughtTokens: totals.thoughtTokens,
+    cachedTokens: totals.cachedTokens,
+    searchCount: totals.searchCount,
+    costsByCurrency: totals.costsByCurrency,
+  });
   try {
     rt.db.recordUsageEvent({
       sessionId: params.sessionId,
@@ -151,9 +196,20 @@ export class DirectUsageCounter {
     }
     const { cost } = usage;
     const currency = cost?.currency?.toUpperCase();
+    const amounts = receipt.costsByCurrency;
+    let recordedUpstreamUsd = false;
     if (cost && currency && /^[A-Z]{3}$/.test(currency) && Number.isFinite(cost.amount) && cost.amount >= 0) {
-      const amounts = receipt.costsByCurrency;
       amounts[currency] = (amounts[currency] ?? 0) + cost.amount;
+      if (currency === "USD") recordedUpstreamUsd = true;
+    }
+    const searchFee = usage.searchCostAmount;
+    if (
+      typeof searchFee === "number" &&
+      Number.isFinite(searchFee) &&
+      searchFee > 0 &&
+      !(recordedUpstreamUsd && cost && Math.abs(cost.amount - searchFee) < 1e-9)
+    ) {
+      amounts.USD = Math.round(((amounts.USD ?? 0) + searchFee) * 1_000_000) / 1_000_000;
     }
   }
 }

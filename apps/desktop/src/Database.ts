@@ -108,7 +108,8 @@ import {
   queryUsage,
   type SessionUsageEventRow,
 } from "./DatabaseUsage.js";
-import { surfaceRecord, type ActionReceipt } from "./SurfaceStorage.js";
+import { ensureIncrementalAutoVacuum } from "./StorageHygiene.js";
+import { type ActionReceipt, surfaceRecord } from "./SurfaceStorage.js";
 import { veloomLogger } from "./VeloomLogger.js";
 
 export type { MessageInput, MessageSearchHit, SearchMessagesOptions } from "./DatabaseMessages.js";
@@ -141,6 +142,9 @@ export class VeloomDatabase {
         }
       }
       this.fts = migrateDatabase(this.db, dbPath);
+      if (dbPath !== ":memory:") {
+        ensureIncrementalAutoVacuum(this.db, { maxPages: 8192, minFreelistPages: 128 });
+      }
     } catch (err) {
       try {
         this.db.close();

@@ -531,17 +531,48 @@ export function resolveModelThoughtLevels(
   return [];
 }
 
+export interface EstimateModelCostOptions {
+  /**
+   * OpenAI Chat Completions, Responses API, and DeepSeek include reasoning tokens inside
+   * `outputTokens` (`completion_tokens` / `output_tokens`). Gemini excludes `thoughtsTokenCount`
+   * from `candidatesTokenCount` (default `false` preserves backward compatibility).
+   */
+  thoughtTokensIncludedInOutput?: boolean;
+  /** Skip cloud USD estimation when the request targets a local loopback endpoint. */
+  baseUrl?: string | null;
+}
+
+function isLocalLoopbackBaseUrl(baseUrl?: string | null): boolean {
+  if (!baseUrl) return false;
+  try {
+    const parsed = new URL(baseUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    if (host === "localhost" || host === "::1" || host === "[::1]") return true;
+    return /^127\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)$/.test(
+      host
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function estimateModelCostUsd(
   modelId: string | null | undefined,
-  usage: { inputTokens: number; outputTokens: number; thoughtTokens?: number; cachedTokens?: number }
+  usage: { inputTokens: number; outputTokens: number; thoughtTokens?: number; cachedTokens?: number },
+  options?: EstimateModelCostOptions
 ): number | null {
+  if (isLocalLoopbackBaseUrl(options?.baseUrl)) return null;
   const pricing = findModelSpec(modelId)?.pricingPerMillionUsd;
   if (!pricing) return null;
   const totalInput = Math.max(0, usage.inputTokens);
   const cached = Math.max(0, Math.min(totalInput, usage.cachedTokens ?? 0));
   const uncachedInput = totalInput - cached;
-  // Reasoning/thinking tokens (e.g. Gemini thoughtsTokenCount) are billed at the output token rate.
-  const output = Math.max(0, usage.outputTokens) + Math.max(0, usage.thoughtTokens ?? 0);
+  // Reasoning/thinking tokens are billed at the output token rate. Only add them separately
+  // when the upstream protocol reports them outside `outputTokens` (e.g. Gemini).
+  const rawOutput = Math.max(0, usage.outputTokens);
+  const extraThoughts = options?.thoughtTokensIncludedInOutput ? 0 : Math.max(0, usage.thoughtTokens ?? 0);
+  const output = rawOutput + extraThoughts;
   const cachedRate = pricing.cachedInput ?? pricing.input;
   const usd = (uncachedInput * pricing.input + cached * cachedRate + output * pricing.output) / 1_000_000;
   return Number.isFinite(usd) ? Math.round(usd * 1_000_000) / 1_000_000 : null;

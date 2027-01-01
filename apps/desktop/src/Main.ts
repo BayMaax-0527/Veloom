@@ -1,24 +1,27 @@
 import { mkdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, type BrowserWindow, dialog, nativeTheme, powerMonitor } from "electron";
 import { ConfigStore } from "@veloom/config-store";
 import { resolveLocalePreference, setActiveLocale, t } from "@veloom/shared/I18nRuntime.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import { terminateAllActiveSofficeProcesses } from "@veloom/shared/SofficeRunner.js";
+import { app, type BrowserWindow, dialog, nativeTheme, powerMonitor } from "electron";
 import { scheduleStartupProviderLaunchScan } from "./AcpProviderLaunchSync.js";
+import { resetAfterSystemResume, startAcpIdlePoolTimer } from "./AcpSessionPool.js";
+import { createBrowserBridge, registerBrowserBridgeIpc } from "./BrowserBridgeIpc.js";
 import { pruneExpiredCliScreenshots } from "./CliToolMediaStore.js";
 import { installMainProcessCrashGuards } from "./CrashGuard.js";
 import { quarantineCorruptedDatabase, VeloomDatabase } from "./Database.js";
-import { resetAfterSystemResume, startAcpIdlePoolTimer } from "./AcpSessionPool.js";
-import { DesktopLoom } from "./DesktopLoom.js";
+import { writeStartupRecoveryNotice } from "./DatabaseSchema.js";
 import {
   LocalCliSocketServer,
   parseVeloomDeepLink,
   type VeloomDeepLinkAction,
 } from "./DeepLinkAndLocalCli.js";
-import { warmLoginShellEnvSnapshot } from "./LoginShellEnv.js";
+import { DesktopLoom } from "./DesktopLoom.js";
 import { LIBREOFFICE_PLUGIN_ID, syncLibreOfficePluginPreference } from "./LibreOfficeRuntime.js";
-import { applySqliteWalHygiene } from "./StorageHygiene.js";
+import { warmLoginShellEnvSnapshot } from "./LoginShellEnv.js";
+import { registerLoomiPopup, toggleLoomiPopup } from "./LoomiPopup.js";
 import { registerCliAgentIpc } from "./MainIpcCliAgents.js";
 import { registerCoreIpc } from "./MainIpcCore.js";
 import { registerLoomSchedulesIpc } from "./MainIpcLoomSchedules.js";
@@ -40,6 +43,7 @@ import {
   unregisterGlobalShortcuts,
 } from "./MainRuntime.js";
 import { runScheduledTask } from "./MainScheduledRuns.js";
+import { drainAllActiveTurns, setRuntimeQuiescing } from "./MainTurnHelpers.js";
 import {
   createWindow,
   ensureTray,
@@ -51,6 +55,7 @@ import {
 } from "./MainWindow.js";
 import { registerVeloomMediaSchemePrivileges } from "./MediaSession.js";
 import { refreshRemoteMcpGrant } from "./PluginAuthWindow.js";
+import { createPortableRuntimeService, registerPortableRuntimeIpc } from "./PortableRuntimeIpc.js";
 import { TaskScheduler } from "./Scheduler.js";
 import { flushCoalescedRendererEvents } from "./SecureIpcPush.js";
 import {
@@ -59,14 +64,11 @@ import {
   registerSettingsSystemIpc,
   startSettingsMaintenanceLoop,
 } from "./SettingsSystemIpc.js";
-import { drainAllActiveTurns, setRuntimeQuiescing } from "./MainTurnHelpers.js";
 import { createSpeechService, registerSpeechIpc } from "./SpeechIpc.js";
-import { createBrowserBridge, registerBrowserBridgeIpc } from "./BrowserBridgeIpc.js";
-import { createPortableRuntimeService, registerPortableRuntimeIpc } from "./PortableRuntimeIpc.js";
-import { flushVeloomLogger, initVeloomLogger, veloomLogger } from "./VeloomLogger.js";
+import { applySqliteWalHygiene } from "./StorageHygiene.js";
 import { registerSurfaceIpc } from "./SurfaceIpc.js";
-import { registerLoomiPopup, toggleLoomiPopup } from "./LoomiPopup.js";
 import { applyDevUserDataIsolation } from "./UserDataIsolation.js";
+import { flushVeloomLogger, initVeloomLogger, veloomLogger } from "./VeloomLogger.js";
 import { WorkbenchWindowHub } from "./WorkbenchWindowHub.js";
 import { registerWorkbenchWindowIpc } from "./WorkbenchWindowIpc.js";
 
@@ -188,6 +190,18 @@ async function start() {
     const msg = dbErr instanceof Error ? dbErr.message : String(dbErr);
     if (/integrity|完整性|malformed|corrupt|not a database/i.test(msg)) {
       const quarantined = quarantineCorruptedDatabase(rt.dbPath);
+      try {
+        writeStartupRecoveryNotice(rt.dataDir, {
+          kind: "db_corrupted_quarantined",
+          dbPath: rt.dbPath,
+          quarantinedPath: quarantined,
+          backupDir: join(rt.dataDir, "backups", "migrations"),
+          error: msg,
+          occurredAt: new Date().toISOString(),
+        });
+      } catch (noticeErr) {
+        veloomLogger.warn("db-integrity", "写入启动恢复提示失败", { error: noticeErr });
+      }
       veloomLogger.error("db-integrity", "主库损坏，已自动隔离并重建空白库", { quarantined, error: msg });
       rt.db = new VeloomDatabase(rt.dbPath);
     } else {
@@ -712,8 +726,9 @@ async function shutDown(): Promise<void> {
         import("./SessionMcpPool.js").then((m) => m.disposeAllSessionMcpPools()),
         import("./LocalHtmlPreviewServer.js").then((m) => m.closeLocalHtmlPreviewServer()),
         import("./WorkspaceCatalogDb.js").then((m) => m.closeAllWorkspaceCatalogDbs()),
+        terminateAllActiveSofficeProcesses(),
       ]),
-      "关闭会话 MCP 连接池、本地预览与工作区目录索引"
+      "关闭会话 MCP 连接池、本地预览、工作区目录索引与 Office 转换进程"
     );
     const flushAgentState = rt.flushAgentRuntimeState
       ? settle(rt.flushAgentRuntimeState(), "刷新子代理与协作看板持久化状态", 2000)

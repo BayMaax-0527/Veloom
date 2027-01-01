@@ -1,6 +1,5 @@
+import type { ProviderConfigState, ProviderId, ProviderInfo, SessionRecord } from "@veloom/shared";
 import { formatSessionTitle } from "@veloom/shared/I18n.js";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { useT } from "../app/UseLocale.js";
 import {
   Check,
   ChevronRight,
@@ -11,13 +10,14 @@ import {
   Search,
   SlidersHorizontal,
 } from "lucide-react";
-import { LoomiNavIcon } from "./LoomiNavIcon.js";
-import type { ProviderConfigState, ProviderId, ProviderInfo, SessionRecord } from "@veloom/shared";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import {
   CascadingSubmenuPortal,
   isWithinCascadingGroup,
   useHoverSubmenuController,
 } from "./CascadingSubmenu.js";
+import { LoomiNavIcon } from "./LoomiNavIcon.js";
 
 interface QuickConversationOptionsProps {
   sessions: SessionRecord[];
@@ -27,6 +27,7 @@ interface QuickConversationOptionsProps {
   config?: ProviderConfigState | null;
   selectedModelId?: string | null;
   selectedThoughtLevel?: string | null;
+  loomEnabled?: boolean;
   loomReferenceEnabled: boolean;
   hasTranscript: boolean;
   disabled?: boolean;
@@ -50,6 +51,7 @@ type QuickSubmenuKey = "sessions";
 export function QuickConversationOptions({
   sessions,
   activeSessionId,
+  loomEnabled = true,
   loomReferenceEnabled,
   hasTranscript,
   disabled,
@@ -179,6 +181,7 @@ export function QuickConversationOptions({
             role="menuitemcheckbox"
             aria-checked={loomReferenceEnabled}
             className="vl-quick-opts-item"
+            disabled={!loomEnabled || disabled}
             onMouseEnter={submenu.scheduleClose}
             onClick={onToggleLoomReference}
           >

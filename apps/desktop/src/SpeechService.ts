@@ -290,7 +290,12 @@ export class SpeechService {
       const timer = setTimeout(() => {
         this.pendingRpcs.delete(id);
         reject(new Error("本地语音推理响应超时"));
+        if (this.worker === child) {
+          this.supervisor.reportCrash("本地语音推理响应超时");
+          this.disposeWorker();
+        }
       }, timeoutMs);
+      timer.unref?.();
       this.pendingRpcs.set(id, {
         resolve: (value) => {
           clearTimeout(timer);
@@ -420,15 +425,15 @@ export class SpeechService {
 
       const failWorker = (reason: string) => {
         if (this.worker !== child) return;
-        const wasReady = this.workerReady;
         this.resetWorkerFields(`本地语音引擎异常退出（${reason}）`);
         const interruptedSession =
           this.activeSession?.engine === "local_sensevoice" && !this.activeSession.finishing
             ? this.activeSession
             : null;
-        if (wasReady) {
-          this.supervisor.reportCrash(reason);
-        }
+        // Report unexpected crashes during BOTH init and ready phases so corrupted/OOMing models
+        // trip the WorkerSupervisor circuit breaker. Intentional disposeWorker() clears `this.worker`
+        // before killing, so it never enters this branch.
+        this.supervisor.reportCrash(reason);
         if (interruptedSession && this.activeSession === interruptedSession) {
           this.activeSession = null;
           void this.cleanupSessionWav(

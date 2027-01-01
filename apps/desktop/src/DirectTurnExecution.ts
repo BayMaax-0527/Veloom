@@ -187,6 +187,8 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
       projectId: project.id,
       providerId: sess.providerId,
       modelId: sess.modelId || profile.defaultModel || profile.models[0] || null,
+      protocol: profile.protocol,
+      baseUrl: profile.baseUrl,
       startedAt: turnStartedAt,
       turnId,
       actorKind: brief ? "brief" : "chat",
@@ -272,7 +274,11 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
           history: () => reviewHistory,
         },
         verify: destination?.assertCurrent,
-        loom: sess.loomReferenceEnabled ? scopedTools(rt, project.id, sessionId, signal) : undefined,
+        loom:
+          sess.loomReferenceEnabled &&
+          (rt.cachedPreferences as { loomEnabled?: boolean } | undefined)?.loomEnabled !== false
+            ? scopedTools(rt, project.id, sessionId, signal)
+            : undefined,
       });
       replicationPaths = workspace.replicationPaths;
       supplement = workspace.supplement;

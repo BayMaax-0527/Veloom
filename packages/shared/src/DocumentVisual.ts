@@ -290,6 +290,7 @@ export async function readPdf<T>(
                 rect && viewport
                   ? pdfTextInBox(i, pdf.Util.transform(viewport.transform, i.transform), viewport, rect)
                   : i.str;
+              if (rect && !value) return "";
               return value + (i.hasEOL ? "\n" : " ");
             })
             .join("")

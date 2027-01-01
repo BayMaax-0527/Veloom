@@ -1,11 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { isContainedPath } from "@veloom/shared/SecurityRules.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import { isContainedPath } from "@veloom/shared/SecurityRules.js";
 import { renameSyncWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
 
 export const DEFAULT_IMAGE_EXTERNALIZE_BYTES = 256 * 1024; // 256 KiB
@@ -44,6 +44,37 @@ function writeAtomicSync(targetPath: string, data: Buffer | string, mode = 0o600
   } catch (err) {
     void moveToSystemTrash(tempPath).catch(() => {});
     throw err;
+  }
+}
+
+/**
+ * Ensures an existing SQLite database created with `auto_vacuum = NONE` (0) is migrated
+ * to `INCREMENTAL` (2) via a one-time `VACUUM` so `incremental_vacuum` actually reclaims space.
+ */
+export function ensureIncrementalAutoVacuum(
+  db: DatabaseSync,
+  options?: { maxPages?: number; minFreelistPages?: number }
+): boolean {
+  if (db.isTransaction) return false;
+  try {
+    const modeRow = db.prepare("PRAGMA auto_vacuum;").get() as { auto_vacuum?: number } | undefined;
+    if (Number(modeRow?.auto_vacuum ?? 0) !== 0) return false;
+    const pageCountRow = db.prepare("PRAGMA page_count;").get() as { page_count?: number } | undefined;
+    const freelistRow = db.prepare("PRAGMA freelist_count;").get() as { freelist_count?: number } | undefined;
+    const pageCount = Number(pageCountRow?.page_count ?? 0);
+    const freelistCount = Number(freelistRow?.freelist_count ?? 0);
+    const withinMaxPages = options?.maxPages === undefined ? true : pageCount <= options.maxPages;
+    const enoughFreelist =
+      options?.minFreelistPages === undefined ? true : freelistCount >= options.minFreelistPages;
+    if (!withinMaxPages && !enoughFreelist) return false;
+    if (pageCount === 0) {
+      db.exec("PRAGMA auto_vacuum = INCREMENTAL;");
+      return true;
+    }
+    db.exec("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;");
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -343,8 +374,10 @@ export interface StorageSweepReport {
   trashedCanvasRuns: number;
   trashedCorruptedBackups: number;
   trashedLoomiProducts: number;
+  trashedStaleLocks: number;
   prunedUsageRows: number;
   prunedScheduleRows: number;
+  prunedAuxRows: number;
   prunedStalePids: number;
 }
 
@@ -384,15 +417,80 @@ export async function sweepLongTermStorage(params: {
     join(params.dataDir, "loomi-products"),
     params.loomiProductsCapBytes ?? DEFAULT_LOOMI_PRODUCTS_CAP_BYTES
   );
+  const lockDirCandidates = new Set<string>();
+  const explicitLockDir = process.env.VELOOM_LOCK_DIR?.trim();
+  if (explicitLockDir) lockDirCandidates.add(explicitLockDir);
+  try {
+    const osHome = userInfo().homedir;
+    if (osHome) lockDirCandidates.add(join(osHome, ".veloom", "locks"));
+  } catch {
+    // ignore user lookup errors
+  }
+  const envHome = process.env.HOME || homedir();
+  if (envHome) lockDirCandidates.add(join(envHome, ".veloom", "locks"));
+  let trashedStaleLocks = 0;
+  for (const lockDir of lockDirCandidates) {
+    trashedStaleLocks += await trashEntriesOlderThan(lockDir, 30 * day, nowMs, (name) =>
+      /^[a-f0-9]+\.sqlite(?:-wal|-shm)?$/i.test(name)
+    );
+  }
 
   let prunedUsageRows = 0;
   let prunedScheduleRows = 0;
+  let prunedAuxRows = 0;
   const rawDb = params.db?.getRawDatabase?.();
   if (rawDb) {
     try {
       const cutoff = new Date(nowMs - 180 * day).toISOString();
       const res = rawDb.prepare("DELETE FROM usage_events WHERE created_at < ?").run(cutoff);
       prunedUsageRows = Number(res.changes ?? 0);
+    } catch {
+      // ignore if table missing
+    }
+    const cutoff90 = new Date(nowMs - 90 * day).toISOString();
+    const cutoff180 = new Date(nowMs - 180 * day).toISOString();
+    for (const [sql, args] of [
+      [
+        "DELETE FROM turn_checkpoints WHERE created_at < ? OR session_id NOT IN (SELECT id FROM sessions)",
+        [cutoff90],
+      ],
+      [
+        "DELETE FROM turn_effect_receipts WHERE created_at < ? OR session_id NOT IN (SELECT id FROM sessions)",
+        [cutoff90],
+      ],
+      [
+        "DELETE FROM egress_ledger WHERE created_at < ? OR (session_id IS NOT NULL AND session_id NOT IN (SELECT id FROM sessions))",
+        [cutoff180],
+      ],
+      [
+        "DELETE FROM artifact_lineage WHERE created_at < ? OR (session_id IS NOT NULL AND session_id NOT IN (SELECT id FROM sessions))",
+        [cutoff180],
+      ],
+    ] as const) {
+      try {
+        const res = rawDb.prepare(sql).run(...args);
+        prunedAuxRows += Number(res.changes ?? 0);
+      } catch {
+        // ignore if table missing on older schema
+      }
+    }
+    try {
+      const blobRows = rawDb
+        .prepare(
+          "SELECT id, pre_blob_sha256 FROM turn_checkpoints WHERE existed_before = 1 AND pre_blob_sha256 IS NOT NULL LIMIT 2000"
+        )
+        .all() as Array<{ id?: string; pre_blob_sha256?: string }>;
+      const delStmt = rawDb.prepare("DELETE FROM turn_checkpoints WHERE id = ?");
+      const blobsRoot = join(params.dataDir, "file-snapshots", "blobs");
+      for (const row of blobRows) {
+        const sha = typeof row.pre_blob_sha256 === "string" ? row.pre_blob_sha256 : "";
+        if (!row.id || !/^[a-f0-9]{64}$/.test(sha)) continue;
+        const blobPath = join(blobsRoot, sha.slice(0, 2), `${sha}.blob`);
+        if (!existsSync(blobPath)) {
+          const res = delStmt.run(row.id);
+          prunedAuxRows += Number(res.changes ?? 0);
+        }
+      }
     } catch {
       // ignore if table missing
     }
@@ -416,6 +514,7 @@ export async function sweepLongTermStorage(params: {
     } catch {
       // non-fatal chat-media GC
     }
+    ensureIncrementalAutoVacuum(rawDb, { maxPages: 32_768, minFreelistPages: 128 });
     applySqliteWalHygiene(rawDb, "PASSIVE");
   }
   if (params.db?.pruneOldScheduledRuns) {
@@ -432,8 +531,10 @@ export async function sweepLongTermStorage(params: {
     trashedCanvasRuns,
     trashedCorruptedBackups,
     trashedLoomiProducts,
+    trashedStaleLocks,
     prunedUsageRows,
     prunedScheduleRows,
+    prunedAuxRows,
     prunedStalePids: pids.pruned,
   };
 }

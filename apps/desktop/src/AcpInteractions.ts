@@ -30,6 +30,8 @@ import { isPrivateOrReservedIp } from "./WorkspaceToolsExtra.js";
 
 export { BUILTIN_WORKSPACE_MCP_TOOL_LABELS, extractShellCommandText, summarizeNativePermission };
 
+const EXTRA_WORKSPACE_MCP_TOOL_LABELS = new Map<string, string>([["veloom_exit_plan_mode", "提交计划审批"]]);
+
 const MAX_TRACKED_MCP_CALLS = 500;
 const MAX_ELICITATION_FIELDS = 50;
 const MAX_ELICITATION_OPTIONS = 200;
@@ -162,13 +164,15 @@ export function createAcpMcpApprovalTracker() {
       readableHint,
       argsPreview,
     });
+    const extraLabel =
+      server === "veloom-workspace" && tool ? EXTRA_WORKSPACE_MCP_TOOL_LABELS.get(tool) : undefined;
 
     return {
       isMcp: true,
       correlated,
       server,
       tool,
-      title: display.title,
+      title: extraLabel ?? display.title,
       summary: display.summary,
       permKey: correlated
         ? JSON.stringify(argsKey ? ["acp_mcp", server, tool, argsKey] : ["acp_mcp", server, tool])

@@ -242,6 +242,8 @@ export async function scheduledAcpPermission(
         // in scheduled runs; `"ask"` and `"deny"` must both be cancelled.
         allowed = verdict.decision === "allow";
       }
+    } else if (toolKind === "fetch" || toolKind === "search") {
+      allowed = task.permissions.webSearch === true;
     } else if (
       resolvedChangedPaths !== "unknown" &&
       resolvedChangedPaths.length > 0 &&

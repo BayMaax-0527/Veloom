@@ -9,7 +9,11 @@ import {
 } from "@veloom/shared/MatterAttachment.js";
 import { MIND_MAP_BRANCH_ERROR } from "@veloom/shared/Mindmap.js";
 import { useCallback, useRef, useState } from "react";
-import { hasChatPayload, parseControlSlashCommand } from "../components/ComposerHelpers.js";
+import {
+  hasChatPayload,
+  parseControlSlashCommand,
+  parsePlanPromptSlashCommand,
+} from "../components/ComposerHelpers.js";
 import { clearProjectEditorDrafts } from "../components/EditorDrafts.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import { disposeImageAnnotateDrafts } from "../components/ImageAnnotateTypes.js";
@@ -493,6 +497,11 @@ export function useChatActions(params: UseChatActionsParams) {
       } catch (err) {
         flashSessionToast(err instanceof Error ? err.message : t("apt.sidechat.createFailedToast"));
       }
+      return;
+    }
+    const planPromptCmd = inline && sentAttachments.length === 0 ? parsePlanPromptSlashCommand(text) : null;
+    if (planPromptCmd) {
+      flashSessionToast(t("aw.plan.noSessionToast"));
       return;
     }
     const controlCmd = sentAttachments.length === 0 ? parseControlSlashCommand(text) : null;

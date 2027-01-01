@@ -40,18 +40,7 @@ export async function rasterizeVeloomChartToPng(
   input: VeloomChartBlock | FlexibleChartInput,
   options: RasterizeVeloomChartOptions = {}
 ): Promise<RasterizedVeloomChartPng> {
-  const block: VeloomChartBlock =
-    "kind" in input &&
-    input.kind === "chart" &&
-    "data" in input &&
-    Array.isArray(input.data?.fields) &&
-    Array.isArray(input.data?.rows) &&
-    "definition" in input &&
-    input.definition?.type &&
-    "categoryColors" in input &&
-    input.categoryColors
-      ? (input as VeloomChartBlock)
-      : prepareVeloomChartBlock(input as FlexibleChartInput);
+  const block: VeloomChartBlock = prepareVeloomChartBlock(input as FlexibleChartInput);
 
   const logicalPlotW = Math.max(320, Math.min(1200, Math.round(options.width ?? 640)));
   const scale = Math.max(1, Math.min(4, options.scale ?? 2));

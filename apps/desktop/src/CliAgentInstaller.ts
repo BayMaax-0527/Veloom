@@ -350,7 +350,15 @@ export class CliAgentInstaller {
         providerId,
         entry,
         "npm",
-        ["install", "--prefix", targetDir, "--no-audit", "--no-fund", recipe.adapterPackage],
+        [
+          "install",
+          "--prefix",
+          targetDir,
+          "--ignore-scripts",
+          "--no-audit",
+          "--no-fund",
+          recipe.adapterPackage,
+        ],
         this.getCliSpawnEnv(null)
       );
       return await this.finalizeInstalledProvider(providerId, {
@@ -486,7 +494,7 @@ export class CliAgentInstaller {
             providerId,
             entry,
             "npm",
-            ["install", "--prefix", customDir, "--no-audit", "--no-fund", ...pkgs],
+            ["install", "--prefix", customDir, "--ignore-scripts", "--no-audit", "--no-fund", ...pkgs],
             env
           );
         } else {
@@ -500,7 +508,7 @@ export class CliAgentInstaller {
               providerId,
               entry,
               "npm",
-              ["install", "-g", "--no-audit", "--no-fund", ...pkgs],
+              ["install", "-g", "--ignore-scripts", "--no-audit", "--no-fund", ...pkgs],
               env
             );
           } catch (npmErr) {
@@ -610,7 +618,7 @@ export class CliAgentInstaller {
         providerId,
         entry,
         "npm",
-        ["install", "-g", "--no-audit", "--no-fund", safeAdapterPkg],
+        ["install", "-g", "--ignore-scripts", "--no-audit", "--no-fund", safeAdapterPkg],
         env
       );
     } catch {
@@ -621,7 +629,7 @@ export class CliAgentInstaller {
         providerId,
         entry,
         "npm",
-        ["install", "--prefix", fallbackDir, "--no-audit", "--no-fund", safeAdapterPkg],
+        ["install", "--prefix", fallbackDir, "--ignore-scripts", "--no-audit", "--no-fund", safeAdapterPkg],
         env
       );
       overridePatch.installDir = fallbackDir;

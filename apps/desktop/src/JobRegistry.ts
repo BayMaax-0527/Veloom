@@ -34,6 +34,7 @@ export {
 
 const MAX_SPILL_FILE_BYTES = 16 * 1024 * 1024;
 export const DEFAULT_MAX_SHELL_JOB_TTL_MS = 30 * 60 * 1000;
+export const DEFAULT_MAX_SETTLED_JOBS_PER_SESSION = 50;
 
 interface InternalJob {
   id: string;
@@ -73,6 +74,7 @@ export interface JobRegistryOptions {
   settledTailCapBytes?: number;
   maxConsecutiveWakes?: number;
   maxShellJobTtlMs?: number;
+  maxSettledJobsPerSession?: number;
   getInbox?: (sessionId: string, replicationRunId?: string) => TurnInbox | undefined;
   isTurnActive?: (sessionId: string) => boolean;
   onIdleWakeup?: (sessionId: string) => void;
@@ -133,6 +135,7 @@ export class JobRegistry {
   private readonly settledTailCapBytes: number;
   private readonly maxConsecutiveWakes: number;
   private readonly maxShellJobTtlMs: number;
+  private readonly maxSettledJobsPerSession: number;
   private readonly getInbox?: JobRegistryOptions["getInbox"];
   private readonly isTurnActive?: (sessionId: string) => boolean;
   private readonly onIdleWakeup?: (sessionId: string) => void;
@@ -144,6 +147,10 @@ export class JobRegistry {
     this.settledTailCapBytes = Math.max(128, options.settledTailCapBytes ?? SETTLED_TAIL_CAP_BYTES);
     this.maxConsecutiveWakes = Math.max(1, options.maxConsecutiveWakes ?? DEFAULT_MAX_CONSECUTIVE_WAKES);
     this.maxShellJobTtlMs = Math.max(0, options.maxShellJobTtlMs ?? DEFAULT_MAX_SHELL_JOB_TTL_MS);
+    this.maxSettledJobsPerSession = Math.max(
+      1,
+      Math.floor(options.maxSettledJobsPerSession ?? DEFAULT_MAX_SETTLED_JOBS_PER_SESSION)
+    );
     this.getInbox = options.getInbox;
     this.isTurnActive = options.isTurnActive;
     this.onIdleWakeup = options.onIdleWakeup;
@@ -475,13 +482,30 @@ export class JobRegistry {
   ): void {
     if (!text || job.status !== "running" || this.jobs.get(job.id) !== job) return;
     // Redact with cross-chunk boundary context before storing in ring OR spill file.
+    // Compare against redacted `priorTail` so secrets redacted earlier in the prefix
+    // do not shift slice offsets and corrupt bytes from `text`.
     const priorTail = job.redactionTail ?? "";
     const combined = priorTail + text;
     const redactedCombined = redactRuntimeSecrets(combined);
-    const safeText =
-      priorTail.length > 0 && redactedCombined.length >= priorTail.length
-        ? redactedCombined.slice(priorTail.length)
-        : redactRuntimeSecrets(text);
+    let safeText: string;
+    if (priorTail.length === 0) {
+      safeText = redactedCombined;
+    } else {
+      const priorRedacted = redactRuntimeSecrets(priorTail);
+      if (redactedCombined.startsWith(priorRedacted)) {
+        safeText = redactedCombined.slice(priorRedacted.length);
+      } else {
+        let common = 0;
+        const maxCommon = Math.min(priorRedacted.length, redactedCombined.length);
+        while (
+          common < maxCommon &&
+          priorRedacted.charCodeAt(common) === redactedCombined.charCodeAt(common)
+        ) {
+          common += 1;
+        }
+        safeText = redactedCombined.slice(common);
+      }
+    }
     job.redactionTail = combined.slice(-96);
     const textBytes = Buffer.byteLength(safeText, "utf8");
     const prevTotal = job.ring.total;
@@ -577,11 +601,36 @@ export class JobRegistry {
     if (meta.signal !== undefined) job.signal = meta.signal;
     if (meta.error) job.error = meta.error;
     job.ring.trim(this.settledTailCapBytes);
+    job.redactionTail = undefined;
     this.closeSpillStream(job);
+    this.pruneSettledJobs(job.sessionId);
 
     for (const wake of [...job.waiters]) wake();
     this.emitJobsUpdated(job.sessionId, true);
     if (emitWakeup) this.pushCompletionWakeup(job);
+  }
+
+  private pruneSettledJobs(sessionId: string): void {
+    const settled: InternalJob[] = [];
+    for (const item of this.jobs.values()) {
+      if (item.sessionId === sessionId && item.status !== "running") {
+        settled.push(item);
+      }
+    }
+    if (settled.length <= this.maxSettledJobsPerSession) return;
+    settled.sort((a, b) => (a.finishedAt ?? a.startedAt) - (b.finishedAt ?? b.startedAt));
+    const toEvict = settled.slice(0, settled.length - this.maxSettledJobsPerSession);
+    for (const victim of toEvict) {
+      this.jobs.delete(victim.id);
+      const spillPath = victim.spillPath;
+      if (spillPath) {
+        const closePromise = victim.spillClosePromise ?? this.closeSpillStream(victim);
+        void closePromise
+          .catch(() => {})
+          .then(() => moveToSystemTrash(spillPath))
+          .catch(() => {});
+      }
+    }
   }
 
   private pushCompletionWakeup(job: InternalJob): void {

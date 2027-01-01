@@ -67,7 +67,7 @@
       "--version"
     ],
     "hint": "钉钉官方 CLI（dws）",
-    "installCommand": "curl -fsSL https://get.dingtalk.com/dws/install.sh | sh",
+    "installCommand": "macOS/Linux: curl -fsSL https://get.dingtalk.com/dws/install.sh | sh | Windows: 参见钉钉开放平台文档 https://open.dingtalk.com",
     "loginCommand": "dws login",
     "authProbe": {
       "statusArgs": [
@@ -248,7 +248,7 @@
           "name": "chatId",
           "type": "string",
           "required": true,
-          "pattern": "^[A-Za-z0-9._:+/=-]{2,128}$",
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9._:+/=-]{1,127}$",
           "label": "目标群 ID"
         },
         {
@@ -262,7 +262,7 @@
           "name": "profile",
           "type": "string",
           "required": false,
-          "pattern": "^[A-Za-z0-9._:@/-]{1,128}$",
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9._:@/-]{0,127}$",
           "label": "组织账号 Profile"
         }
       ],
@@ -301,7 +301,7 @@
           "name": "executors",
           "type": "string",
           "required": true,
-          "pattern": "^[A-Za-z0-9._:+/=-]+(,[A-Za-z0-9._:+/=-]+)*$",
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9._:+/=-]*(,[A-Za-z0-9_][A-Za-z0-9._:+/=-]*)*$",
           "maxLength": 2000,
           "label": "执行人 userId"
         },
@@ -309,7 +309,7 @@
           "name": "profile",
           "type": "string",
           "required": false,
-          "pattern": "^[A-Za-z0-9._:@/-]{1,128}$",
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9._:@/-]{0,127}$",
           "label": "组织账号 Profile"
         }
       ],

@@ -341,7 +341,7 @@ export const EN_PLUGINS_CONNECTORS = {
   "pc.detailConfig.saveAndBrowserLogin": "Save & Sign In with Browser",
   "pc.detailConfig.saveTokenConnect": "Save Token & Connect",
   "pc.detailConfig.saveConfig": "Save Config",
-  "pc.detailConfig.mcpTestSuccess": "Connected ({latencyMs}ms), discovered {count} tools: {tools}",
+  "pc.detailConfig.mcpTestSuccess": "Connected ({latencyMs}ms), discovered {count} tool(s): {tools}",
   "pc.detailConfig.connectFailed": "Connection failed",
   "pc.detailConfig.localCliHeading": "Local CLI Plugin Configuration",
   "pc.detailConfig.cliCommandLabel": "CLI Command",

@@ -193,7 +193,11 @@ export class LoomiRuns {
       if (active) {
         active.queued = true;
         rt.sessionWorkflows.yieldQuestionForSteer(sessionId);
-        return active.result.then(() => this.run(input, popup, execute));
+        const rerun = () => {
+          if (rt.isQuitting) return Promise.reject(new Error("应用正在退出，已取消排队请求"));
+          return this.run(input, popup, execute);
+        };
+        return active.result.then(rerun, rerun);
       }
     }
     const state: LiteExecution = {

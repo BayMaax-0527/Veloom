@@ -334,6 +334,8 @@ if (projectRoot && (draftsDir || stateFile)) {
 }
 
 const officeMode = process.env.VELOOM_OFFICE_WRITE_MODE;
+const defaultOfficeDraftMode =
+  process.env.VELOOM_OFFICE_DEFAULT_DRAFT_MODE === "apply" || officeMode === "task" ? "apply" : "propose";
 const approvalEndpoint = process.env.VELOOM_OFFICE_APPROVAL_SOCKET;
 const loomMode = process.env.VELOOM_LOOM_TOOLS;
 if (approvalEndpoint && projectRoot && !rawPhase && (loomMode === "read" || loomMode === "chat")) {
@@ -623,7 +625,7 @@ if (projectRoot && canOfferOfficeTools()) {
         tool: "veloom_edit_xlsx",
         path: input.path,
         ops: input.ops as unknown as XlsxEditOp[],
-        mode: input.mode ?? (officeMode === "task" ? "apply" : "propose"),
+        mode: input.mode ?? defaultOfficeDraftMode,
         rationale: input.rationale,
         approvalEndpoint,
         approveEdit,
@@ -667,7 +669,7 @@ if (projectRoot && canOfferOfficeTools()) {
         tool: "veloom_edit_docx",
         path: input.path,
         ops: input.ops as unknown as DocxEditOp[],
-        mode: input.mode ?? (officeMode === "task" ? "apply" : "propose"),
+        mode: input.mode ?? defaultOfficeDraftMode,
         rationale: input.rationale,
         approvalEndpoint,
         approveEdit,
@@ -711,7 +713,7 @@ if (projectRoot && canOfferOfficeTools()) {
         tool: "veloom_edit_pptx",
         path: input.path,
         ops: input.ops as unknown as PptxEditOp[],
-        mode: input.mode ?? (officeMode === "task" ? "apply" : "propose"),
+        mode: input.mode ?? defaultOfficeDraftMode,
         rationale: input.rationale,
         approvalEndpoint,
         approveEdit,

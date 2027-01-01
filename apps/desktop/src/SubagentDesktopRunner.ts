@@ -1,7 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { resolve } from "node:path";
 import { runApiTurn } from "@veloom/acp-gateway";
-import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
 import {
   evaluatePrivacySignals,
   isLocalOnlyModelEndpoint,
@@ -14,7 +13,7 @@ import { registerActiveTurnTaintGuard } from "./ActiveTaintRegistry.js";
 import { buildPlanModeSystemPrompt } from "./AgentWorkflowSchemas.js";
 import { buildCollabSystemPrompts, type WorkspaceCollabBindings } from "./CollabToolsRegistry.js";
 import { requestDirectPermission } from "./DirectPermission.js";
-import { DirectUsageCounter } from "./DirectUsageCounter.js";
+import { DirectUsageCounter, resolveTurnCostsByCurrency } from "./DirectUsageCounter.js";
 import { unmaskToolArgsDeep } from "./EgressLedgerService.js";
 import { electronFetch, type MainRuntime, markAppWritten, syncNewDraftsFromDisk } from "./MainRuntime.js";
 import { resolveSystemProxyActive } from "./MainRuntimeSystem.js";
@@ -143,6 +142,8 @@ export async function runDesktopDirectSubagent(
   );
   const skillContext = await loadSkillContext(rt.configStore, params.projectRoot, params.role, {
     allowCommands: !isRestricted,
+    allowExternalMcp: false,
+    hideSavePersonalSkill: true,
     providerId: params.providerId,
   });
 
@@ -315,7 +316,7 @@ export async function runDesktopDirectSubagent(
       ...(customInstructions
         ? [`<veloom_user_instructions>\n${customInstructions}\n</veloom_user_instructions>`]
         : []),
-      ...(parentPlanMode ? [buildPlanModeSystemPrompt(true)] : []),
+      ...(parentPlanMode ? [buildPlanModeSystemPrompt(true, { hasExitPlanTool: false })] : []),
       `Project workspace: ${params.projectName} (${params.projectRoot}).`,
       ...buildCollabSystemPrompts(collab),
       ...(skillContext.prompt ? [skillContext.prompt] : []),
@@ -384,15 +385,16 @@ export async function runDesktopDirectSubagent(
       try {
         const rootSession = rt.db.getSession?.(params.rootSessionId);
         if (rootSession) {
-          const hasUpstreamCost = Object.keys(totals.costsByCurrency).length > 0;
-          const estUsd =
-            !hasUpstreamCost && totals.inputTokens + totals.outputTokens > 0
-              ? estimateModelCostUsd(params.modelId, {
-                  inputTokens: totals.inputTokens,
-                  outputTokens: totals.outputTokens,
-                  cachedTokens: totals.cachedTokens,
-                })
-              : null;
+          const { costsByCurrency, costEstimated } = resolveTurnCostsByCurrency({
+            modelId: params.modelId,
+            protocol: params.profile.protocol,
+            baseUrl: params.profile.baseUrl,
+            inputTokens: totals.inputTokens,
+            outputTokens: totals.outputTokens,
+            thoughtTokens: totals.thoughtTokens,
+            cachedTokens: totals.cachedTokens,
+            costsByCurrency: totals.costsByCurrency,
+          });
           rt.db.recordUsageEvent({
             sessionId: params.rootSessionId,
             projectId: rootSession.projectId ?? null,
@@ -407,8 +409,8 @@ export async function runDesktopDirectSubagent(
             totalTokens: totals.totalTokens,
             contextUsed: totals.maxContextUsed,
             contextSize: totals.maxContextSize,
-            costsByCurrency: estUsd && estUsd > 0 ? { USD: estUsd } : totals.costsByCurrency,
-            costEstimated: Boolean(estUsd && estUsd > 0),
+            costsByCurrency,
+            costEstimated,
             searchCount: 0,
             durationMs: Date.now() - startedAt,
             actorKind: "subagent",

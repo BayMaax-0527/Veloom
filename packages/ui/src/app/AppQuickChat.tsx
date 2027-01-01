@@ -30,6 +30,7 @@ export interface AppQuickChatProps {
   currentModelId: string | null;
   currentThoughtLevel: string | null;
   loomReferenceEnabled: boolean;
+  loomEnabled?: boolean;
   onRememberQuickFocus: () => void;
   onOpenQuick: () => void;
   onDropFilesToQuick?: (files: FileList | File[], extraPaths?: string[]) => void;
@@ -75,6 +76,7 @@ export function AppQuickChat(props: AppQuickChatProps) {
     currentModelId,
     currentThoughtLevel,
     loomReferenceEnabled,
+    loomEnabled,
     onRememberQuickFocus,
     onOpenQuick,
     onDropFilesToQuick,
@@ -225,6 +227,7 @@ export function AppQuickChat(props: AppQuickChatProps) {
                 selectedModelId={currentModelId}
                 selectedThoughtLevel={currentThoughtLevel}
                 loomReferenceEnabled={loomReferenceEnabled}
+                loomEnabled={loomEnabled}
                 hasTranscript={hasTranscript}
                 disabled={isStreaming}
                 onSelectSession={onSelectSession}

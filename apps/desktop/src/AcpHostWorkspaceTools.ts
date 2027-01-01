@@ -12,6 +12,7 @@ import { recordDynamicEgressRead, unmaskToolArgsDeep } from "./EgressLedgerServi
 import { executeBoundGoalTool, GET_GOAL_TOOL_NAME, UPDATE_GOAL_TOOL_NAME } from "./GoalTools.js";
 import { executeJobTool } from "./JobTools.js";
 import { isLoomiSessionId } from "./LoomiSessionPool.js";
+import { syncLiveAcpSessionForPlanMode } from "./MainAcpConfig.js";
 import { type LiveSessionEntry, type MainRuntime, markAppWritten } from "./MainRuntime.js";
 import { executeOfficeConnectorTool } from "./OfficeConnectorTools.js";
 import { resolveAuthorizedOfficePath } from "./OfficeDocumentPaths.js";
@@ -256,10 +257,11 @@ export function createAcpHostWorkspaceToolHandler(
         ) {
           // A warm Loomi CLI keeps the same catalog across turns. Check the current binding on each call.
           const replica = entry.activeReplication;
+          const isPlanSafeJobRead = name === "veloom_job_list" || name === "veloom_job_output";
           if (
             (isLoomi && !replica && name !== "veloom_save_personal_skill") ||
             branchRestricted ||
-            isPlanMode
+            (isPlanMode && !isPlanSafeJobRead)
           )
             return { isError: true, outputText: "当前受限会话不可执行该工具。" };
           await entry.foregroundHooks?.verify?.();
@@ -436,9 +438,6 @@ export function createAcpHostWorkspaceToolHandler(
         }
 
         if (name === PDF_READ_TOOL_NAME || name === PDF_EDIT_TOOL_NAME || name === "veloom_document_render") {
-          if (name === PDF_EDIT_TOOL_NAME && isLoomi) {
-            return { isError: true, outputText: "当前会话不支持原地编辑 PDF 文档" };
-          }
           if (name === PDF_EDIT_TOOL_NAME && isPlanMode) {
             return {
               isError: true,
@@ -567,6 +566,22 @@ export function createAcpHostWorkspaceToolHandler(
             { sessionId: eventSessionId, manager: rt.sessionWorkflows },
             { projectRoot: project.path, signal }
           );
+        }
+
+        if (name === "veloom_exit_plan_mode") {
+          if (isLoomi || !rt.sessionWorkflows) {
+            return { isError: true, outputText: "当前会话未启用计划审批退出工具" };
+          }
+          const res = await executeAgentWorkflowTool(
+            "veloom_exit_plan_mode",
+            args,
+            { sessionId: eventSessionId, manager: rt.sessionWorkflows },
+            { projectRoot: project.path, signal }
+          );
+          if (!res.isError && !rt.sessionWorkflows.getPlanMode(eventSessionId)) {
+            await syncLiveAcpSessionForPlanMode(rt, eventSessionId, false);
+          }
+          return { outputText: res.outputText, isError: res.isError };
         }
 
         if (name === PRESENT_FILES_TOOL_NAME) {

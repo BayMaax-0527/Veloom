@@ -427,7 +427,7 @@ export const ZH_SETTINGS_CORE = {
   "sc.data.chooseProject": "选择项目",
   "sc.data.dataDirLabel": "应用数据目录",
   "sc.data.dataDirFallback": "本机用户数据目录",
-  "sc.data.openInFinder": "在访达中打开",
+  "sc.data.openInFinder": "在文件管理器中打开",
   "sc.data.backupHeading": "数据备份与无损还原",
   "sc.data.backupNote":
     "项目文件夹独立于应用保存，卸载不会删掉项目文件；应用数据库与记忆支持自由备份到外部目录或项目目录，重装后可无损还原。",

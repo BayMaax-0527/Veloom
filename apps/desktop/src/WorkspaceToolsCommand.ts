@@ -300,6 +300,24 @@ export async function executeWorkspaceRunCommand(
       sanitizedEnv[k] = v;
     }
     const env = mergeProcessEnv(sanitizedEnv, safeCustomVars);
+    const extraAllowedEnvKeys = new Set(Object.keys(safeCustomVars));
+    if (process.platform === "darwin" && cliPlugins?.length) {
+      for (const plugin of cliPlugins) {
+        const cliCmd = plugin.cli?.command?.trim();
+        const fallbackEnv = plugin.cli?.keychainFallbackEnv;
+        if (!plugin.enabled || !cliCmd || !fallbackEnv) continue;
+        const escaped = cliCmd.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const invokesCli = new RegExp(`(?:^|[\\s;&|(/\\\\])${escaped}(?:$|[\\s;&|)])`).test(command);
+        if (!invokesCli) continue;
+        for (const [k, v] of Object.entries(fallbackEnv)) {
+          if (typeof v !== "string" || k.toLowerCase() === "path" || isBlockedRuntimeEnvVarName(k)) continue;
+          if (env[k] === undefined) {
+            env[k] = v;
+            extraAllowedEnvKeys.add(k);
+          }
+        }
+      }
+    }
     if (platformAdapter.isWindows && env.PYTHONUTF8 === undefined) env.PYTHONUTF8 = "1";
     setSingleEnvPath(env, mergedPath);
     const sandboxed = prepareSandboxedCommand({
@@ -311,7 +329,7 @@ export async function executeWorkspaceRunCommand(
       extraReadDirs: ctx.readOnlyMountDirs ? [...ctx.readOnlyMountDirs] : undefined,
       env,
       allowNetwork: true,
-      extraAllowedEnvKeys: new Set(Object.keys(safeCustomVars)),
+      extraAllowedEnvKeys,
     });
     const unsandboxedFallback = sandboxed.mode === "win-job" || sandboxed.mode === "env-only";
     const baseSummary = t("rt.perm.runCmdSummary", {

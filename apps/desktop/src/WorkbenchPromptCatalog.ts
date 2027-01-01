@@ -38,7 +38,7 @@ export function buildWorkbenchMentalModelLines(opts: WorkbenchMentalModelOptions
       "- 保留 Office 原格式修改用 " +
         editors.join(" / ") +
         (opts.managed
-          ? "。当前托管工作区没有待审草稿，需保留原件时另建副本。"
+          ? "。当前托管工作区没有待审草稿，默认走原地修改确认（不支持显式 mode='propose'）；需保留原件时请另建副本。"
           : "，修改原件默认在右栏生成待审修订并显示红绿 Diff。")
     );
   const create = [
@@ -74,6 +74,7 @@ export function buildAcpMountedToolsSummary(input: {
   hasSurface: boolean;
   managed?: boolean;
   replication?: boolean;
+  loomToolsEnabled?: boolean;
 }): string[] {
   const { isLoomi } = input;
   if (isLoomi)
@@ -90,7 +91,7 @@ export function buildAcpMountedToolsSummary(input: {
   const lines: string[] = [
     `- 查文件与画布上下文：glob_project_files（项目内文件匹配）、veloom_read_document（分页读 Word/Excel/PPT/文本文档）、veloom_get_canvas_selection（读取用户当前在右栏/空间选中的片段）、veloom_document_render（渲染文档/表格真实页面 PNG 视觉快照）、veloom_document_convert / veloom_document_recalculate（格式转换与公式重算）、veloom_git_inspect（只读查看项目 Git 状态与差异）。`,
     `- 音视频与计算：veloom_transcribe_audio（音视频离线/云端转写）、veloom_run_python（便携隔离 Python 含 DuckDB/openpyxl/pandas/python-docx/python-pptx）及后台任务控制 veloom_job_list / veloom_job_output / veloom_job_kill。`,
-    `- 脉络记忆与技能：veloom_loom_search / veloom_loom_work / veloom_loom_watch（检索已授权脉络记忆与事项）、veloom_read_skill（按名称读技能/参数对照表分片）、veloom_save_personal_skill（仅在用户明确要求保存个人技能或 /replicate /replay 时提交草稿审阅）、veloom_ask_user（结构化向用户提问）。`,
+    `- 脉络记忆与技能：${input.loomToolsEnabled === false ? "" : "veloom_loom_search / veloom_loom_work / veloom_loom_watch（检索已授权脉络记忆与事项）、"}veloom_read_skill（按名称读技能/参数对照表分片）、veloom_save_personal_skill（仅在用户明确要求保存个人技能或 /replicate /replay 时提交草稿审阅）、veloom_ask_user（结构化向用户提问）。`,
   ];
   return lines;
 }

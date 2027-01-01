@@ -235,7 +235,7 @@ export async function assembleAcpPromptLead(input: {
   const isManagedWorkspace = project.id.startsWith("loomi:");
   const planPrompt =
     !nativeCommand && !isLoomiSession && rt.sessionWorkflows
-      ? buildPlanModeSystemPrompt(rt.sessionWorkflows.getPlanMode(sessionId), { hasExitPlanTool: false })
+      ? buildPlanModeSystemPrompt(rt.sessionWorkflows.getPlanMode(sessionId), { hasExitPlanTool: true })
       : "";
   const workspaceInstructions = isManagedWorkspace
     ? { prompt: "", sources: [] }
@@ -246,6 +246,12 @@ export async function assembleAcpPromptLead(input: {
   const workspaceInstHash = workspaceInstructions.prompt
     ? createHash("sha256").update(workspaceInstructions.prompt).digest("hex")
     : "";
+  const loomToolsEnabled = isLoomiSession
+    ? (rt.cachedPreferences as { loomEnabled?: boolean } | undefined)?.loomEnabled !== false
+    : Boolean(
+        rt.db?.getSession?.(sessionId)?.loomReferenceEnabled &&
+          (rt.cachedPreferences as { loomEnabled?: boolean } | undefined)?.loomEnabled !== false
+      );
   const workbenchGuide = nativeCommand
     ? ""
     : buildAcpWorkbenchGuide({
@@ -254,6 +260,7 @@ export async function assembleAcpPromptLead(input: {
         isLoomi: isLoomiSession,
         managed: isManagedWorkspace,
         replication: input.replication,
+        loomToolsEnabled,
         skills: skillContext?.skills ?? [],
       });
   const workbenchGuideHash = workbenchGuide ? createHash("sha256").update(workbenchGuide).digest("hex") : "";

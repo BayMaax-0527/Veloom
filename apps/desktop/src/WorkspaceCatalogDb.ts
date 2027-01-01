@@ -2,9 +2,10 @@ import { existsSync, mkdirSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { PDFDocument } from "pdf-lib";
 import { isSpreadsheetExt } from "@veloom/shared/AttachmentTypes.js";
+import { PDFDocument } from "pdf-lib";
 import { detectCloudPlaceholder } from "./CloudPlaceholderGuard.js";
+import { quarantineCorruptedDatabase, runTransaction, verifyDatabaseIntegrity } from "./DatabaseSchema.js";
 import { listSearchFiles } from "./DocumentSearch.js";
 import { readPdfPages, readPptxSlides, readWordBlocks } from "./OfficePreview.js";
 import { readSpreadsheetPreview } from "./Spreadsheet.js";
@@ -179,44 +180,66 @@ export class WorkspaceCatalogDb {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
     this.db = new DatabaseSync(dbPath);
-    this.db.exec(
-      "PRAGMA busy_timeout=4000; PRAGMA journal_mode=WAL; PRAGMA journal_size_limit=33554432; PRAGMA synchronous=NORMAL;"
-    );
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS catalog_files (
-        file_path TEXT PRIMARY KEY,
-        project_root TEXT NOT NULL,
-        rel_path TEXT NOT NULL,
-        ext TEXT NOT NULL,
-        size INTEGER NOT NULL,
-        mtime_ms REAL NOT NULL,
-        is_placeholder INTEGER NOT NULL DEFAULT 0,
-        meta_json TEXT NOT NULL,
-        indexed_at INTEGER NOT NULL
+    try {
+      this.db.exec(
+        "PRAGMA busy_timeout=4000; PRAGMA journal_mode=WAL; PRAGMA journal_size_limit=33554432; PRAGMA synchronous=NORMAL;"
       );
-      CREATE INDEX IF NOT EXISTS idx_catalog_files_project ON catalog_files(project_root, ext);
-      CREATE VIRTUAL TABLE IF NOT EXISTS catalog_chunks_fts USING fts5(
-        file_path UNINDEXED,
-        project_root UNINDEXED,
-        rel_path UNINDEXED,
-        locator UNINDEXED,
-        location_json UNINDEXED,
-        body,
-        tokenize='unicode61'
-      );
-      PRAGMA user_version = ${CATALOG_SCHEMA_VERSION};
-    `);
+      if (dbPath !== ":memory:") {
+        const integrity = verifyDatabaseIntegrity(this.db);
+        if (!integrity.ok) {
+          throw new Error(`工作区目录索引完整性校验失败（${integrity.detail}）`);
+        }
+      }
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS catalog_files (
+          file_path TEXT PRIMARY KEY,
+          project_root TEXT NOT NULL,
+          rel_path TEXT NOT NULL,
+          ext TEXT NOT NULL,
+          size INTEGER NOT NULL,
+          mtime_ms REAL NOT NULL,
+          is_placeholder INTEGER NOT NULL DEFAULT 0,
+          meta_json TEXT NOT NULL,
+          indexed_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_catalog_files_project ON catalog_files(project_root, ext);
+        CREATE VIRTUAL TABLE IF NOT EXISTS catalog_chunks_fts USING fts5(
+          file_path UNINDEXED,
+          project_root UNINDEXED,
+          rel_path UNINDEXED,
+          locator UNINDEXED,
+          location_json UNINDEXED,
+          body,
+          tokenize='unicode61'
+        );
+        PRAGMA user_version = ${CATALOG_SCHEMA_VERSION};
+      `);
+    } catch (err) {
+      try {
+        this.db.close();
+      } catch {
+        // ignore secondary close error
+      }
+      throw err;
+    }
   }
 
   async indexProjectFiles(
     projectRoot: string,
-    options?: { maxFiles?: number; readOnlyMountDirs?: readonly string[] }
+    options?: { maxFiles?: number; readOnlyMountDirs?: readonly string[]; signal?: AbortSignal }
   ): Promise<{ indexed: number; skippedUnchanged: number; placeholders: number; pruned: number }> {
     const maxFiles = Math.max(1, options?.maxFiles ?? MAX_CATALOG_INDEX_FILES);
+    const signal = options?.signal;
+    if (signal?.aborted || !this.db.isOpen) {
+      return { indexed: 0, skippedUnchanged: 0, placeholders: 0, pruned: 0 };
+    }
     const allScanned = await listSearchFiles(projectRoot, {
       includePlaceholders: true,
       readOnlyMountDirs: options?.readOnlyMountDirs,
     });
+    if (signal?.aborted || !this.db.isOpen) {
+      return { indexed: 0, skippedUnchanged: 0, placeholders: 0, pruned: 0 };
+    }
     const truncated = allScanned.length > maxFiles;
     const files = allScanned.slice(0, maxFiles);
     const selectExisting = this.db.prepare(
@@ -245,27 +268,36 @@ export class WorkspaceCatalogDb {
     const seenPaths = new Set<string>();
 
     for (const file of files) {
+      if (signal?.aborted || !this.db.isOpen) {
+        return { indexed, skippedUnchanged, placeholders, pruned };
+      }
       if (!existsSync(file.path)) continue;
       seenPaths.add(file.path);
       const placeholder = await detectCloudPlaceholder(file.path, file.name);
+      if (signal?.aborted || !this.db.isOpen) {
+        return { indexed, skippedUnchanged, placeholders, pruned };
+      }
       if (placeholder.isPlaceholder) {
         placeholders += 1;
-        upsertFile.run(
-          file.path,
-          projectRoot,
-          file.relativePath,
-          file.ext,
-          0,
-          0,
-          1,
-          JSON.stringify({ kind: "other" }),
-          now
-        );
-        deleteFts.run(file.path);
+        runTransaction(this.db, () => {
+          upsertFile.run(
+            file.path,
+            projectRoot,
+            file.relativePath,
+            file.ext,
+            0,
+            0,
+            1,
+            JSON.stringify({ kind: "other" }),
+            now
+          );
+          deleteFts.run(file.path);
+        });
         continue;
       }
       const info = await stat(file.path).catch(() => null);
       if (!info?.isFile() || info.size > MAX_CATALOG_FILE_BYTES) continue;
+      if (!this.db.isOpen) break;
       const prev = selectExisting.get(file.path) as
         | { size?: number; mtime_ms?: number; is_placeholder?: number }
         | undefined;
@@ -280,35 +312,42 @@ export class WorkspaceCatalogDb {
       }
       const ext = file.ext || extname(file.name).toLowerCase();
       const { metadata, indexText } = await extractStructuredFileMetadata(file.path, ext);
-      upsertFile.run(
-        file.path,
-        projectRoot,
-        file.relativePath,
-        ext,
-        info.size,
-        info.mtimeMs,
-        0,
-        JSON.stringify(metadata),
-        now
-      );
-      deleteFts.run(file.path);
-      if (indexText.trim()) {
-        insertFts.run(file.path, projectRoot, file.relativePath, "catalog", "{}", indexText);
+      if (signal?.aborted || !this.db.isOpen) {
+        return { indexed, skippedUnchanged, placeholders, pruned };
       }
+      runTransaction(this.db, () => {
+        upsertFile.run(
+          file.path,
+          projectRoot,
+          file.relativePath,
+          ext,
+          info.size,
+          info.mtimeMs,
+          0,
+          JSON.stringify(metadata),
+          now
+        );
+        deleteFts.run(file.path);
+        if (indexText.trim()) {
+          insertFts.run(file.path, projectRoot, file.relativePath, "catalog", "{}", indexText);
+        }
+      });
       indexed += 1;
     }
 
-    if (!truncated) {
+    if (!truncated && !signal?.aborted && this.db.isOpen) {
       const existingRows = this.db
         .prepare("SELECT file_path FROM catalog_files WHERE project_root = ?")
         .all(projectRoot) as Array<{ file_path: string }>;
-      for (const row of existingRows) {
-        if (!seenPaths.has(row.file_path)) {
-          deleteFileRow.run(row.file_path);
-          deleteFts.run(row.file_path);
-          pruned += 1;
+      runTransaction(this.db, () => {
+        for (const row of existingRows) {
+          if (!seenPaths.has(row.file_path)) {
+            deleteFileRow.run(row.file_path);
+            deleteFts.run(row.file_path);
+            pruned += 1;
+          }
         }
-      }
+      });
     }
 
     return { indexed, skippedUnchanged, placeholders, pruned };
@@ -399,12 +438,24 @@ export class WorkspaceCatalogDb {
 
 const sharedCatalogDbs = new Map<string, WorkspaceCatalogDb>();
 const refreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const refreshControllers = new Set<AbortController>();
+const inflightRefreshes = new Set<Promise<unknown>>();
 
 export function getSharedWorkspaceCatalogDb(dataDir: string): WorkspaceCatalogDb {
   const dbPath = join(dataDir, "cache", "workspace-catalog.sqlite");
   let inst = sharedCatalogDbs.get(dbPath);
   if (!inst || !inst.db.isOpen) {
-    inst = new WorkspaceCatalogDb(dbPath);
+    try {
+      inst = new WorkspaceCatalogDb(dbPath);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/integrity|完整性|malformed|corrupt|not a database/i.test(msg)) {
+        quarantineCorruptedDatabase(dbPath);
+        inst = new WorkspaceCatalogDb(dbPath);
+      } else {
+        throw err;
+      }
+    }
     sharedCatalogDbs.set(dbPath, inst);
   }
   return inst;
@@ -420,10 +471,20 @@ export function scheduleBackgroundCatalogRefresh(
   if (refreshTimers.has(key)) return;
   const timer = setTimeout(() => {
     refreshTimers.delete(key);
+    const controller = new AbortController();
+    refreshControllers.add(controller);
     try {
       const db = getSharedWorkspaceCatalogDb(dataDir);
-      void db.indexProjectFiles(projectRoot, { readOnlyMountDirs }).catch(() => {});
+      const task = db
+        .indexProjectFiles(projectRoot, { readOnlyMountDirs, signal: controller.signal })
+        .catch(() => {})
+        .finally(() => {
+          refreshControllers.delete(controller);
+          inflightRefreshes.delete(task);
+        });
+      inflightRefreshes.add(task);
     } catch {
+      refreshControllers.delete(controller);
       // non-fatal background refresh
     }
   }, 1_500);
@@ -431,9 +492,17 @@ export function scheduleBackgroundCatalogRefresh(
   refreshTimers.set(key, timer);
 }
 
-export function closeAllWorkspaceCatalogDbs(): void {
+export async function closeAllWorkspaceCatalogDbs(): Promise<void> {
   for (const timer of refreshTimers.values()) clearTimeout(timer);
   refreshTimers.clear();
+  for (const controller of refreshControllers) {
+    controller.abort();
+  }
+  refreshControllers.clear();
+  if (inflightRefreshes.size > 0) {
+    await Promise.allSettled([...inflightRefreshes]);
+    inflightRefreshes.clear();
+  }
   for (const db of sharedCatalogDbs.values()) {
     try {
       db.close();

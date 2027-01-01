@@ -80,7 +80,13 @@ export function sanitizeRuntimeEnvVars(
 }
 
 export function isBackgroundPausedByBudget(snapshot: BudgetStatusSnapshot): boolean {
-  return Boolean(snapshot.pauseBackgroundOnLimit && (snapshot.dailyExceeded || snapshot.monthlyExceeded));
+  if (!snapshot.pauseBackgroundOnLimit) return false;
+  if (snapshot.dailyExceeded || snapshot.monthlyExceeded) return true;
+  if (!snapshot.allowUnpricedBackground) {
+    if ((snapshot.dailyLimitUsd ?? 0) > 0 && (snapshot.todayUnverified ?? 0) > 0) return true;
+    if ((snapshot.monthlyLimitUsd ?? 0) > 0 && (snapshot.monthUnverified ?? 0) > 0) return true;
+  }
+  return false;
 }
 
 const BLOCKED_PROBE_BINARIES = new Set(

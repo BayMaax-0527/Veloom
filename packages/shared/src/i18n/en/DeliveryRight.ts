@@ -257,7 +257,7 @@ export const EN_DELIVERY_RIGHT = {
   "dr.work.inlineEditAria": "Edit item inline",
   "dr.work.editTitleDueTooltip": "Edit title and due time",
   "dr.work.previewInWorkbench": "Preview {path} in workbench",
-  "dr.work.revealInFinderAria": "Reveal {path} in Finder",
+  "dr.work.revealInFinderAria": "Reveal {path} in File Manager",
   "dr.work.showInFileManager": "Show in file manager",
   "dr.work.cancelWork": "Cancel Item",
   "dr.work.dismissMute": "Dismiss & Mute",

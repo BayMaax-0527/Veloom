@@ -92,7 +92,7 @@ export const EN_CHAT_MESSAGING = {
   "cm.tl.openRightPath": "Open on the right: {path}",
   "cm.tl.openSpaceFullscreen": "Open full screen in Space",
   "cm.tl.openSpaceFullscreenAria": "Open {name} full screen in Space",
-  "cm.tl.processStreamingSteps": "Thinking & actions · {count} steps",
+  "cm.tl.processStreamingSteps": "Thinking & actions · {count} step(s)",
   "cm.tl.quotedTitle": "“{title}”",
   "cm.tl.recallHits": "Referenced {hits} Loomi notes",
   "cm.tl.recallWithClues": "Referenced {hits} Loomi notes · {clues} linked clues",
@@ -273,7 +273,7 @@ export const EN_CHAT_MESSAGING = {
   "cm.doc.syncedExternalUpdate": "Synced external file update",
   "cm.doc.unknownExt": "unknown",
   "cm.doc.unsupportedBinary":
-    "Direct preview is not supported for this binary format ({ext}).\nOpen it in Finder from the top-right menu, or ask AI to inspect it in chat: {path}",
+    "Direct preview is not supported for this binary format ({ext}).\nOpen it in File Manager from the top-right menu, or ask AI to inspect it in chat: {path}",
   "cm.doc.videoLabel": "Video",
   "cm.doc.zoomReadOnly": "{percent}% · Read-only preview",
 
@@ -454,7 +454,7 @@ export const EN_CHAT_MESSAGING = {
   "cm.webCite.googleSuggestionsLabel": "Google Search Suggestions:",
   "cm.webCite.retentionNotice":
     "Per search provider terms, these search suggestions and uncached citations are displayed for this session only and are not persisted or exported.",
-  "cm.webCite.searchCount": " ({count} searches)",
+  "cm.webCite.searchCount": " ({count} search(es))",
   "cm.webCite.summary": "Referenced {count} web sources · {service}",
 
   // EditorDrafts, FloatingToast, UseTodoAutoSave
@@ -502,7 +502,7 @@ export const EN_CHAT_MESSAGING = {
   "cm.annotate.zoomOut": "Zoom out",
 
   // ScopedPreviewSelection
-  "cm.scope.mindmapNodes": "{count} nodes",
+  "cm.scope.mindmapNodes": "{count} node(s)",
   "cm.scope.pageList": "Pages {pages}",
   "cm.scope.pageListMore": "Pages {pages} ({count} total)",
   "cm.scope.pageRange": "Pages {start}–{end}",

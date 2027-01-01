@@ -88,15 +88,56 @@ function drawRank(role, key, color) {
   return (v ^ (v >>> 16)) >>> 0;
 }
 
+function extendTone(index) {
+  const hue = (index * 137.507764 * Math.PI) / 180;
+  const light = 0.675 + ((index * 3) % 7) * 0.008;
+  let chroma = 0.105 + (index % 4) * 0.006;
+  for (;;) {
+    const a = chroma * Math.cos(hue);
+    const b = chroma * Math.sin(hue);
+    const l = (light + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+    const m = (light - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+    const s = (light - 0.0894841775 * a - 1.291485548 * b) ** 3;
+    const rgb = [
+      4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+      -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+      -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+    ];
+    if (rgb.every((v) => v >= 0 && v <= 1)) {
+      const hex =
+        "#" +
+        rgb
+          .map((v) =>
+            Math.round((v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055) * 255)
+              .toString(16)
+              .padStart(2, "0")
+          )
+          .join("")
+          .toUpperCase();
+      return tone(hex);
+    }
+    chroma *= 0.95;
+  }
+}
+
 function assignDeterministicColors(identities, role = "category") {
   const norm = (k) => k.normalize("NFC").trim();
   const names = [...new Set(identities.map(norm))].sort();
   const lightnessPenalty = (item) => Number(role === "metric" && item.lab[0] > 0.785);
   const result = Object.create(null);
 
+  const candidates = [...CATALOG_TONES];
+  const occupied = new Set(candidates.map((t) => t.hex));
+  for (let i = 0; candidates.length < names.length; i++) {
+    const next = extendTone(i);
+    if (occupied.has(next.hex)) continue;
+    occupied.add(next.hex);
+    candidates.push(next);
+  }
+
   if (names.length <= CATALOG_TONES.length) {
     const ordered = names.map((key) =>
-      [...CATALOG_TONES].sort(
+      [...candidates].sort(
         (a, b) => lightnessPenalty(a) - lightnessPenalty(b) || drawRank(role, key, a.hex) - drawRank(role, key, b.hex)
       )
     );
@@ -122,7 +163,7 @@ function assignDeterministicColors(identities, role = "category") {
       }
     }
   }
-  names.forEach((k, i) => { result[k] = PALETTE[i % PALETTE.length]; });
+  names.forEach((k, i) => { result[k] = candidates[i].hex; });
   for (const orig of identities) result[orig] = result[norm(orig)];
   return result;
 }
@@ -334,61 +375,6 @@ export function validateAndPrepareChart(input) {
   if (normDef.type === "pareto" && normDef.yFields.length > 2) {
     throw new Error("帕累托图（pareto）最多接受贡献值与累计占比 2 项数值字段");
   }
-  if (["pie", "donut", "funnel", "treemap", "pareto", "histogram"].includes(normDef.type)) {
-    const yf = normDef.yFields[0].field;
-    if (rows.some((r) => { const v = plotNum(r[yf]); return v !== null && v < 0; })) {
-      throw new Error(`图表类型“${normDef.type}”不能包含负值，请改用柱形图、偏差条形图或瀑布图`);
-    }
-  }
-  if (normDef.colorMeaning === "deviation" && normDef.center === undefined) {
-    throw new Error("偏差配色（colorMeaning='deviation'）必须显式指定比较基准 center");
-  }
-  if (normDef.colorMeaning === "status" && (!normDef.colorField || !normDef.statusRoles)) {
-    throw new Error("状态配色（colorMeaning='status'）必须同时提供 colorField 与 statusRoles 映射");
-  }
-  if (normDef.type === "heatmap") {
-    if (!normDef.seriesField || normDef.yFields.length !== 1) {
-      throw new Error("热力图（heatmap）需要 xField、seriesField 和 1 项 yField");
-    }
-    const cells = new Set();
-    for (const r of rows) {
-      const k = JSON.stringify([catLabel(r[normDef.seriesField]), catLabel(r[normDef.xField])]);
-      if (cells.has(k)) throw new Error("热力图每个 (xField, seriesField) 组合必须唯一，请先聚合重复行");
-      cells.add(k);
-    }
-  }
-  if (normDef.areaMode === "stacked") {
-    if (
-      !normDef.seriesField ||
-      normDef.yFields.length !== 1 ||
-      normDef.colorMeaning !== "category" ||
-      (normDef.colorField && normDef.colorField !== normDef.seriesField)
-    ) {
-      throw new Error("堆叠面积图需要 1 个 yField 与用作分类的 seriesField");
-    }
-    const cells = new Set();
-    for (const r of rows) {
-      const k = JSON.stringify([r[normDef.xField], r[normDef.seriesField]]);
-      if (cells.has(k) || r[normDef.yFields[0].field] == null) {
-        throw new Error("堆叠面积图要求每个横轴与系列组合唯一且非空");
-      }
-      cells.add(k);
-    }
-  }
-  if (normDef.type === "boxplot" && normDef.yFields.length !== 1 && normDef.yFields.length !== 5) {
-    throw new Error("箱线图（boxplot）需要 1 列原始样本或 5 列分位数");
-  }
-  if (normDef.type === "radar") {
-    const axCount = new Set(rows.map((r) => catLabel(r[normDef.xField]))).size;
-    if (rows.length > 0 && axCount < 3) throw new Error("雷达图（radar）至少需要 3 个不同维度");
-  }
-  if (normDef.type === "progress") {
-    if (normDef.yFields.length > 2) throw new Error("进度图最多接受 2 项 yFields");
-    if (normDef.yFields.length === 1 && normDef.targetValue === undefined && fieldMap.get(normDef.yFields[0].field)?.type !== "percentage") {
-      throw new Error("进度图单列非百分比模式必须提供正数 targetValue");
-    }
-  }
-
   const reqIds = [
     normDef.xField,
     ...normDef.yFields.map((y) => y.field),
@@ -409,6 +395,61 @@ export function validateAndPrepareChart(input) {
     }
     return out;
   });
+
+  if (["pie", "donut", "funnel", "treemap", "pareto", "histogram"].includes(normDef.type)) {
+    const yf = normDef.yFields[0].field;
+    if (normRows.some((r) => { const v = plotNum(r[yf]); return v !== null && v < 0; })) {
+      throw new Error(`图表类型“${normDef.type}”不能包含负值，请改用柱形图、偏差条形图或瀑布图`);
+    }
+  }
+  if (normDef.colorMeaning === "deviation" && normDef.center === undefined) {
+    throw new Error("偏差配色（colorMeaning='deviation'）必须显式指定比较基准 center");
+  }
+  if (normDef.colorMeaning === "status" && (!normDef.colorField || !normDef.statusRoles)) {
+    throw new Error("状态配色（colorMeaning='status'）必须同时提供 colorField 与 statusRoles 映射");
+  }
+  if (normDef.type === "heatmap") {
+    if (!normDef.seriesField || normDef.yFields.length !== 1) {
+      throw new Error("热力图（heatmap）需要 xField、seriesField 和 1 项 yField");
+    }
+    const cells = new Set();
+    for (const r of normRows) {
+      const k = JSON.stringify([catLabel(r[normDef.seriesField]), catLabel(r[normDef.xField])]);
+      if (cells.has(k)) throw new Error("热力图每个 (xField, seriesField) 组合必须唯一，请先聚合重复行");
+      cells.add(k);
+    }
+  }
+  if (normDef.areaMode === "stacked") {
+    if (
+      !normDef.seriesField ||
+      normDef.yFields.length !== 1 ||
+      normDef.colorMeaning !== "category" ||
+      (normDef.colorField && normDef.colorField !== normDef.seriesField)
+    ) {
+      throw new Error("堆叠面积图需要 1 个 yField 与用作分类的 seriesField");
+    }
+    const cells = new Set();
+    for (const r of normRows) {
+      const k = JSON.stringify([r[normDef.xField], r[normDef.seriesField]]);
+      if (cells.has(k) || r[normDef.yFields[0].field] == null) {
+        throw new Error("堆叠面积图要求每个横轴与系列组合唯一且非空");
+      }
+      cells.add(k);
+    }
+  }
+  if (normDef.type === "boxplot" && normDef.yFields.length !== 1 && normDef.yFields.length !== 5) {
+    throw new Error("箱线图（boxplot）需要 1 列原始样本或 5 列分位数");
+  }
+  if (normDef.type === "radar") {
+    const axCount = new Set(normRows.map((r) => catLabel(r[normDef.xField]))).size;
+    if (normRows.length > 0 && axCount < 3) throw new Error("雷达图（radar）至少需要 3 个不同维度");
+  }
+  if (normDef.type === "progress") {
+    if (normDef.yFields.length > 2) throw new Error("进度图最多接受 2 项 yFields");
+    if (normDef.yFields.length === 1 && normDef.targetValue === undefined && fieldMap.get(normDef.yFields[0].field)?.type !== "percentage") {
+      throw new Error("进度图单列非百分比模式必须提供正数 targetValue");
+    }
+  }
 
   const cats = new Set();
   const catByX = CAT_BY_X.has(normDef.type);
@@ -460,8 +501,21 @@ async function resolveSafeWorkspacePath(projectRoot, rawRelPath, allowMissing = 
   if (!(await lstat(realRoot)).isDirectory()) {
     throw new Error("工作空间根目录无效");
   }
-  const candidate = isAbsolute(cleanRaw) ? resolve(cleanRaw) : resolve(realRoot, cleanRaw);
-  const rel = relative(realRoot, candidate);
+  let candidate = isAbsolute(cleanRaw) ? resolve(cleanRaw) : resolve(realRoot, cleanRaw);
+  let rel = relative(realRoot, candidate);
+  if (
+    isAbsolute(cleanRaw) &&
+    process.platform === "darwin" &&
+    (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) &&
+    /^\/(?:tmp|var|etc)(?:\/|$)/i.test(candidate)
+  ) {
+    const privateCandidate = `/private${candidate}`;
+    const privateRel = relative(realRoot, privateCandidate);
+    if (privateRel && privateRel !== ".." && !privateRel.startsWith(`..${sep}`) && !isAbsolute(privateRel)) {
+      candidate = privateCandidate;
+      rel = privateRel;
+    }
+  }
   if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
     throw new Error("文件路径超出当前工作空间目录范围");
   }
@@ -523,8 +577,9 @@ function parseDelimitedText(text, sepChar, maxRows) {
     headers.forEach((h, idx) => {
       const raw = cells[idx] ?? "";
       if (raw === "") { obj[h] = null; return; }
-      const n = Number(raw.replace(/,/g, ""));
-      obj[h] = !raw.endsWith("%") && Number.isFinite(n) && !/^0\d+$/.test(raw) ? n : raw;
+      const isStrictNum = /^[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/.test(raw) && !/^0\d+$/.test(raw);
+      const n = isStrictNum ? Number(raw.replace(/,/g, "")) : NaN;
+      obj[h] = Number.isFinite(n) ? n : raw;
     });
     return obj;
   });
@@ -647,12 +702,15 @@ function parseXlsxRows(buf, requestedSheet, maxRows) {
   const wsXml = zip.get(sheetPath)?.toString("utf8");
   if (!wsXml) throw new Error(`未找到工作表数据：${cleanRequested || "Sheet1"}`);
   const matrix = [];
+  let maxCols = 0;
   for (const rm of wsXml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
     const rowArr = [];
+    let implicitCol = 0;
     for (const cm of rm[1].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
       const attrs = cm[1], inner = cm[2] ?? "";
-      const ref = /\br="([A-Z]+\d+)"/i.exec(attrs)?.[1] || "A1";
-      const cIdx = colLettersToIndex(ref);
+      const refMatch = /\br="([A-Z]+\d+)"/i.exec(attrs);
+      const cIdx = refMatch ? colLettersToIndex(refMatch[1]) : implicitCol;
+      implicitCol = cIdx + 1;
       const cellType = /\bt="([^"]+)"/.exec(attrs)?.[1] || "";
       let val = null;
       if (!inner) {
@@ -677,16 +735,25 @@ function parseXlsxRows(buf, requestedSheet, maxRows) {
       }
       rowArr[cIdx] = val;
     }
+    if (rowArr.length > maxCols) maxCols = rowArr.length;
     if (rowArr.some((v) => v !== null && v !== undefined && String(v).trim() !== "")) {
       matrix.push(rowArr);
       if (matrix.length > maxRows + 1) break;
     }
   }
   if (matrix.length < 2) return [];
-  const headers = matrix[0].map((h, i) => String(h ?? `col_${i + 1}`).trim() || `col_${i + 1}`);
+  const headerRow = matrix[0];
+  const headers = [];
+  for (let i = 0; i < maxCols; i++) {
+    const rawH = headerRow[i];
+    const cleanH = rawH === null || rawH === undefined ? "" : String(rawH).trim();
+    headers.push(cleanH || `col_${i + 1}`);
+  }
   return matrix.slice(1, maxRows + 1).map((r) => {
     const obj = {};
-    headers.forEach((h, i) => { obj[h] = r[i] ?? null; });
+    for (let i = 0; i < headers.length; i++) {
+      obj[headers[i]] = r[i] ?? null;
+    }
     return obj;
   });
 }

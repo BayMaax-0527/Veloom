@@ -80,7 +80,13 @@ export function expandScopedPageRanges(
 
 export function validPageRanges(ranges: [number, number][]) {
   return ranges.every(
-    ([start, end], index) => start <= end && (index === 0 || start > ranges[index - 1]![1])
+    ([start, end], index) =>
+      Number.isSafeInteger(start) &&
+      start >= 1 &&
+      Number.isSafeInteger(end) &&
+      end >= 1 &&
+      start <= end &&
+      (index === 0 || start > ranges[index - 1]![1])
   );
 }
 
@@ -173,7 +179,12 @@ export function normalizeDocScope(scope: PromptAttachmentDocScope): PromptAttach
   if (cleanSheet) out.sheet = cleanSheet;
   const cleanRange = scope.range?.trim().slice(0, MAX_SCOPED_ATTACHMENT_RANGE_CHARS);
   if (cleanRange) out.range = cleanRange;
-  if (scope.selectedRows?.length) out.selectedRows = [...new Set(scope.selectedRows)];
+  if (scope.selectedRows?.length) {
+    const normalizedRows = [
+      ...new Set(scope.selectedRows.filter((r) => Number.isSafeInteger(r) && r >= 1)),
+    ].sort((a, b) => a - b);
+    if (normalizedRows.length > 0) out.selectedRows = normalizedRows;
+  }
 
   const paraPair = normalizePositivePair(scope.startParagraph, scope.endParagraph);
   if (paraPair.start !== undefined) out.startParagraph = paraPair.start;
@@ -198,7 +209,10 @@ export function normalizeDocScope(scope: PromptAttachmentDocScope): PromptAttach
 export function buildDocScopeKey(rawScope: PromptAttachmentDocScope): string {
   const scope = normalizeDocScope(rawScope);
   const parts: string[] = [scope.kind];
-  if (scope.pageRanges?.length) parts.push(`intervals=${scope.pageRanges.join(";")}`);
+  if (scope.pageRanges?.length === 1) {
+    const [start, end] = scope.pageRanges[0]!;
+    parts.push(end !== start ? `p=${start}-${end}` : `p=${start}`);
+  } else if (scope.pageRanges?.length) parts.push(`intervals=${scope.pageRanges.join(";")}`);
   else if (scope.pages?.length) {
     parts.push(`pages=${scope.pages.join(",")}`);
   } else if (scope.startPage !== undefined) {

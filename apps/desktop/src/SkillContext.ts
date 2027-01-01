@@ -2,6 +2,7 @@ import { extname } from "node:path";
 import type { ConfigStore } from "@veloom/config-store";
 import { isPluginCompatibleWithEngine, type PluginManifest, type SkillInfo } from "@veloom/shared";
 import { SKILL_SHARD_NAME } from "@veloom/shared/PersonalSkillShards.js";
+import { parseMultiSelectSetting } from "@veloom/shared/PluginMarketplaceTypes.js";
 import { readEditableText } from "@veloom/shared/ProjectFiles.js";
 import { parseReplicationCommand } from "@veloom/shared/Replication.js";
 import type { SessionGoalState } from "@veloom/shared/Types.js";
@@ -55,6 +56,7 @@ export async function loadSkillContext(
     allowCommands: boolean;
     allowExternalMcp?: boolean;
     allowLoom?: boolean;
+    hideSavePersonalSkill?: boolean;
     native?: boolean;
     hasReadSkillTool?: boolean;
     attachmentPaths?: readonly string[];
@@ -141,8 +143,17 @@ export async function loadSkillContext(
     if (cfg && typeof cfg.defaultProfile === "string" && cfg.defaultProfile.trim()) {
       summaryParts.push(`默认配置: ${cfg.defaultProfile.trim()}`);
     }
-    if (cfg && Array.isArray(cfg.selectedGroups) && cfg.selectedGroups.length > 0) {
-      summaryParts.push(`已选群组: ${cfg.selectedGroups.slice(0, 6).join(", ")}`);
+    if (cfg && cfg.selectedGroups !== undefined) {
+      const rawGroups =
+        typeof cfg.selectedGroups === "string"
+          ? parseMultiSelectSetting(cfg.selectedGroups)
+          : Array.isArray(cfg.selectedGroups)
+            ? parseMultiSelectSetting(JSON.stringify(cfg.selectedGroups))
+            : [];
+      if (rawGroups.length > 0) {
+        const formatted = rawGroups.slice(0, 6).map((g) => (g.label ? `${g.label} (${g.id})` : g.id));
+        summaryParts.push(`已选群组: ${formatted.join(", ")}`);
+      }
     }
     lines.push(
       `CLI · ${plugin.name} (${plugin.cli!.command}) · ${plugin.description}${summaryParts.length ? ` [${summaryParts.join("；")}]` : ""}`
@@ -156,7 +167,7 @@ export async function loadSkillContext(
         ? options.hasReadSkillTool
           ? "优先调用工作台 MCP 工具 veloom_read_skill 按名称读取下列已启用技能的总纲和目录，按需指定 shard 读取分片。"
           : "下列已启用技能可按所列路径读取规则。"
-        : options.scheduled || replication
+        : options.scheduled || replication || options.hideSavePersonalSkill
           ? "使用 veloom_read_skill 按名称读取总纲和目录，按需指定 shard 读取分片。"
           : "使用 veloom_read_skill 按名称读取总纲和目录，按需指定 shard 读取分片。当用户明确要求将当前做法整理保存为个人技能时，可调用 veloom_save_personal_skill 提交去敏草稿供用户审阅确认（切勿未经用户要求主动调用）。"
     );

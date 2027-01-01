@@ -125,6 +125,7 @@ interface WorkspaceToolsInput {
   dataDir?: string | null;
   canvasFile?: string;
   draftsDir: string;
+  defaultOfficeDraftMode?: "propose" | "apply";
   listMcpServers: () => Promise<McpServerConfig[] | { servers: McpServerConfig[]; managedComputerUse: true }>;
   cliPlugins?: PluginManifest[];
   permissionPolicy?: PermissionPolicy;
@@ -634,7 +635,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         documentScopes: input.documentScopes,
         dataDir: input.dataDir,
         draftsDir: input.draftsDir,
-        defaultOfficeDraftMode: task ? "apply" : "propose",
+        defaultOfficeDraftMode: input.defaultOfficeDraftMode ?? (task ? "apply" : "propose"),
         onDraftProposed: async () => {
           await input.onDraft();
         },
@@ -790,7 +791,13 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
 
   const getExposedTools = () => {
     const base = input.workflow?.manager.getPlanMode(input.workflow.sessionId)
-      ? exposedTools.filter((item) => item.name !== SESSION_SEND_MESSAGE_TOOL_NAME)
+      ? exposedTools.filter(
+          (item) =>
+            item.name !== SESSION_SEND_MESSAGE_TOOL_NAME &&
+            item.name !== LOAD_MCP_TOOLS_NAME &&
+            !mcpBridge.hasTool(item.name) &&
+            (isAgentWorkflowTool(item.name) || !isPlanModeBlockedMutation(item.name, item))
+        )
       : exposedTools;
     if (!builtinCatalog) return [...base];
     const visible = base.filter((item) => !builtinCatalog.isDeferred(item.name));

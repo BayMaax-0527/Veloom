@@ -626,10 +626,14 @@ export function sanitizeBlocksForPersistence(blocks: TimelineBlock[]): TimelineB
       // Never persist large/materialized inline base64 screenshots into SQLite blocks_json.
       if (block.localPath || (block.dataBase64 && block.dataBase64.length > 0)) {
         const { dataBase64: _dropBase64, ...rest } = block;
-        result.push(rest);
+        if (rest.localPath || rest.url) {
+          result.push(rest);
+        }
         continue;
       }
-      result.push(block);
+      if (block.url) {
+        result.push(block);
+      }
       continue;
     }
     if (block.type === "tool") {

@@ -21,7 +21,7 @@ import {
   LOOMI_SETTINGS_TOOL_NAME,
   type LoomiSettingsAction,
 } from "@veloom/shared/LoomTools.js";
-import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
+import { resolveTurnCostsByCurrency } from "./DirectUsageCounter.js";
 import { evaluatePrivacySignals } from "@veloom/shared/PrivacyRouting.js";
 import { hasInlineSurface, surfaceProgress } from "@veloom/shared/surface/SurfaceStream.js";
 import { checkTaskAccess } from "@veloom/shared/TaskAccess.js";
@@ -491,16 +491,29 @@ async function executeLoomiRound(
         pendingToolSearchCount = 0;
         pendingNativeSearchCount = 0;
         try {
-          const hasUpstreamCost =
-            typeof u.cost?.amount === "number" && Number.isFinite(u.cost.amount) && u.cost.amount > 0;
-          const estUsd =
-            !hasUpstreamCost && (u.inputTokens ?? 0) + (u.outputTokens ?? 0) > 0
-              ? estimateModelCostUsd(modelId, {
-                  inputTokens: u.inputTokens ?? 0,
-                  outputTokens: u.outputTokens ?? 0,
-                  cachedTokens: u.cachedTokens ?? 0,
-                })
-              : null;
+          const rawCosts: Record<string, number> = {};
+          const currency = u.cost?.currency?.toUpperCase();
+          if (
+            u.cost &&
+            currency &&
+            /^[A-Z]{3}$/.test(currency) &&
+            Number.isFinite(u.cost.amount) &&
+            u.cost.amount > 0
+          ) {
+            rawCosts[currency] = u.cost.amount;
+          }
+          const { costsByCurrency, costEstimated } = resolveTurnCostsByCurrency({
+            modelId,
+            protocol: profile.protocol,
+            baseUrl: profile.baseUrl,
+            inputTokens: u.inputTokens ?? 0,
+            outputTokens: u.outputTokens ?? 0,
+            thoughtTokens: u.thoughtTokens ?? 0,
+            cachedTokens: u.cachedTokens ?? 0,
+            searchCount: roundSearchCount,
+            costsByCurrency: rawCosts,
+            searchCostAmount: u.searchCostAmount,
+          });
           rt.db.recordUsageEvent({
             ...usage,
             modelId,
@@ -512,9 +525,8 @@ async function executeLoomiRound(
             totalTokens: u.totalTokens ?? u.used,
             contextUsed: u.used,
             contextSize: u.size,
-            costAmount: hasUpstreamCost ? u.cost?.amount : estUsd && estUsd > 0 ? estUsd : undefined,
-            costCurrency: hasUpstreamCost ? u.cost?.currency : estUsd && estUsd > 0 ? "USD" : undefined,
-            costEstimated: !hasUpstreamCost && Boolean(estUsd && estUsd > 0),
+            costsByCurrency,
+            costEstimated,
             actorKind: "loomi",
             searchCount: roundSearchCount,
             durationMs,

@@ -148,14 +148,13 @@ function AppChatComposerSeat({
     pushFloatingToast(next ? tr("composer.privacyToastOn") : tr("composer.privacyToastOff"));
   }, [sessionPrivacyLocked, turnPrivacyProtected, tr]);
 
+  const canToggleTeam = !inline && activeSessionId && agentCollab && currentProviderId.startsWith("api:");
   const handleToggleTeamMode = useCallback(() => {
     if (!activeSessionId || !agentCollab) return;
     const nextEnabled = !teamMode;
     void agentCollab.setTeamMode(activeSessionId, nextEnabled).then((res) => {
-      if (!res.ok) {
-        pushFloatingToast(res.error || tr("ac.team.toggleFailedToast"), { tone: "error" });
-        return;
-      }
+      if (!res.ok)
+        return void pushFloatingToast(res.error || tr("ac.team.toggleFailedToast"), { tone: "error" });
       pushFloatingToast(tr(nextEnabled ? "ac.team.enabledToast" : "ac.team.disabledToast"));
     });
   }, [activeSessionId, agentCollab, teamMode, tr]);
@@ -260,6 +259,8 @@ function AppChatComposerSeat({
           });
         return;
       }
+      if (attachments.length === 0 && /^\/compact$/i.test(trimmed))
+        return pushFloatingToast(tr("ah.chat.nothingToCompact"));
       if (attachments.length === 0 && parseControlSlashCommand(trimmed) && app.handleControlSlashCommand) {
         if (!activeSessionId) {
           void Promise.resolve(app.handleControlSlashCommand(trimmed)).catch((err) => {
@@ -595,7 +596,7 @@ function AppChatComposerSeat({
               : undefined
           }
           teamMode={!inline && teamMode}
-          onToggleTeamMode={!inline && activeSessionId && agentCollab ? handleToggleTeamMode : undefined}
+          onToggleTeamMode={canToggleTeam ? handleToggleTeamMode : undefined}
           privacyProtected={privacyModeEnabled && turnPrivacyProtected}
           onTogglePrivacyProtected={privacyModeEnabled ? handleTogglePrivacyProtected : undefined}
           minimizedQuestion={!inline && isQuestionMinimized}
@@ -615,15 +616,8 @@ export function renderAppComposer(
   quickMode?: "bar" | "panel",
   quickSlots?: QuickComposerSlots
 ): React.ReactNode {
-  return (
-    <AppChatComposerSeat
-      app={app}
-      inline={inline}
-      hero={hero}
-      quickMode={quickMode}
-      quickSlots={quickSlots}
-    />
-  );
+  const props = { app, inline, hero, quickMode, quickSlots };
+  return <AppChatComposerSeat {...props} />;
 }
 
 export function renderAppTimeline(app: AppState, inline = false): React.ReactNode {

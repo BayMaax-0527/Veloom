@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, realpathSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, posix as posixPath, resolve, win32 as win32Path } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { renameSyncWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
 import { veloomLogger } from "./VeloomLogger.js";
 
 export function verifyDatabaseIntegrity(db: DatabaseSync): { ok: boolean; detail: string } {
@@ -13,6 +14,49 @@ export function verifyDatabaseIntegrity(db: DatabaseSync): { ok: boolean; detail
   }
 }
 
+export interface StartupRecoveryNotice {
+  kind: "db_corrupted_quarantined";
+  dbPath: string;
+  quarantinedPath: string | null;
+  backupDir: string;
+  error: string;
+  occurredAt: string;
+}
+
+export function getStartupRecoveryNoticePath(dataDir: string): string {
+  return join(dataDir, "startup-recovery-notice.json");
+}
+
+export function writeStartupRecoveryNotice(dataDir: string, notice: StartupRecoveryNotice): string {
+  mkdirSync(dataDir, { recursive: true });
+  const target = getStartupRecoveryNoticePath(dataDir);
+  const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmp, JSON.stringify(notice, null, 2), { mode: 0o600 });
+  renameSyncWithWinRetry(tmp, target);
+  return target;
+}
+
+export function readStartupRecoveryNotice(dataDir: string): StartupRecoveryNotice | null {
+  const target = getStartupRecoveryNoticePath(dataDir);
+  if (!existsSync(target)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(target, "utf8")) as Partial<StartupRecoveryNotice>;
+    if (parsed && parsed.kind === "db_corrupted_quarantined" && typeof parsed.occurredAt === "string") {
+      return {
+        kind: "db_corrupted_quarantined",
+        dbPath: String(parsed.dbPath ?? ""),
+        quarantinedPath: typeof parsed.quarantinedPath === "string" ? parsed.quarantinedPath : null,
+        backupDir: String(parsed.backupDir ?? ""),
+        error: String(parsed.error ?? ""),
+        occurredAt: parsed.occurredAt,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 /** Moves a corrupted SQLite file (and its WAL/SHM sidecars) into backups/corrupted/ without permanent deletion. */
 export function quarantineCorruptedDatabase(dbPath: string): string | null {
   if (!dbPath || dbPath === ":memory:" || !existsSync(dbPath)) return null;
@@ -20,12 +64,12 @@ export function quarantineCorruptedDatabase(dbPath: string): string | null {
   mkdirSync(quarantineDir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const target = join(quarantineDir, `${basename(dbPath)}.${stamp}.corrupt`);
-  renameSync(dbPath, target);
+  renameSyncWithWinRetry(dbPath, target);
   for (const suffix of ["-wal", "-shm"]) {
     const sidecar = `${dbPath}${suffix}`;
     if (existsSync(sidecar)) {
       try {
-        renameSync(sidecar, `${target}${suffix}`);
+        renameSyncWithWinRetry(sidecar, `${target}${suffix}`);
       } catch {
         // ignore missing or locked sidecar
       }

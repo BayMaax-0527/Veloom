@@ -12,6 +12,7 @@ import {
   applyAcpMode,
   buildMcpServersForSession,
   clearPrePlanAcpMode,
+  filterAcpMcpServersForPolicy,
   getPrePlanAcpMode,
   isPermissiveAcpMode,
   probeProviderConfig,
@@ -27,6 +28,7 @@ export {
   applyAcpMode,
   buildMcpServersForSession,
   clearPrePlanAcpMode,
+  filterAcpMcpServersForPolicy,
   getPrePlanAcpMode,
   isPermissiveAcpMode,
   probeProviderConfig,
@@ -126,9 +128,10 @@ export async function ensureLiveSession(
 
   await resolveProjectPath(project.path, project.path);
   const extensionSignal = rt.extensionConnections.signal;
-  const configuredServers = (await rt.configStore.listMcpServersWithAuth(sess.providerId)).filter(
+  const allConfiguredServers = (await rt.configStore.listMcpServersWithAuth(sess.providerId)).filter(
     (s) => s.enabled
   );
+  const configuredServers = await filterAcpMcpServersForPolicy(rt, project.id, allConfiguredServers);
   extensionSignal.throwIfAborted();
   const mcpHeaderKey = nativeMcpHeaderKey(configuredServers);
   const currentLaunchFingerprint = await computeRuntimeProviderFingerprint(rt, sess.providerId);

@@ -203,7 +203,8 @@ export function createTextRuns(
     } else {
       tEl.setAttribute("xml:space", "preserve");
     }
-    tEl.appendChild(doc.createTextNode(line));
+    const cleanLine = line.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
+    tEl.appendChild(doc.createTextNode(cleanLine));
     run.appendChild(tEl);
     return run;
   });

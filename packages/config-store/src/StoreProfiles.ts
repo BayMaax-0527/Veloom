@@ -22,7 +22,7 @@ import {
 import { apiCredentialIssue } from "@veloom/shared/CoreTypes.js";
 import { isBlockedRuntimeEnvVarName } from "@veloom/shared/SecurityRules.js";
 import { writeStateJson } from "@veloom/shared/StateFiles.js";
-import { renameWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
+import { quarantineCorruptJsonFileOp, readJsonOrQuarantine } from "./StoreQuarantine.js";
 import {
   DEFAULT_MARKETPLACE_SOURCES,
   decryptRecord,
@@ -167,22 +167,7 @@ async function readRawAppPreferencesOp(
 export async function quarantineCorruptPreferencesOp(
   preferencesPath: string
 ): Promise<{ quarantined: boolean; backupPath: string | null }> {
-  let raw: string;
-  try {
-    raw = await readFile(preferencesPath, "utf8");
-  } catch (error) {
-    if (isEnoentError(error)) return { quarantined: false, backupPath: null };
-    throw error;
-  }
-  try {
-    JSON.parse(raw);
-    return { quarantined: false, backupPath: null };
-  } catch {
-    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const backupPath = `${preferencesPath}.corrupt-${stamp}`;
-    await renameWithWinRetry(preferencesPath, backupPath);
-    return { quarantined: true, backupPath };
-  }
+  return quarantineCorruptJsonFileOp(preferencesPath);
 }
 
 export async function getAppPreferencesOp(
@@ -485,9 +470,14 @@ export function decodeApiProfile(profile: ApiProviderProfile, codec?: SecretCode
 export async function readApiProfilesOp(
   apiProvidersPath: string,
   secretCodec: SecretCodec | undefined,
-  preserveSecrets = false
+  preserveSecrets = false,
+  throwOnCorrupt = false
 ): Promise<ApiProviderProfile[]> {
-  const parsed = await readJson<{ profiles?: ApiProviderProfile[] }>(apiProvidersPath);
+  const parsed = await readJsonOrQuarantine<{ profiles?: ApiProviderProfile[] }>(apiProvidersPath, {
+    quarantine: throwOnCorrupt,
+    throwOnCorrupt,
+    label: "API 服务配置",
+  });
   if (!Array.isArray(parsed?.profiles)) return [];
   const list = parsed.profiles
     .filter((p) => {
@@ -571,7 +561,7 @@ export function upsertApiProfileOp(
       models: input.models,
       headers: input.headers,
     });
-    const list = await readApiProfilesOp(apiProvidersPath, secretCodec, true);
+    const list = await readApiProfilesOp(apiProvidersPath, secretCodec, true, true);
     const rawId = typeof input.id === "string" ? input.id.trim() : "";
     const shouldAllocateUnique = Boolean(input.createNew) || !rawId;
     const baseId = rawId || input.name || `api-${randomUUID().slice(0, 6)}`;
@@ -659,7 +649,7 @@ export function deleteApiProfileOp(
   id: string
 ): Promise<ApiProviderProfile[]> {
   return serialize(async () => {
-    const list = await readApiProfilesOp(apiProvidersPath, secretCodec, true);
+    const list = await readApiProfilesOp(apiProvidersPath, secretCodec, true, true);
     await saveApiProfiles(
       apiProvidersPath,
       secretCodec,
@@ -677,7 +667,7 @@ export function toggleApiProfileOp(
   enabled: boolean
 ): Promise<ApiProviderProfile[]> {
   return serialize(async () => {
-    const list = await readApiProfilesOp(apiProvidersPath, secretCodec, true);
+    const list = await readApiProfilesOp(apiProvidersPath, secretCodec, true, true);
     const target = list.find((p) => p.id === id);
     if (target) {
       if (enabled) assertAllowedApiProfile(target);

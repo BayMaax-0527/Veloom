@@ -11,18 +11,18 @@ import {
   StreamableHTTPError,
 } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
+import type { McpServerConfig, McpTestResult } from "@veloom/shared";
 import {
   assertAllowedMcpServer,
   getBlockedClaudePolicyReason,
   isBlockedMcpServer,
 } from "@veloom/shared/BlockedProviders.js";
-import { sanitizeRuntimeEnvVars } from "@veloom/shared/SecurityRules.js";
 import {
   distinguishMcpInstances,
   resolvedMcpHttpMode,
   VELOOM_CHARTS_PLUGIN_ID,
 } from "@veloom/shared/PluginMarketplaceTypes.js";
-import type { McpServerConfig, McpTestResult } from "@veloom/shared";
+import { sanitizeRuntimeEnvVars } from "@veloom/shared/SecurityRules.js";
 import type { ApiToolDefinition, ApiToolExecResult } from "./ApiClient.js";
 
 export const MCP_CREDENTIALS_UNAVAILABLE_ERROR =
@@ -206,7 +206,7 @@ async function closeMcpClientAndTransport(
   // Terminate the POSIX process tree BEFORE closing stdio transport so grandchildren are not
   // reparented to PID 1 before descendant enumeration runs.
   if (typeof pid === "number" && pid > 0) {
-    terminateMcpProcessTree(pid);
+    await terminateMcpProcessTree(pid);
   }
   try {
     await client?.close();
@@ -820,10 +820,22 @@ function sendPosixSignalSafe(targetPid: number, sig: NodeJS.Signals): void {
   }
 }
 
-function terminateMcpProcessTree(pid: number): void {
+function isPosixPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code === "EPERM";
+  }
+}
+
+function terminateMcpProcessTree(pid: number): Promise<void> {
   if (process.platform === "win32") {
-    execFile("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true }, () => {});
-    return;
+    return new Promise((resolve) => {
+      execFile("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, timeout: 5000 }, () =>
+        resolve()
+      );
+    });
   }
   const killGroupAndList = (descendants: number[], sig: NodeJS.Signals) => {
     for (const childPid of descendants.slice().reverse()) {
@@ -835,12 +847,25 @@ function terminateMcpProcessTree(pid: number): void {
       sendPosixSignalSafe(pid, sig);
     }
   };
-  execFile("ps", ["-eo", "pid=,ppid="], { timeout: 1500, maxBuffer: 256 * 1024 }, (_err, stdout) => {
-    const descendants = stdout ? collectPosixDescendantPids(pid, stdout) : [];
-    killGroupAndList(descendants, "SIGTERM");
-    const timer = setTimeout(() => {
-      killGroupAndList(descendants, "SIGKILL");
-    }, 500);
-    timer.unref?.();
+  return new Promise((resolve) => {
+    execFile("ps", ["-eo", "pid=,ppid="], { timeout: 2500, maxBuffer: 4 * 1024 * 1024 }, (_err, stdout) => {
+      const descendants = stdout ? collectPosixDescendantPids(pid, stdout) : [];
+      const tracked = [pid, ...descendants];
+      killGroupAndList(descendants, "SIGTERM");
+      const deadline = Date.now() + 500;
+      const poll = () => {
+        if (!tracked.some(isPosixPidAlive)) {
+          resolve();
+          return;
+        }
+        if (Date.now() >= deadline) {
+          killGroupAndList(descendants, "SIGKILL");
+          resolve();
+          return;
+        }
+        setTimeout(poll, 50).unref?.();
+      };
+      poll();
+    });
   });
 }

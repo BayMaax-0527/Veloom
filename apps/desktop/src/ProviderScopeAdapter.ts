@@ -173,6 +173,20 @@ export function buildOpenCodeV2PermissionRules(input: {
         rules.push({ action, resource: `${cleanDataDir}/*`, effect: "deny" });
         rules.push({ action, resource: `${cleanDataDir}/**`, effect: "deny" });
       }
+      const cliRuntimeDir = normalizeGlobDir(join(cleanDataDir, "plugin-cli-runtime"));
+      if (cliRuntimeDir) {
+        rules.push({ action: "read", resource: cliRuntimeDir, effect: "allow" });
+        rules.push({ action: "read", resource: `${cliRuntimeDir}/*`, effect: "allow" });
+        rules.push({ action: "read", resource: `${cliRuntimeDir}/**`, effect: "allow" });
+        const dshCuaDir = normalizeGlobDir(join(cliRuntimeDir, "dsh-cua"));
+        if (dshCuaDir) {
+          for (const action of ["*", "read", "edit", "external_directory"]) {
+            rules.push({ action, resource: dshCuaDir, effect: "deny" });
+            rules.push({ action, resource: `${dshCuaDir}/*`, effect: "deny" });
+            rules.push({ action, resource: `${dshCuaDir}/**`, effect: "deny" });
+          }
+        }
+      }
       const nestedProject = isStrictNestedProjectPath(input.projectPath, input.dataDir);
       if (nestedProject) {
         for (const action of ["external_directory", "read", "edit"]) {
@@ -234,6 +248,20 @@ export function buildOpenCodeV1PermissionObject(input: {
       fileRuleMap[`${cleanDataDir}/**`] = "deny";
       editRuleMap[cleanDataDir] = "deny";
       editRuleMap[`${cleanDataDir}/**`] = "deny";
+      const cliRuntimeDir = normalizeGlobDir(join(cleanDataDir, "plugin-cli-runtime"));
+      if (cliRuntimeDir) {
+        fileRuleMap[cliRuntimeDir] = "allow";
+        fileRuleMap[`${cliRuntimeDir}/**`] = "allow";
+        const dshCuaDir = normalizeGlobDir(join(cliRuntimeDir, "dsh-cua"));
+        if (dshCuaDir) {
+          externalMap[dshCuaDir] = "deny";
+          externalMap[`${dshCuaDir}/**`] = "deny";
+          fileRuleMap[dshCuaDir] = "deny";
+          fileRuleMap[`${dshCuaDir}/**`] = "deny";
+          editRuleMap[dshCuaDir] = "deny";
+          editRuleMap[`${dshCuaDir}/**`] = "deny";
+        }
+      }
       const nestedProject = isStrictNestedProjectPath(input.projectPath, input.dataDir);
       if (nestedProject) {
         externalMap[nestedProject] = "allow";

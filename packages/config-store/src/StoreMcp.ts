@@ -29,7 +29,6 @@ import {
   maskRecord,
   mergeMcpSecrets,
   mergeSingleSecret,
-  readJson,
   sameRecord,
   sealGrant,
   unsealGrant,
@@ -40,6 +39,7 @@ import {
   type TokenVault,
   type VaultEntry,
 } from "./StoreHelpers.js";
+import { readJsonOrQuarantine } from "./StoreQuarantine.js";
 
 /** Host-only projection, never returned by the public configuration methods or IPC. */
 export type McpReadServer = McpServerConfig & {
@@ -57,8 +57,12 @@ export interface StoreMcpContext {
   listPlugins: (includeMcpSecrets?: boolean) => Promise<PluginManifest[]>;
 }
 
-export async function readMcpFile(mcpFilePath: string): Promise<PersistedMcpFile> {
-  const parsed = await readJson<PersistedMcpFile>(mcpFilePath);
+export async function readMcpFile(mcpFilePath: string, throwOnCorrupt = false): Promise<PersistedMcpFile> {
+  const parsed = await readJsonOrQuarantine<PersistedMcpFile>(mcpFilePath, {
+    quarantine: throwOnCorrupt,
+    throwOnCorrupt,
+    label: "MCP 服务配置",
+  });
   return { mcpServers: Object.assign(Object.create(null), parsed?.mcpServers ?? {}) };
 }
 
@@ -83,8 +87,12 @@ export async function writeMcpFile(
   await writeStateJson(mcpFilePath, { mcpServers: encryptedServers });
 }
 
-export async function readMcpTokens(mcpTokensPath: string): Promise<TokenVault> {
-  const parsed = await readJson<{ tokens?: TokenVault }>(mcpTokensPath);
+export async function readMcpTokens(mcpTokensPath: string, throwOnCorrupt = false): Promise<TokenVault> {
+  const parsed = await readJsonOrQuarantine<{ tokens?: TokenVault }>(mcpTokensPath, {
+    quarantine: throwOnCorrupt,
+    throwOnCorrupt,
+    label: "MCP 授权令牌",
+  });
   return Object.assign(Object.create(null), parsed?.tokens ?? {});
 }
 
@@ -142,7 +150,7 @@ export function getMcpAuthBindingOp(ctx: StoreMcpContext, id: string): Promise<M
   return ctx.serialize(async () => {
     const { url, resourceHeaders, oauthClientId, oauthClientSecret, oauthScopes, oauthCallbackPort } =
       await findMcpAuthTarget(ctx, id, true);
-    const tokens = await readMcpTokens(ctx.mcpTokensPath);
+    const tokens = await readMcpTokens(ctx.mcpTokensPath, true);
     const saved = tokens[id];
     const binding = { url, generation: randomUUID() };
     if (typeof saved === "string") tokens[id] = { ...binding, legacyToken: saved };
@@ -167,7 +175,7 @@ export function setMcpOAuthGrantOp(
 ): Promise<void> {
   return ctx.serialize(async () => {
     const { url, resourceHeaders, oauthClientId } = await findMcpAuthTarget(ctx, id, true);
-    const tokens = await readMcpTokens(ctx.mcpTokensPath);
+    const tokens = await readMcpTokens(ctx.mcpTokensPath, true);
     const current = tokens[id];
     if (
       !current ||
@@ -553,7 +561,7 @@ export function writeMcpServerOp(
   insertOnly: boolean
 ): Promise<McpServerConfig[]> {
   return ctx.serialize(async () => {
-    const file = await readMcpFile(ctx.mcpFilePath);
+    const file = await readMcpFile(ctx.mcpFilePath, true);
     const key = server.id.trim() || server.name.trim();
     if (!key || ["__proto__", "prototype", "constructor"].includes(key))
       throw new Error("MCP Server 名称无效");
@@ -670,7 +678,7 @@ export function writeMcpServerOp(
 
 export function deleteMcpServerOp(ctx: StoreMcpContext, id: string): Promise<McpServerConfig[]> {
   return ctx.serialize(async () => {
-    const file = await readMcpFile(ctx.mcpFilePath);
+    const file = await readMcpFile(ctx.mcpFilePath, true);
     if (!Object.hasOwn(file.mcpServers, id)) return readRegisteredMcpServersOp(ctx, "public");
     await invalidateMcpGrants(ctx.mcpTokensPath, [id]);
     delete file.mcpServers[id];
@@ -685,7 +693,7 @@ export function toggleMcpServerOp(
   enabled: boolean
 ): Promise<McpServerConfig[]> {
   return ctx.serialize(async () => {
-    const file = await readMcpFile(ctx.mcpFilePath);
+    const file = await readMcpFile(ctx.mcpFilePath, true);
     if (file.mcpServers[id]) {
       if (enabled) assertAllowedMcpServer({ id, ...file.mcpServers[id] });
       if (file.mcpServers[id].enabled !== false && !enabled)

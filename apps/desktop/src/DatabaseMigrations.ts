@@ -290,6 +290,20 @@ export const DESKTOP_MIGRATIONS: readonly DesktopMigrationStep[] = [
       }
     },
   },
+  {
+    version: 12,
+    name: "auxiliary_tables_created_at_indexes",
+    checksumSource:
+      "idx_turn_checkpoints_created+idx_turn_effect_receipts_created+idx_egress_ledger_created+idx_artifact_lineage_created",
+    up: (db) => {
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_turn_checkpoints_created ON turn_checkpoints(created_at);
+        CREATE INDEX IF NOT EXISTS idx_turn_effect_receipts_created ON turn_effect_receipts(created_at);
+        CREATE INDEX IF NOT EXISTS idx_egress_ledger_created ON egress_ledger(created_at);
+        CREATE INDEX IF NOT EXISTS idx_artifact_lineage_created ON artifact_lineage(created_at);
+      `);
+    },
+  },
 ];
 
 export function computeMigrationChecksum(source: string): string {
@@ -359,9 +373,11 @@ export async function pruneMigrationBackups(backupDir: string, maxBackups = 5): 
     await moveToSystemTrash(mainFile).catch((error) => {
       veloomLogger.warn("db-migration", "清理过期迁移备份失败", { path: mainFile, error });
     });
-    const walFile = `${mainFile}-wal`;
-    if (existsSync(walFile)) {
-      await moveToSystemTrash(walFile).catch(() => {});
+    for (const suffix of ["-wal", "-shm"]) {
+      const sidecar = `${mainFile}${suffix}`;
+      if (existsSync(sidecar)) {
+        await moveToSystemTrash(sidecar).catch(() => {});
+      }
     }
     trashed += 1;
   }
