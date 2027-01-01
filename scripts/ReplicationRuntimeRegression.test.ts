@@ -47,7 +47,7 @@ hook.deregister();
 
 async function fixture(t: TestContext, python?: string) {
   const home = await realpath(await mkdtemp(join(tmpdir(), "VeloomReplication")));
-  t.after(() => moveToSystemTrash(home));
+  t.after(() => moveToSystemTrash(home).catch(() => {}));
   const project = { id: "monthly", name: "Operations", path: join(home, "project") };
   const dataDir = join(home, "data");
   await mkdir(project.path);

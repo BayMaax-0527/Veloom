@@ -17,7 +17,7 @@ import { movedAttachment } from "../packages/ui/src/app/ProjectPathChanges.js";
 
 test("draft file follows app saves and rename, rejects missing and externally replaced names", async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "veloom-draft-")));
-  t.after(() => moveToSystemTrash(root));
+  t.after(() => moveToSystemTrash(root).catch(() => {}));
   const from = join(root, "报价.md");
   await writeFile(from, "初稿");
   const initial = {

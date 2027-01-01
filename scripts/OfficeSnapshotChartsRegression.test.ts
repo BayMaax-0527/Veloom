@@ -156,7 +156,7 @@ async function fixture(root: string, formula: string, cache: number[]) {
 
 test("native Excel display uses physical geometry, cached formulas, hidden rows and true range crop", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "WorkbookSnapshot"));
-  t.after(() => moveToSystemTrash(root));
+  t.after(() => moveToSystemTrash(root).catch(() => {}));
   const { file, buffer } = await fixture(root, "Weekly", []);
   const out = await snapshotSheet(file, { dpi: 144, range: "'Q''4'!A1:E3" });
   const page = out.pages[0];
@@ -185,7 +185,7 @@ test("native Excel display uses physical geometry, cached formulas, hidden rows 
 });
 test("chart selection resolves source cells including defined names but never extends an old reference", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "WorkbookChart"));
-  t.after(() => moveToSystemTrash(root));
+  t.after(() => moveToSystemTrash(root).catch(() => {}));
   const formula = "'Source Data'!$B$2:$B$4";
   const { file, buffer } = await fixture(root, formula, [99, 80, 60, 107]);
   for (const selector of ["1", "Quarterly", "Output & hours"]) {
@@ -206,7 +206,7 @@ test("chart selection resolves source cells including defined names but never ex
 });
 test("structured table references follow data rows on the source sheet, excluding the total", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "WorkbookTable"));
-  t.after(() => moveToSystemTrash(root));
+  t.after(() => moveToSystemTrash(root).catch(() => {}));
   const { file } = await fixture(root, "Actuals[Count]", [20]);
   const { pages } = await snapshotSheet(file, { dpi: 96, sheet: "2", chart: "1" });
   const projected = positions(pages[0].html);
@@ -231,7 +231,7 @@ test("Excel scaling commas after decimals apply to chart labels, excluding escap
 
 test("Excel cells honor scaled units and text sections including hidden and quoted text", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "WorkbookFormats"));
-  t.after(() => moveToSystemTrash(root));
+  t.after(() => moveToSystemTrash(root).catch(() => {}));
   const file = join(root, "units.xlsx");
   const book = new ExcelJS.Workbook();
   const sheet = book.addWorksheet("Units");
@@ -264,7 +264,7 @@ test("Excel cells honor scaled units and text sections including hidden and quot
 
 test("Excel chart names prefer the owner or explicitly quoted sheet scope over a workbook name", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "WorkbookScope"));
-  t.after(() => moveToSystemTrash(root));
+  t.after(() => moveToSystemTrash(root).catch(() => {}));
   for (const formula of ["Revenue", "'Q''4'!revenue", "'Source Data'!Revenue"]) {
     const { file } = await fixture(root, formula, [30, 40, 50]);
     const { pages } = await snapshotSheet(file, { dpi: 96, chart: "1" });

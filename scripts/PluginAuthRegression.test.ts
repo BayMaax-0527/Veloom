@@ -47,7 +47,7 @@ const login: PluginAuthWindowOpenInput = {
 
 async function config(t: TestContext, refresh?: (grant: McpOAuthGrant) => Promise<McpOAuthGrant>) {
   const dir = await mkdtemp(join(tmpdir(), "veloom-oauth-test-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.after(() => rm(dir, { recursive: true, force: true }).catch(() => {}));
   return { dir, store: new ConfigStore(dir, join(dir, "builtin"), codec, refresh) };
 }
 
@@ -456,7 +456,7 @@ test("Electron's embedded consent page uses its own temporary session and comple
   skip: process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY,
 }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "veloom-oauth-window-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.after(() => rm(dir, { recursive: true, force: true }).catch(() => {}));
   const worker = join(dir, "oauth-window.cjs");
   await build({
     entryPoints: [fileURLToPath(new URL("./fixtures/PluginAuthWindow.ts", import.meta.url))],

@@ -272,7 +272,7 @@ test("connector searches do not stop at page four or read only six pages; origin
 
 test("ICS queries sort all sources before limiting and expanding the future preserves requested history", async (t) => {
   const root = await mkdtemp(join(await realpath(tmpdir()), "VeloomCalendar"));
-  t.after(() => moveToSystemTrash(root));
+  t.after(() => moveToSystemTrash(root).catch(() => {}));
   const stamp = (days: number) =>
     new Date(Date.now() + days * 86400000)
       .toISOString()

@@ -23,7 +23,7 @@ import type { PromptAttachment } from "../packages/shared/src/Types.js";
 
 async function workspace(t: TestContext) {
   const projectRoot = await realpath(await mkdtemp(join(tmpdir(), "veloom-coverage-")));
-  t.after(() => moveToSystemTrash(projectRoot));
+  t.after(() => moveToSystemTrash(projectRoot).catch(() => {}));
   return {
     projectRoot,
     authorizedLocalPaths: new Set<string>(),

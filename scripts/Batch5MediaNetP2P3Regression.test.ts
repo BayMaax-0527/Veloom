@@ -76,7 +76,7 @@ const writeSpeechManifest = (manifestPath: string, patch: Record<string, unknown
 
 test("R1-P2-08 & R2-P2-13: Speech cloud chunking, isolated file worker via pcm16FilePath, isTierReady runtimeVersion, and AbortSignal", async (t) => {
   const workDir = await mkdtemp(join(tmpdir(), "veloom-b5-speech-"));
-  t.after(() => rm(workDir, { recursive: true, force: true }));
+  t.after(() => rm(workDir, { recursive: true, force: true }).catch(() => {}));
 
   // 1. Cloud chunking splits long audio below OpenAI (<= 15 MB) & Gemini (<= 20 MB inlineData) limits
   assert.ok(SpeechAudio.OPENAI_CLOUD_CHUNK_MAX_SEC <= 480 && SpeechAudio.GEMINI_CLOUD_CHUNK_MAX_SEC <= 360);
@@ -253,7 +253,7 @@ test("R1-P2-08 & R2-P2-13: Speech cloud chunking, isolated file worker via pcm16
 
 test("R1-P2-09, R4-P3-03 & R4-P3-04: BrowserBridge same-session concurrent requestHuman, post-control download grace, tab binding, dead export pruning, and inbox collision", async (t) => {
   const projDir = await mkdtemp(join(tmpdir(), "veloom-b5-browser-"));
-  t.after(() => rm(projDir, { recursive: true, force: true }));
+  t.after(() => rm(projDir, { recursive: true, force: true }).catch(() => {}));
 
   // R4-P3-03: Dead exports removed from BrowserBridgeTools
   const exportsMap = BrowserBridgeTools as Record<string, unknown>;
@@ -367,7 +367,7 @@ test("R1-P2-10, R3-P2-05, R3-P3-02 & R4-P2-08: Portable Python serialization, at
   skip: process.platform === "win32",
 }, async (t) => {
   const workDir = await mkdtemp(join(tmpdir(), "veloom-b5-py-"));
-  t.after(() => rm(workDir, { recursive: true, force: true }));
+  t.after(() => rm(workDir, { recursive: true, force: true }).catch(() => {}));
 
   // R4-P2-08: Surrogate-safe UTF-16 slicing preserves emoji 📊✅ and CJK Ext-B 𠮷𠀀
   const emojiStr = "A📊✅𠮷𠀀Z";
@@ -599,7 +599,7 @@ test("R3-P2-05: ManagedConnectorCli enforces --ignore-scripts, pins @deepseek-ai
 
 test("R3-P2-06 & R2-P2-12: SafeArchiveExtract rejects tar/zip bombs pre-extraction & commits atomically; SpeechInstaller stages runtime upgrades atomically", async (t) => {
   const workDir = await mkdtemp(join(tmpdir(), "veloom-b5-archive-"));
-  t.after(() => rm(workDir, { recursive: true, force: true }));
+  t.after(() => rm(workDir, { recursive: true, force: true }).catch(() => {}));
 
   assert.equal(
     SafeArchive.parseTarVerboseDeclaredBytes(
@@ -819,7 +819,7 @@ test("R1-P3-04 & R2-P2-11: PluginAuthWindow timing-safe state & destroyed-parent
   skip: process.platform === "win32",
 }, async (t) => {
   const workDir = await mkdtemp(join(tmpdir(), "veloom-b5-auth-"));
-  t.after(() => rm(workDir, { recursive: true, force: true }));
+  t.after(() => rm(workDir, { recursive: true, force: true }).catch(() => {}));
   let destroyed = false;
   let focusListeners = 0;
   const fakeParent = {
@@ -921,7 +921,7 @@ test("R1-P3-04 & R2-P2-11: PluginAuthWindow timing-safe state & destroyed-parent
 
 test("R2-P3-02: PluginIconCache cleans failed .tmp without trashing, and LoomiExecution guards files.release() immediately after prepareFiles", async (t) => {
   const workDir = await mkdtemp(join(tmpdir(), "veloom-b5-p3-"));
-  t.after(() => rm(workDir, { recursive: true, force: true }));
+  t.after(() => rm(workDir, { recursive: true, force: true }).catch(() => {}));
   const iconSrc = await readFile("apps/desktop/src/PluginIconCache.ts", "utf8");
   assert.ok(
     iconSrc.includes("await rm(tmpPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp")

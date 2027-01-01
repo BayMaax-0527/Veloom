@@ -46,7 +46,7 @@ const draft = {
 
 async function fixture(t: TestContext) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "VeloomSkillTools")));
-  t.after(() => moveToSystemTrash(root));
+  t.after(() => moveToSystemTrash(root).catch(() => {}));
   const path = join(root, "SKILL.md");
   const shadow = join(root, "Project.md");
   await writeFile(path, "RULES: monthly report");

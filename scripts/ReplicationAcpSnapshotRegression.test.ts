@@ -139,7 +139,7 @@ for (const loomi of [false, true])
       " routes questions, goal CAS and ordered PNG batches to the bound session",
     async (t) => {
       const root = await realpath(await mkdtemp(join(tmpdir(), "VeloomSnapshot")));
-      t.after(() => moveToSystemTrash(root));
+      t.after(() => moveToSystemTrash(root).catch(() => {}));
       const path = join(root, "Project");
       const scratch = join(root, "Scratch");
       const external = join(root, "Reference.xlsm");
