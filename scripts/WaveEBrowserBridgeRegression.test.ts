@@ -266,6 +266,7 @@ test("Wave E: BrowserBridge enforces partition isolation, tiered approvals, huma
       },
       emitState: (s) => states.push(s.phase),
       onDownloadSaved: (_abs, rel) => savedDownloads.push(rel),
+      lookupImpl: async () => [{ address: "93.184.216.34" }],
     });
 
     // Reject non-browser partition (never attach to main window or veloom-app sandbox)

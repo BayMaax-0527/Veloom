@@ -12,11 +12,26 @@ import { PluginGroupPicker } from "./PluginGroupPicker.js";
 import { EventInspector } from "./RightAgentRichInspector.js";
 
 let restoreClient: (() => void) | undefined;
+let restorePlatform: (() => void) | undefined;
+
+function mockNavigatorPlatform(platform: string) {
+  const original = Object.getOwnPropertyDescriptor(window.navigator, "platform");
+  Object.defineProperty(window.navigator, "platform", { value: platform, configurable: true });
+  restorePlatform = () => {
+    if (original) {
+      Object.defineProperty(window.navigator, "platform", original);
+    } else {
+      Reflect.deleteProperty(window.navigator, "platform");
+    }
+  };
+}
 
 afterEach(() => {
   cleanup();
   restoreClient?.();
   restoreClient = undefined;
+  restorePlatform?.();
+  restorePlatform = undefined;
 });
 
 function makeStubAgent(): AgentController {
@@ -117,6 +132,7 @@ describe("Phase 3 Connector UI (B2-01, B2-03, B2-04)", () => {
   });
 
   it("loads grouped macOS calendars, binds calendarIdentifier, and surfaces permission guidance", async () => {
+    mockNavigatorPlatform("MacIntel");
     const upsertCalendarFeed = vi.fn(
       async (input) =>
         ({
@@ -297,6 +313,7 @@ describe("Phase 3 Connector UI (B2-01, B2-03, B2-04)", () => {
   });
 
   it("exposes calendar permission shortcut, remote search & duplicate feedback in PluginGroupPicker, and all-day endIsExclusive in .ics export", async () => {
+    mockNavigatorPlatform("MacIntel");
     const openPermissionSettings = vi.fn(async () => ({ ok: true }));
     const exportCalendarIcs = vi.fn(async () => ({
       ok: true,
