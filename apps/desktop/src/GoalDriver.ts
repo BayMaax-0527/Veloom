@@ -665,14 +665,42 @@ export class GoalDriver {
       ...this.pendingQueuedRounds.keys(),
       ...this.armedSessions,
       ...this.cache.keys(),
+      ...this.suspended.keys(),
+      ...this.inputs.keys(),
     ]);
     for (const sessionId of affectedSessions) this.cancelPendingRound(sessionId, { replayNotices: false });
+    const retiredRuns: Array<[string, string]> = [];
+    const seenPairs = new Set<string>();
+    const collectRun = (sessionId: string, runId: string) => {
+      const key = `${sessionId}::${runId}`;
+      if (seenPairs.has(key)) return;
+      seenPairs.add(key);
+      retiredRuns.push([sessionId, runId]);
+    };
+    for (const [sessionId, goal] of this.cache) {
+      if (goal?.replication) collectRun(sessionId, goal.id);
+    }
+    for (const [sessionId, list] of this.suspended) {
+      for (const goal of list) {
+        if (goal.replication) collectRun(sessionId, goal.id);
+      }
+    }
+    for (const [sessionId, map] of this.inputs) {
+      for (const runId of map.keys()) collectRun(sessionId, runId);
+    }
     this.armedSessions.clear();
     this.armedSince.clear();
     this.cache.clear();
     this.suspended.clear();
     this.inputs.clear();
     this.cancelledRoundItemIds.clear();
+    for (const [sessionId, runId] of retiredRuns) {
+      try {
+        this.opts.onGoalRetired?.(sessionId, runId);
+      } catch {
+        // ignore retirement hook errors during global dispose
+      }
+    }
     for (const sessionId of affectedSessions) {
       this.emit(sessionId, null);
     }

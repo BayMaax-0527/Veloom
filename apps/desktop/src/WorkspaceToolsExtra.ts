@@ -11,6 +11,11 @@ import {
   pinPublicWebRoute,
   publicWebHostname,
 } from "./PublicWebDns.js";
+import {
+  assertAllowedPublicWebPort,
+  isAllowedWebFetchContentType,
+  readBoundedNodeHttpResponse,
+} from "./PublicWebHttpStream.js";
 
 export { isPrivateOrReservedIp };
 
@@ -404,7 +409,8 @@ export async function resolveSafePublicHttpTarget(
   rawUrl: string,
   lookupImpl: LookupAddressesFn = defaultLookup,
   allowProxyDnsFallback = false,
-  pinnedReaderSignal?: AbortSignal
+  pinnedReaderSignal?: AbortSignal,
+  dnsOverride?: Parameters<typeof pinPublicWebRoute>[3]
 ): Promise<{ url: URL } & Partial<PublicWebRoute>> {
   let parsed: URL;
   try {
@@ -418,6 +424,7 @@ export async function resolveSafePublicHttpTarget(
   if (parsed.username || parsed.password) {
     throw new Error("拒绝包含内嵌凭据的 URL");
   }
+  assertAllowedPublicWebPort(parsed.port);
   const host = parsed.hostname.trim().toLowerCase().replace(/\.$/, "");
   const strippedHost = host.replace(/^\[|\]$/g, "");
   if (!strippedHost) {
@@ -452,9 +459,8 @@ export async function resolveSafePublicHttpTarget(
     if (allowProxyDnsFallback) return { url: parsed };
     throw new Error(`域名未解析出有效地址：${host}`);
   }
-  const verification =
-    !allowProxyDnsFallback && lookupImpl === defaultLookup ? pinnedReaderSignal : undefined;
-  return { url: parsed, ...(await pinPublicWebRoute(parsed, resolved, verification)) };
+  const verification = lookupImpl === defaultLookup || Boolean(dnsOverride) ? pinnedReaderSignal : undefined;
+  return { url: parsed, ...(await pinPublicWebRoute(parsed, resolved, verification, dnsOverride)) };
 }
 
 export async function assertSafePublicHttpUrl(
@@ -469,7 +475,8 @@ async function pinnedDirectHttpGet(
   route: PublicWebRoute,
   headers: Record<string, string>,
   signal: AbortSignal,
-  maxBytes: number
+  maxBytes: number,
+  onHeaders?: (status: number, headers: Headers) => void
 ): Promise<{ status: number; headers: Headers; bodyText: string }> {
   return new Promise((resolve, reject) => {
     const isHttps = targetUrl.protocol === "https:";
@@ -483,40 +490,7 @@ async function pinnedDirectHttpGet(
         signal,
       },
       (res) => {
-        const status = res.statusCode ?? 0;
-        const respHeaders = new Headers();
-        for (const [k, v] of Object.entries(res.headers)) {
-          if (Array.isArray(v)) respHeaders.set(k, v.join(", "));
-          else if (typeof v === "string") respHeaders.set(k, v);
-        }
-        if (status >= 300 && status < 400) {
-          res.resume();
-          resolve({ status, headers: respHeaders, bodyText: "" });
-          return;
-        }
-        const effectiveCap = status >= 400 ? Math.min(maxBytes, 16_384) : maxBytes;
-        const chunks: Buffer[] = [];
-        let total = 0;
-        res.on("data", (chunk: Buffer | Uint8Array) => {
-          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-          if (total + buf.byteLength > effectiveCap) {
-            const slice = buf.subarray(0, Math.max(0, effectiveCap - total));
-            if (slice.byteLength > 0) chunks.push(slice);
-            total = effectiveCap;
-            res.destroy();
-            resolve({ status, headers: respHeaders, bodyText: Buffer.concat(chunks).toString("utf8") });
-            return;
-          }
-          chunks.push(buf);
-          total += buf.byteLength;
-        });
-        res.on("end", () => {
-          resolve({ status, headers: respHeaders, bodyText: Buffer.concat(chunks).toString("utf8") });
-        });
-        res.on("error", (err) => {
-          if (total >= effectiveCap) return;
-          reject(err);
-        });
+        readBoundedNodeHttpResponse(res, maxBytes, onHeaders).then(resolve, reject);
       }
     );
     req.on("error", reject);
@@ -589,6 +563,7 @@ export async function fetchPublicWebPage(params: {
   maxChars?: number;
   fetchImpl?: typeof fetch;
   lookupImpl?: LookupAddressesFn;
+  dnsOverride?: Parameters<typeof pinPublicWebRoute>[3];
   pinResolvedIp?: boolean;
   allowRedirects?: boolean;
   verifyProxyDns?: boolean;
@@ -610,6 +585,10 @@ export async function fetchPublicWebPage(params: {
     "User-Agent": "Veloom/1.0 (Local Workspace Reader)",
     Accept: "text/html,text/plain,application/json,application/xml;q=0.9,*/*;q=0.1",
   };
+  const pinnedReqHeaders = {
+    ...reqHeaders,
+    "Accept-Encoding": "gzip, deflate, br",
+  };
 
   const timeoutController = new AbortController();
   const timer = setTimeout(
@@ -629,12 +608,12 @@ export async function fetchPublicWebPage(params: {
       return false;
     };
     const resolveTarget = (url: string, hopProxy: boolean) => {
-      const hopPinned = Boolean(params.pinResolvedIp && !hopProxy);
       return resolveSafePublicHttpTarget(
         url,
         params.lookupImpl,
         hopProxy,
-        hopPinned && params.verifyProxyDns ? combinedSignal : undefined
+        params.verifyProxyDns !== false ? combinedSignal : undefined,
+        params.dnsOverride
       );
     };
     let hopProxyActive = await resolveHopProxy(params.url);
@@ -654,9 +633,19 @@ export async function fetchPublicWebPage(params: {
         const pinnedRes = await pinnedDirectHttpGet(
           target.url,
           { pinnedAddress: target.pinnedAddress, localAddress: target.localAddress },
-          reqHeaders,
+          pinnedReqHeaders,
           combinedSignal,
-          WEB_FETCH_MAX_BYTES
+          WEB_FETCH_MAX_BYTES,
+          (resStatus, hdrs) => {
+            if (resStatus >= 200 && resStatus < 300) {
+              const checked = isAllowedWebFetchContentType(hdrs.get("content-type"));
+              if (!checked.ok) {
+                throw new Error(
+                  `不支持的网页内容类型：${checked.mime}（仅支持网页 HTML / 纯文本 / JSON / XML）`
+                );
+              }
+            }
+          }
         );
         status = pinnedRes.status;
         respHeaders = pinnedRes.headers;
@@ -693,10 +682,10 @@ export async function fetchPublicWebPage(params: {
         continue;
       }
       if (res.ok) {
-        const ct = (res.headers.get("content-type") || "text/plain").split(";")[0].trim().toLowerCase();
-        if (!/^(text\/|application\/(json|xml|xhtml\+xml|javascript|ld\+json|rss\+xml|atom\+xml))/.test(ct)) {
+        const checked = isAllowedWebFetchContentType(res.headers.get("content-type"));
+        if (!checked.ok) {
           await res.body?.cancel?.().catch(() => {});
-          throw new Error(`不支持的网页内容类型：${ct}（仅支持网页 HTML / 纯文本 / JSON / XML）`);
+          throw new Error(`不支持的网页内容类型：${checked.mime}（仅支持网页 HTML / 纯文本 / JSON / XML）`);
         }
         rawText = await readBoundedResponseText(res, WEB_FETCH_MAX_BYTES);
       } else {
@@ -710,12 +699,11 @@ export async function fetchPublicWebPage(params: {
       throw new Error(`网页请求失败 (HTTP ${status})`);
     }
 
-    const contentType = (respHeaders.get("content-type") || "text/plain").split(";")[0].trim().toLowerCase();
-    if (
-      !/^(text\/|application\/(json|xml|xhtml\+xml|javascript|ld\+json|rss\+xml|atom\+xml))/.test(contentType)
-    ) {
-      throw new Error(`不支持的网页内容类型：${contentType}（仅支持网页 HTML / 纯文本 / JSON / XML）`);
+    const checkedFinal = isAllowedWebFetchContentType(respHeaders.get("content-type"));
+    if (!checkedFinal.ok) {
+      throw new Error(`不支持的网页内容类型：${checkedFinal.mime}（仅支持网页 HTML / 纯文本 / JSON / XML）`);
     }
+    const contentType = checkedFinal.mime;
 
     let title = "";
     let readable = rawText.trim();

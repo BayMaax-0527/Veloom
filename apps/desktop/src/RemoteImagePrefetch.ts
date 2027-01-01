@@ -175,12 +175,11 @@ export async function fetchPublicImageDataUrl(params: {
     };
     const resolveHopTarget = async (href: string) => {
       const hopProxyActive = await resolveHopProxy(href);
-      const usePinned = Boolean(params.pinResolvedIp && !hopProxyActive);
       const target = await resolveSafePublicHttpTarget(
         href,
         params.lookupImpl,
         hopProxyActive,
-        usePinned ? combinedSignal : undefined
+        combinedSignal
       );
       return { target, hopProxyActive };
     };

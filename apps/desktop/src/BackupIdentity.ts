@@ -42,7 +42,8 @@ function copyId(scope: string, table: string, id: unknown) {
 export function rekeyHistory(
   tables: BackupTables,
   sessions: Map<string, string>,
-  messages: Map<string, string>
+  messages: Map<string, string>,
+  projectCopyScope?: string
 ) {
   const remap = (map: Map<string, string>, id: string) => map.get(id) ?? id;
   for (const row of tables.sessions) {
@@ -104,8 +105,24 @@ export function rekeyHistory(
       if (typeof row.turn_id === "string") row.turn_id = remap(messages, row.turn_id);
     }
   }
+  const usageIdMap = new Map<string, string>();
   for (const row of tables.usage_events ?? []) {
-    if (typeof row.session_id === "string") row.session_id = remap(sessions, row.session_id);
+    const mappedSid = typeof row.session_id === "string" ? sessions.get(row.session_id) : undefined;
+    if (mappedSid) row.session_id = mappedSid;
+    const scope = mappedSid ?? projectCopyScope;
+    if (scope && row.id !== undefined && row.id !== null) {
+      const oldUsageId = String(row.id);
+      const nextUsageId = copyId(scope, "usage_events", oldUsageId);
+      usageIdMap.set(oldUsageId, nextUsageId);
+      row.id = nextUsageId;
+    }
+  }
+  if (usageIdMap.size > 0) {
+    for (const row of tables.usage_breakdowns ?? []) {
+      if (typeof row.usage_id === "string" && usageIdMap.has(row.usage_id)) {
+        row.usage_id = usageIdMap.get(row.usage_id)!;
+      }
+    }
   }
 }
 
@@ -139,7 +156,7 @@ export function copyProjectHistory(
   }
   // A grant on one project never authorizes reading from another.
   tables.scheduled_mcp_read_grants = [];
-  rekeyHistory(tables, sessions, messages);
+  rekeyHistory(tables, sessions, messages, targetId);
   // Never direct an undo or staleness check in the new project back into a different project.
   const keptCheckpoints: typeof tables.turn_checkpoints = [];
   for (const row of tables.turn_checkpoints ?? []) {

@@ -15,7 +15,7 @@ import { findPowerShellExecutable, spawnWindowsConPty } from "./WinConPtyBridge.
  * window resize (`TIOCSWINSZ`), process-group cleanup, and exit-code propagation.
  */
 const PYTHON_AUTH_PTY_BRIDGE = `
-import os, sys, pty, select, signal, struct, fcntl, termios, json
+import os, sys, pty, select, signal, struct, fcntl, termios, json, time
 
 def _on_term(signum, frame):
     raise SystemExit(143)
@@ -140,10 +140,26 @@ finally:
             os.killpg(pid, signal.SIGTERM)
         except Exception:
             pass
-        try:
-            os.waitpid(pid, os.WNOHANG)
-        except Exception:
-            pass
+        reaped = False
+        for _ in range(10):
+            try:
+                wpid, _ = os.waitpid(pid, os.WNOHANG)
+                if wpid == pid:
+                    reaped = True
+                    break
+            except Exception:
+                reaped = True
+                break
+            time.sleep(0.05)
+        if not reaped:
+            try:
+                os.killpg(pid, signal.SIGKILL)
+            except Exception:
+                pass
+            try:
+                os.waitpid(pid, 0)
+            except Exception:
+                pass
 
 sys.exit(exit_code)
 `;

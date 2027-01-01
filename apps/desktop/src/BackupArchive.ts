@@ -39,6 +39,7 @@ import {
 import {
   BackupFileTransaction,
   backupRoots,
+  existingFile,
   readDirectory,
   readOptional,
   resolveUnder,
@@ -54,6 +55,7 @@ import {
 } from "./BackupPersonalSkills.js";
 import { redactJsonField } from "./BackupProjectScope.js";
 import { planSnapshots, snapshotEntry } from "./BackupSnapshots.js";
+import { trashBackupPath } from "./BackupTrash.js";
 import {
   allowedBackupEntryName,
   type BackupArchiveMap,
@@ -65,6 +67,7 @@ import {
   SNAPSHOT_ENTRY_NAME,
   splitBackupState,
 } from "./BackupZipIo.js";
+import { CUA_POLICY_BACKUP_ENTRY, sanitizeComputerUsePolicy } from "./ComputerUseRuntime.js";
 import { runFileJob } from "./FileJob.js";
 import { collectInboxForBackup, planInboxMerge, readInboxArchive } from "./QuickInboxMigration.js";
 import { inboxArchiveName, withInboxLock } from "./QuickInboxStorage.js";
@@ -235,6 +238,15 @@ async function exportLockedBackup(params: Locations): Promise<SavedArchive> {
   collectSkills(archive, roots.config, "skills", omitted, executable, encrypted, shards);
   verifyBackupShards(shards, archive);
   collectSkills(archive, roots.config, "plugins", omitted, executable, encrypted);
+  const cuaPolicyData = readOptional(resolveUnder(roots.data, CUA_POLICY_BACKUP_ENTRY));
+  if (cuaPolicyData) {
+    try {
+      const sanitizedCua = sanitizeComputerUsePolicy(JSON.parse(cuaPolicyData.toString("utf8")));
+      archive.set(CUA_POLICY_BACKUP_ENTRY, Buffer.from(JSON.stringify(sanitizedCua, null, 2)));
+    } catch {
+      omitted.push(CUA_POLICY_BACKUP_ENTRY);
+    }
+  }
   let core: CoreBackup | undefined;
   if (params.core) {
     try {
@@ -608,7 +620,11 @@ async function restoreLockedBackup(
   const forcedDisabledPluginIds = new Set<string>();
   const modifiedPluginDirs = new Set<string>();
   const pluginDirToIds = new Map<string, Set<string>>();
-  const routes = routePersonalSkillRestore(roots.config, archive, trustedEncrypted);
+  const { moves: routes, obsoleteEntryRels } = routePersonalSkillRestore(
+    roots.config,
+    archive,
+    trustedEncrypted
+  );
 
   for (const [name, contents] of archive) {
     if (
@@ -629,7 +645,48 @@ async function restoreLockedBackup(
     let targetRel = rel;
     const dest = resolveUnder(root, rel);
     let restored = contents;
-    if (config && trustedEncrypted && (backupConfigFiles.has(rel) || ENCRYPTED_EXTRA_CONFIG_FILES.has(rel))) {
+    if (!config && rel === CUA_POLICY_BACKUP_ENTRY) {
+      let parsedIncoming: unknown;
+      try {
+        parsedIncoming = JSON.parse(contents.toString("utf8"));
+      } catch {
+        throw new Error("备份中的桌面操控策略文件格式无效");
+      }
+      const incomingPolicy = sanitizeComputerUsePolicy(parsedIncoming);
+      if (trustedEncrypted) {
+        restored = Buffer.from(JSON.stringify(incomingPolicy, null, 2));
+      } else {
+        const localRaw = readOptional(dest);
+        let localPolicy = sanitizeComputerUsePolicy(null);
+        if (localRaw) {
+          try {
+            localPolicy = sanitizeComputerUsePolicy(JSON.parse(localRaw.toString("utf8")));
+          } catch {
+            localPolicy = sanitizeComputerUsePolicy(null);
+          }
+        }
+        const mergedByKey = new Map(localPolicy.appRules.map((r) => [r.appKey, r]));
+        for (const rule of incomingPolicy.appRules) {
+          if (rule.decision === "always_deny") {
+            mergedByKey.set(rule.appKey, rule);
+          }
+        }
+        restored = Buffer.from(
+          JSON.stringify(
+            {
+              routePolicy: incomingPolicy.routePolicy,
+              appRules: [...mergedByKey.values()].slice(0, 120),
+            },
+            null,
+            2
+          )
+        );
+      }
+    } else if (
+      config &&
+      trustedEncrypted &&
+      (backupConfigFiles.has(rel) || ENCRYPTED_EXTRA_CONFIG_FILES.has(rel))
+    ) {
       restored = restoreEncryptedConfig(rel, contents, params.secretCodec).contents;
     } else if (config && backupConfigFiles.has(rel)) {
       const vault = rel === "mcp.json" ? readOptional(resolveUnder(root, "mcp-tokens.json")) : undefined;
@@ -762,6 +819,18 @@ async function restoreLockedBackup(
       await databases.close(!committed);
       // Preserve originals in staging if the underlying filesystem also refused rollback.
       if (committed || rolledBack) clean = await files.cleanup(!committed);
+    }
+  }
+  if (committed && obsoleteEntryRels.length > 0) {
+    for (const obsoleteRel of obsoleteEntryRels) {
+      try {
+        const obsoletePath = resolveUnder(roots.config, obsoleteRel);
+        if (existingFile(obsoletePath)) {
+          await trashBackupPath(obsoletePath);
+        }
+      } catch {
+        clean = false;
+      }
     }
   }
   const restoredProjects: RestoredProjectSummary[] = (snapshots.snapshot?.tables.projects ?? []).map((p) => {

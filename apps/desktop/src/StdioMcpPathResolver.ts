@@ -45,8 +45,22 @@ export function isSafeProviderDotDirId(providerId: string): boolean {
   return isSafeSegment(providerId) && !RESERVED_HOME_DOTDIR_IDS.has(providerId.toLowerCase());
 }
 
-export function isContainedInside(root: string, target: string): boolean {
-  const rel = relative(resolve(root), resolve(target));
+export function isContainedInside(
+  root: string,
+  target: string,
+  platform: NodeJS.Platform = process.platform
+): boolean {
+  const isCaseInsensitive = platform === "win32" || platform === "darwin";
+  const normRoot = isCaseInsensitive
+    ? resolve(root).replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase()
+    : resolve(root);
+  const normTarget = isCaseInsensitive
+    ? resolve(target).replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase()
+    : resolve(target);
+  if (isCaseInsensitive) {
+    return normTarget === normRoot || normTarget.startsWith(`${normRoot}/`);
+  }
+  const rel = relative(normRoot, normTarget);
   return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
 }
 

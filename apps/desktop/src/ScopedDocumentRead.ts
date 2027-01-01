@@ -280,6 +280,16 @@ export async function readScopedStructuredDocument(
     });
   }
 
+  if (ext === ".vchart" && scope.kind === "text" && scope.excerpt && scope.startLine === undefined) {
+    const identity = await readStructuredDocument({
+      filePath: params.filePath,
+      revision: params.revision,
+      mode: "catalog",
+      signal: params.signal,
+    });
+    return { ...identity, text: scope.excerpt, returnedChars: scope.excerpt.length, images: [] };
+  }
+
   const isTextReadable =
     !BINARY_NON_TEXT_EXTS.has(ext) && !params.filePath.toLowerCase().endsWith(".mindmap.json");
   return readStructuredDocument({

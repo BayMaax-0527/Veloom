@@ -21,7 +21,6 @@ import { formatSessionMarkdownExport } from "./ChatWordExport.js";
 import { ownsLoomFrame } from "./CoreLoomIpc.js";
 import { readTranscript } from "./DatabaseMessages.js";
 import { normalizeProjectPathForCompare } from "./DatabaseSchema.js";
-import { revokeProjectHtmlPreviewGrants } from "./LocalHtmlPreviewServer.js";
 import { revokeSelectedFiles } from "./LoomiFiles.js";
 import { ensureDefaultPersonalProject } from "./LoomiSessionPool.js";
 import { probeProviderConfig } from "./MainAcpSession.js";
@@ -33,10 +32,10 @@ import { registerPhase2Ipc } from "./MainIpcPhase2.js";
 import { registerSearchAndUsageIpc } from "./MainIpcSearchUsage.js";
 import {
   deleteSessionWithTeardown,
+  quiesceProjectRuntimeForRebind,
   removeProjectWithTeardown,
   type SessionConfigUpdatePatch,
   setSessionArchivedWithTeardown,
-  unwatchProjectFilesUnderRoot,
   updateSessionConfigWithPlanGuard,
 } from "./MainIpcSessionLifecycle.js";
 import { registerCoreSettingsIpc } from "./MainIpcSettings.js";
@@ -263,13 +262,8 @@ export function registerCoreIpc(rt: MainRuntime): void {
           copiedFiles = migrated.copiedFiles;
           skippedConflicts = migrated.skippedConflicts;
         }
+        await quiesceProjectRuntimeForRebind(rt, projectId, current.path);
         const updated = rebindProjectPath(rt.db, projectId, resolvedDir);
-        const sessions = rt.db.listSessions(projectId);
-        await Promise.allSettled(sessions.map((sess) => closeLiveSession(rt, sess.id)));
-        revokeProjectHtmlPreviewGrants(current.path);
-        rt.terminalManager?.disposeProject?.(current.path);
-        unwatchProjectFilesUnderRoot(rt, current.path);
-        rt.workbenchHub?.closeWindowsForProject?.(projectId);
         await rt.loomCore.settingsChanged().catch(() => {});
         return {
           ok: true,

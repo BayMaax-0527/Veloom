@@ -76,6 +76,45 @@ async function runSessionConfigUpdate<T>(
   }
 }
 
+export async function quiesceProjectRuntimeForRebind(
+  rt: MainRuntime,
+  projectId: string,
+  previousPath: string
+): Promise<void> {
+  const sessions = rt.db.listSessions(projectId);
+  const tasks = rt.db.listScheduledTasks(projectId);
+  await Promise.allSettled(tasks.map((task) => rt.scheduler?.cancel(task.id)));
+
+  for (const sess of sessions) {
+    rt.goalDriver?.cancelPendingRound(sess.id);
+    rt.turnInboxes?.get(sess.id)?.clear();
+    rt.activeTurns.get(sess.id)?.abort(new Error("项目目录已重新关联"));
+    clearTurnPermissions(rt, sess.id, { includeLifecycleOwned: true });
+  }
+  await Promise.allSettled([
+    ...sessions.map((sess) => closeLiveSession(rt, sess.id)),
+    ...sessions.map((sess) => Promise.resolve(rt.subagents?.disposeSession?.(sess.id))),
+    ...sessions.map((sess) => Promise.resolve(rt.sidechatService?.disposeSession?.(sess.id))),
+    ...sessions.map((sess) => Promise.resolve(rt.jobRegistry?.disposeSession?.(sess.id))),
+  ]);
+  await Promise.allSettled(sessions.map((sess) => waitForActiveTurn(rt, sess.id, 3000)));
+  for (const sess of sessions) {
+    await clearSessionTurnState(rt, sess.id);
+    rt.apiSessionApprovedPermissions.delete(sess.id);
+    rt.webSearchGrants?.revokeSession(sess.id);
+    rt.browserBridge?.clearSession(sess.id);
+    rt.cuaKillSwitchTrippedSessions?.delete(sess.id);
+    bumpSessionRevision(rt, sess.id);
+    await disposeSessionMcpPool(sess.id).catch(() => {});
+  }
+  if (previousPath) {
+    revokeProjectHtmlPreviewGrants(previousPath);
+    rt.terminalManager?.disposeProject?.(previousPath);
+    unwatchProjectFilesUnderRoot(rt, previousPath);
+  }
+  rt.workbenchHub?.closeWindowsForProject?.(projectId);
+}
+
 export async function removeProjectWithTeardown(rt: MainRuntime, projectId: string): Promise<{ ok: true }> {
   const project = rt.db.getProject(projectId, { includeHidden: true });
   const sessions = rt.db.listSessions(projectId);
@@ -92,7 +131,12 @@ export async function removeProjectWithTeardown(rt: MainRuntime, projectId: stri
       rt.activeTurns.get(sess.id)?.abort(new Error("项目已隐藏"));
       clearTurnPermissions(rt, sess.id, { includeLifecycleOwned: true });
     }
-    await Promise.allSettled(sessions.map((sess) => closeLiveSession(rt, sess.id)));
+    await Promise.allSettled([
+      ...sessions.map((sess) => closeLiveSession(rt, sess.id)),
+      ...sessions.map((sess) => Promise.resolve(rt.subagents?.disposeSession?.(sess.id))),
+      ...sessions.map((sess) => Promise.resolve(rt.sidechatService?.disposeSession?.(sess.id))),
+      ...sessions.map((sess) => Promise.resolve(rt.jobRegistry?.disposeSession?.(sess.id))),
+    ]);
     await Promise.allSettled(sessions.map((sess) => waitForActiveTurn(rt, sess.id, 3000)));
     for (const sess of sessions) {
       await clearSessionTurnState(rt, sess.id);

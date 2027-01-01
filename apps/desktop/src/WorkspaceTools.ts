@@ -680,7 +680,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         },
         proxyEnabled: input.proxyEnabled,
         resolveProxyActive: input.resolveProxyActive,
-        verifyProxyDns: !task,
+        verifyProxyDns: true,
         fetchImpl: input.mcpFetch,
       });
       if (extraRes) return extraRes;

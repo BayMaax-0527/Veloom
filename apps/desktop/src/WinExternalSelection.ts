@@ -9,7 +9,7 @@ import { evaluateComputerUseTargetPolicy } from "./ComputerUseTargetPolicy.js";
 
 const execFileAsync = promisify(execFile);
 
-export const WIN_EXTERNAL_SELECTION_TIMEOUT_MS = 1200;
+export const WIN_EXTERNAL_SELECTION_TIMEOUT_MS = 3000;
 
 export interface WinExternalSelectionProbeResult {
   status: "ok" | "unknown_app" | "no_focus" | "secure_field" | "empty" | "error";
@@ -60,6 +60,7 @@ export function buildWinUiaSelectedTextScript(maxChars = EXTERNAL_SELECTION_MAX_
     `  $origLen = $raw.Length`,
     `  $trunc = $origLen -gt ${safeMax}`,
     `  $clipped = if ($trunc) { $raw.Substring(0, ${safeMax}) } else { $raw }`,
+    "  if ($clipped.Length -gt 0 -and [char]::IsHighSurrogate($clipped[$clipped.Length - 1])) { $clipped = $clipped.Substring(0, $clipped.Length - 1); $trunc = $true }",
     "  @{ status = 'ok'; appName = $appName; processName = $procName; pid = $pidVal; controlType = [string]$cur.ControlType.ProgrammaticName; isPassword = $false; selectedText = $clipped; originalCharCount = $origLen; truncated = $trunc } | ConvertTo-Json -Compress",
     "} catch {",
     "  @{ status = 'error' } | ConvertTo-Json -Compress",
@@ -67,10 +68,31 @@ export function buildWinUiaSelectedTextScript(maxChars = EXTERNAL_SELECTION_MAX_
   ].join("\n");
 }
 
+function stripLoneSurrogates(text: string): string {
+  let out = "";
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < text.length ? text.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        out += text[i]! + text[i + 1]!;
+        i += 1;
+      }
+      continue;
+    }
+    if (code >= 0xdc00 && code <= 0xdfff) {
+      continue;
+    }
+    out += text[i]!;
+  }
+  return out;
+}
+
 function clipCodePoints(text: string, limit = EXTERNAL_SELECTION_MAX_CHARS) {
-  const cps = Array.from(text);
+  const clean = stripLoneSurrogates(text);
+  const cps = Array.from(clean);
   if (cps.length <= limit) {
-    return { text, originalCharCount: cps.length, truncated: false };
+    return { text: clean, originalCharCount: cps.length, truncated: clean.length !== text.length };
   }
   return { text: cps.slice(0, limit).join(""), originalCharCount: cps.length, truncated: true };
 }

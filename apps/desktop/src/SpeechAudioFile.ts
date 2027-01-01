@@ -151,7 +151,10 @@ async function transcribeSingleWavWithCloudApi(req: CloudTranscribeRequest): Pro
     form.append("prompt", whisperPrompt);
     const res = await fetcher(endpoint, {
       method: "POST",
-      headers: { Authorization: `Bearer ${req.profile.apiKey}` },
+      headers: {
+        ...(req.profile.headers ?? {}),
+        Authorization: `Bearer ${req.profile.apiKey}`,
+      },
       body: form,
       signal: combinedSignal,
     });
@@ -186,6 +189,7 @@ async function transcribeSingleWavWithCloudApi(req: CloudTranscribeRequest): Pro
     const res = await fetcher(endpoint, {
       method: "POST",
       headers: {
+        ...(req.profile.headers ?? {}),
         "Content-Type": "application/json",
         "x-goog-api-key": req.profile.apiKey,
       },
@@ -269,18 +273,22 @@ export async function transcribeWithCloudApi(req: CloudTranscribeRequest): Promi
   const maxWavBytes = maxChunkSec * PCM_SAMPLE_RATE * 2 + 44;
   if (req.wavBuffer.byteLength > maxWavBytes) {
     const decoded = decodeWavToPcm16Mono16k(req.wavBuffer);
-    if (decoded && decoded.pcm16.length > maxChunkSec * PCM_SAMPLE_RATE) {
-      const res = await transcribePcmWithCloudApi({
-        profile: req.profile,
-        pcm16: decoded.pcm16,
-        language: req.language,
-        modelOverride: req.modelOverride,
-        glossaryTerms: req.glossaryTerms,
-        fetchImpl: req.fetchImpl,
-        signal: req.signal,
-        maxChunkSec,
-      });
-      return res.text;
+    if (decoded) {
+      if (decoded.pcm16.length > maxChunkSec * PCM_SAMPLE_RATE) {
+        const res = await transcribePcmWithCloudApi({
+          profile: req.profile,
+          pcm16: decoded.pcm16,
+          language: req.language,
+          modelOverride: req.modelOverride,
+          glossaryTerms: req.glossaryTerms,
+          fetchImpl: req.fetchImpl,
+          signal: req.signal,
+          maxChunkSec,
+        });
+        return res.text;
+      }
+      const downsampledWav = encodePcm16Wav(decoded.pcm16, PCM_SAMPLE_RATE, 1);
+      return transcribeSingleWavWithCloudApi({ ...req, wavBuffer: downsampledWav });
     }
   }
   return transcribeSingleWavWithCloudApi(req);

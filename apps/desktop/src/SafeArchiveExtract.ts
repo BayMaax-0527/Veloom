@@ -39,13 +39,13 @@ export function parseTarVerboseDeclaredBytes(verboseOut: string): number {
     const line = rawLine.trim();
     if (!line || line[0] === "d") continue;
     // BSD tar: `-rw-r--r--  0 owner group   12345 Dec 26 03:03 path`
-    const bsd = /^[-d?][rwxstST-]{9}\S*\s+\d+\s+\S+\s+\S+\s+(\d+)\s+/.exec(line);
+    const bsd = /^[-dS?][rwxstST-]{9}\S*\s+\d+\s+\S+\s+\S+\s+(\d+)\s+/.exec(line);
     if (bsd) {
       total += Number(bsd[1]);
       continue;
     }
     // GNU tar: `-rw-r--r-- owner/group   12345 2026-12-26 03:03 path`
-    const gnu = /^[-d?][rwxstST-]{9}\S*\s+\S+\/\S+\s+(\d+)\s+\d{4}-\d{2}-\d{2}\s+/.exec(line);
+    const gnu = /^[-dS?][rwxstST-]{9}\S*\s+\S+\/\S+\s+(\d+)\s+\d{4}-\d{2}-\d{2}\s+/.exec(line);
     if (gnu) {
       total += Number(gnu[1]);
     }
@@ -265,8 +265,15 @@ export async function safeExtractTarGzArchive(
     const trimmed = rawLine.trim();
     if (!trimmed) continue;
     const typeChar = trimmed[0];
-    if (typeChar === "l" || typeChar === "h" || typeChar === "c" || typeChar === "b" || typeChar === "p") {
-      throw new Error(`安全拦截：压缩包包含不允许的链接或设备节点条目（${trimmed.slice(0, 120)}）`);
+    if (
+      typeChar === "l" ||
+      typeChar === "h" ||
+      typeChar === "c" ||
+      typeChar === "b" ||
+      typeChar === "p" ||
+      typeChar === "S"
+    ) {
+      throw new Error(`安全拦截：压缩包包含不允许的链接、稀疏或设备节点条目（${trimmed.slice(0, 120)}）`);
     }
   }
   const declaredBytes = parseTarVerboseDeclaredBytes(verboseOut);

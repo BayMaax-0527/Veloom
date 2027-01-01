@@ -1,4 +1,3 @@
-import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmod, mkdir, readdir, realpath, stat, unlink, writeFile } from "node:fs/promises";
 import { isIP } from "node:net";
@@ -14,13 +13,8 @@ import {
   parseUvToolPackage,
   probeCliAuthStatus,
   readCachedAcpRegistry,
-  stripAnsiAndControls,
 } from "@veloom/acp-gateway";
-import {
-  assertAllowedCliProvider,
-  BLOCKED_CLAUDE_POLICY_REASON,
-  isBlockedCliProviderId,
-} from "@veloom/shared/BlockedProviders.js";
+import { BLOCKED_CLAUDE_POLICY_REASON, isBlockedCliProviderId } from "@veloom/shared/BlockedProviders.js";
 import { isContainedPath } from "@veloom/shared/SecurityRules.js";
 import type {
   CliCatalogItem,
@@ -31,9 +25,13 @@ import type {
   CliOverrideConfig,
   ProviderInfo,
 } from "@veloom/shared/Types.js";
-import { mergeProcessEnv } from "@veloom/shared/WinFsHelpers.js";
 import { shell } from "electron";
 import { syncProviderAfterLifecycleChange } from "./AcpProviderLaunchSync.js";
+import {
+  type RunningCliInstallProcess,
+  runInstallerSubprocess,
+  terminateInstallerChildTree,
+} from "./CliInstallerProcess.js";
 import { sanitizeExternalHttpUrl } from "./CrashGuardPolicy.js";
 import { isolateCodex } from "./MainIpcCliAgents.js";
 import type { MainRuntime } from "./MainRuntime.js";
@@ -126,11 +124,7 @@ export function assertSafeCliProviderId(providerId: string): string {
   return trimmed;
 }
 
-interface RunningInstall {
-  child?: ChildProcess;
-  abortController: AbortController;
-  canceled: boolean;
-}
+type RunningInstall = RunningCliInstallProcess;
 
 export class CliAgentInstaller {
   private readonly running = new Map<string, RunningInstall>();
@@ -296,21 +290,7 @@ export class CliAgentInstaller {
     if (!active) return { ok: false };
     active.canceled = true;
     active.abortController.abort();
-    if (active.child && active.child.exitCode === null && active.child.signalCode === null) {
-      const child = active.child;
-      try {
-        child.kill("SIGTERM");
-        setTimeout(() => {
-          try {
-            if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-          } catch {
-            // ignore
-          }
-        }, 600).unref();
-      } catch {
-        // ignore
-      }
-    }
+    terminateInstallerChildTree(active.child, 600);
     this.running.delete(providerId);
     this.onEvent({ providerId, phase: "canceled", message: "已取消安装" });
     return { ok: true };
@@ -863,65 +843,14 @@ export class CliAgentInstaller {
     env: Record<string, string | undefined>,
     stdinText?: string
   ): Promise<void> {
-    return new Promise((resolvePromise, rejectPromise) => {
-      try {
-        assertAllowedCliProvider({ providerId, command, args });
-      } catch (err) {
-        rejectPromise(err);
-        return;
-      }
-      const childEnv = mergeProcessEnv(process.env, env);
-      const winCmdBatch =
-        process.platform === "win32" &&
-        (/\.(?:cmd|bat)$/i.test(command) || /^(?:npm|npx|pnpm|yarn)$/i.test(command));
-      const winMetaRe = /[\r\n\0&|<>^%!"]/;
-      if (winCmdBatch && (winMetaRe.test(command) || args.some((arg) => winMetaRe.test(arg)))) {
-        rejectPromise(new Error(`不安全的 Windows 批处理参数，已拒绝启动 ${command}`));
-        return;
-      }
-      const spawnCmd = winCmdBatch
-        ? childEnv.ComSpec || childEnv.COMSPEC || process.env.ComSpec || "cmd.exe"
-        : command;
-      const spawnArgs = winCmdBatch ? ["/d", "/c", command, ...args] : args;
-      const child = spawn(spawnCmd, spawnArgs, {
-        env: childEnv,
-        stdio: ["pipe", "pipe", "pipe"],
-        windowsHide: true,
-      });
-      entry.child = child;
-      let tailLog = "";
-
-      const emitChunk = (buf: Buffer | string) => {
-        const text = stripAnsiAndControls(String(buf));
-        if (!text) return;
-        tailLog = (tailLog + text).slice(-2400);
-        this.onEvent({ providerId, phase: "installing", logChunk: text });
-      };
-
-      child.stdout?.on("data", emitChunk);
-      child.stderr?.on("data", emitChunk);
-      child.stdin?.on("error", () => {});
-
-      if (stdinText !== undefined) {
-        child.stdin?.write(stdinText);
-      }
-      child.stdin?.end();
-
-      child.on("error", (err) => {
-        rejectPromise(new Error(`无法启动 ${command}：${err.message}`));
-      });
-      child.once("close", (code, signal) => {
-        if (entry.canceled) {
-          rejectPromise(new Error("已取消安装"));
-          return;
-        }
-        if (code === 0) {
-          resolvePromise();
-        } else {
-          const reason = tailLog.trim().split(/\r?\n/).slice(-3).join(" | ");
-          rejectPromise(new Error(reason || `${command} 退出异常 (${signal ?? code})`));
-        }
-      });
+    return runInstallerSubprocess({
+      providerId,
+      entry,
+      command,
+      args,
+      env,
+      stdinText,
+      onEvent: this.onEvent,
     });
   }
 }

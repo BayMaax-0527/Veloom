@@ -89,7 +89,17 @@ function resolveFallbackTrashRoots(targetPath: string): string[] {
   // Final same-volume quarantine fallback when every central trash root sits on a different mount (EXDEV).
   const targetParent = dirname(absTarget);
   if (targetParent && targetParent !== absTarget) {
-    candidates.push(join(targetParent, ".veloom-trash"));
+    const targetBase = basename(absTarget);
+    if (targetBase === ".veloom-trash" || targetBase.startsWith(".veloom-trash-")) {
+      const siblingName = targetBase === ".veloom-trash-retired" ? ".veloom-trash" : ".veloom-trash-retired";
+      candidates.push(join(targetParent, siblingName));
+      const grandParent = dirname(targetParent);
+      if (grandParent && grandParent !== targetParent) {
+        candidates.push(join(grandParent, ".veloom-trash"));
+      }
+    } else {
+      candidates.push(join(targetParent, ".veloom-trash"));
+    }
   }
   return [...new Set(candidates)];
 }
@@ -165,6 +175,38 @@ export function moveToQuarantineTrashDirSync(targetPath: string): string {
   throw lastError instanceof Error ? lastError : new Error(`无法将路径移入回收站: ${targetPath}`);
 }
 
+export const WINDOWS_SILENT_RECYCLE_BIN_SCRIPT = [
+  "$p = $env:VELOOM_TRASH_TARGET;",
+  "if (-not (Test-Path -LiteralPath $p)) { exit 0 }",
+  "$pack = if ([IntPtr]::Size -eq 4) { ', Pack = 1' } else { '' };",
+  '$typeDef = @"',
+  "using System;",
+  "using System.Runtime.InteropServices;",
+  "public static class VeloomSilentTrash {",
+  "  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode$pack)]",
+  "  public struct SHFILEOPSTRUCTW {",
+  "    public IntPtr hwnd;",
+  "    public uint wFunc;",
+  "    public string pFrom;",
+  "    public string pTo;",
+  "    public ushort fFlags;",
+  "    [MarshalAs(UnmanagedType.Bool)] public bool fAnyOperationsAborted;",
+  "    public IntPtr hNameMappings;",
+  "    public string lpszProgressTitle;",
+  "  }",
+  '  [DllImport("shell32.dll", CharSet = CharSet.Unicode)]',
+  "  public static extern int SHFileOperationW(ref SHFILEOPSTRUCTW lpFileOp);",
+  "}",
+  '"@;',
+  "Add-Type -TypeDefinition $typeDef;",
+  "$op = New-Object VeloomSilentTrash+SHFILEOPSTRUCTW;",
+  "$op.wFunc = 3;",
+  "$op.pFrom = $p + [char]0;",
+  "$op.fFlags = 0x0454;",
+  "$rc = [VeloomSilentTrash]::SHFileOperationW([ref]$op);",
+  "if ($rc -ne 0 -or $op.fAnyOperationsAborted) { exit 1 }",
+].join("\n");
+
 /**
  * Moves a file or directory to the operating system's Trash / Recycle Bin
  * instead of permanently deleting it (Veloom Iron Rule #3).
@@ -211,20 +253,15 @@ export async function moveToSystemTrash(targetPath: string, trashFn?: TrashPathF
     if (process.platform === "win32") {
       // Pass target path through environment variable so Unicode smart quotes or metacharacters
       // in filenames can never terminate PowerShell string literals or inject commands.
-      const script = [
-        "Add-Type -AssemblyName Microsoft.VisualBasic;",
-        "$p = $env:VELOOM_TRASH_TARGET;",
-        "if (Test-Path -LiteralPath $p -PathType Container) {",
-        "  [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p, 'OnlyErrorDialogs', 'SendToRecycleBin')",
-        "} elseif (Test-Path -LiteralPath $p) {",
-        "  [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, 'OnlyErrorDialogs', 'SendToRecycleBin')",
-        "}",
-      ].join(" ");
-      await execFileAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
-        timeout: 15_000,
-        env: { ...process.env, VELOOM_TRASH_TARGET: absTarget },
-        windowsHide: true,
-      });
+      await execFileAsync(
+        "powershell.exe",
+        ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_SILENT_RECYCLE_BIN_SCRIPT],
+        {
+          timeout: 15_000,
+          env: { ...process.env, VELOOM_TRASH_TARGET: absTarget },
+          windowsHide: true,
+        }
+      );
       return true;
     }
 

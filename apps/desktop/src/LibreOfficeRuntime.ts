@@ -84,7 +84,7 @@ async function verifyLibreOfficePublicDns(
   const isMockFetch = fetchImpl !== globalThis.fetch && !isElectronFetch && !lookupImpl;
   const proxyActive = await resolveEffectiveProxyActive({ targetUrl: rawUrl }).catch(() => false);
   try {
-    await resolveSafePublicHttpTarget(rawUrl, lookupImpl, proxyActive, !proxyActive ? signal : undefined);
+    await resolveSafePublicHttpTarget(rawUrl, lookupImpl, proxyActive, signal);
   } catch (err) {
     if (isMockFetch && err instanceof Error && /^(?:域名解析失败|域名未解析出有效地址)/.test(err.message)) {
       return;

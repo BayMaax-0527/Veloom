@@ -10,7 +10,14 @@ import {
 import { parseSkillFrontmatter } from "@veloom/config-store/StorePluginFs.js";
 import { assertPersonalSkillShards, sha256Hex } from "@veloom/config-store/StoreSkillShards.js";
 import { MAX_SKILL_SHARD_BYTES } from "@veloom/shared/PersonalSkillShards.js";
-import { existingFile, type FileChange, readOptional, resolveUnder, safeSegment } from "./BackupFiles.js";
+import {
+  existingFile,
+  type FileChange,
+  readDirectory,
+  readOptional,
+  resolveUnder,
+  safeSegment,
+} from "./BackupFiles.js";
 
 export const skillRegistryEntry = "config/" + PERSONAL_SKILLS_REGISTRY_FILE;
 
@@ -64,38 +71,96 @@ export function verifyBackupShards(entries: Set<string>, archive: Map<string, Bu
   }
 }
 
-// Two profiles can independently use the same directory for different kinds.
+export interface PersonalSkillRestoreRouting {
+  moves: Map<string, string>;
+  obsoleteEntryRels: string[];
+}
+
+// Two profiles can independently use the same directory for different skills or kinds.
 // Route the entire incoming folder before comparing its bytes with any local file.
-export function routePersonalSkillRestore(config: string, archive: Map<string, Buffer>, encrypted: boolean) {
+export function routePersonalSkillRestore(
+  config: string,
+  archive: Map<string, Buffer>,
+  encrypted: boolean
+): PersonalSkillRestoreRouting {
+  const hasRegistryEntry = archive.has(skillRegistryEntry);
   const incoming = records(archive.get(skillRegistryEntry));
   const moves = new Map<string, string>();
-  if (!incoming.length) return moves;
+  const obsoleteEntryRels: string[] = [];
   const local = records(readOptional(resolveUnder(config, PERSONAL_SKILLS_REGISTRY_FILE)));
+  const incomingIds = new Set(incoming.map((s) => s.id));
+  const keptLocal = local.filter((s) => !incomingIds.has(s.id));
+
+  if (!incoming.length) {
+    if (encrypted && hasRegistryEntry && keptLocal.length > 0) {
+      archive.set(skillRegistryEntry, Buffer.from(JSON.stringify({ version: 1, skills: keptLocal })));
+    }
+    return { moves, obsoleteEntryRels };
+  }
+
   const bySlug = new Map(local.map((s) => [s.slug, s]));
   const byId = new Map(local.map((s) => [s.id, s]));
-  const kept: PersistedPersonalSkillRecord[] = [];
+  const usedSlugs = new Set<string>(keptLocal.map((s) => s.slug));
+  const unmanagedSlugs = new Set<string>();
+  for (const entry of readDirectory(resolveUnder(config, "skills", true))) {
+    if (!entry.isDirectory() || bySlug.has(entry.name)) continue;
+    const hasSkill = existingFile(resolveUnder(config, `skills/${entry.name}/SKILL.md`));
+    const hasRef = existingFile(resolveUnder(config, `skills/${entry.name}/REFERENCE.md`));
+    if (hasSkill || hasRef) unmanagedSlugs.add(entry.name);
+  }
+
   for (const item of incoming) {
     const previous = byId.get(item.id);
     const reference = item.kind === "replication";
     if (previous && reference !== (previous.kind === "replication"))
       throw new Error("同一标识下的普通技能与参数对照表不能相互覆盖。");
     const occupant = bySlug.get(item.slug);
-    const conflict = occupant
-      ? reference !== (occupant.kind === "replication")
-      : reference && existingFile(resolveUnder(config, "skills/" + item.slug + "/SKILL.md"));
-    if (!conflict) continue;
-    const next = previous?.slug ?? alternatePersonalSkillSlug(item.slug);
-    moves.set(item.slug, next);
-    item.slug = next;
-    // Sanitized imports already merge untouched local records. Encrypted ones replace the registry.
-    if (encrypted && occupant && !incoming.some((s) => s.id === occupant.id)) kept.push(occupant);
+    const conflict =
+      usedSlugs.has(item.slug) || (occupant ? occupant.id !== item.id : unmanagedSlugs.has(item.slug));
+
+    let finalSlug = item.slug;
+    if (conflict) {
+      let candidate =
+        previous &&
+        previous.slug !== item.slug &&
+        !usedSlugs.has(previous.slug) &&
+        !unmanagedSlugs.has(previous.slug)
+          ? previous.slug
+          : alternatePersonalSkillSlug(item.slug);
+      const baseStem = sanitizePersonalSkillSlug(item.slug).replace(/-\d+$/, "").slice(0, 42) || "skill";
+      let n = 2;
+      while (
+        usedSlugs.has(candidate) ||
+        unmanagedSlugs.has(candidate) ||
+        (bySlug.has(candidate) && bySlug.get(candidate)?.id !== item.id)
+      ) {
+        n += 1;
+        candidate = `${baseStem}-${n}`;
+      }
+      moves.set(item.slug, candidate);
+      item.slug = candidate;
+      finalSlug = candidate;
+    }
+    usedSlugs.add(finalSlug);
+
+    const activeEntry = personalSkillEntryFile(item);
+    const siblingEntry = activeEntry === "REFERENCE.md" ? "SKILL.md" : "REFERENCE.md";
+    const siblingRel = `skills/${finalSlug}/${siblingEntry}`;
+    if (
+      previous &&
+      previous.slug === finalSlug &&
+      !archive.has(`config/${siblingRel}`) &&
+      existingFile(resolveUnder(config, siblingRel))
+    ) {
+      obsoleteEntryRels.push(siblingRel);
+    }
   }
-  if (moves.size)
-    archive.set(
-      skillRegistryEntry,
-      Buffer.from(JSON.stringify({ version: 1, skills: [...incoming, ...kept] }))
-    );
-  return moves;
+
+  if (moves.size > 0 || (encrypted && hasRegistryEntry && keptLocal.length > 0)) {
+    const mergedSkills = encrypted ? [...incoming, ...keptLocal] : incoming;
+    archive.set(skillRegistryEntry, Buffer.from(JSON.stringify({ version: 1, skills: mergedSkills })));
+  }
+  return { moves, obsoleteEntryRels };
 }
 
 // Check the bytes about to be published, including any local unredacted originals retained
