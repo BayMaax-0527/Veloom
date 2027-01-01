@@ -20,7 +20,10 @@ export function registerCoreLoomIpc(rt: MainRuntime) {
       { scope: "main-only", denyMessage: "该窗口不能访问脉络" }
     );
   }
-  handle("overview", core.overview);
+  registerSecureIpc(rt, "veloom:core:overview", () => core.overview(), {
+    scope: "main-or-workbench",
+    denyMessage: "该窗口不能访问脉络",
+  });
   handle("lite", core.lite);
   handle("setEnabled", core.setEnabled);
   handle("configure", core.configure);
@@ -40,10 +43,20 @@ export function registerCoreLoomIpc(rt: MainRuntime) {
   handle("saveQuote", core.saveQuote);
   handle("previewBriefExport", core.previewBriefExport);
   handle("exportBrief", core.exportBrief);
-  registerSecureIpc(rt, "veloom:core:manual", (_event, command: TaskOperation) => core.update(command), {
-    scope: "main-only",
-    denyMessage: "该窗口不能访问脉络",
-  });
+  registerSecureIpc(
+    rt,
+    "veloom:core:manual",
+    (event, command: TaskOperation) => {
+      if (!ownsLoomFrame(rt, event) && command.op !== "create") {
+        throw new Error("独立工作台窗口仅允许新建待办");
+      }
+      return core.update(command);
+    },
+    {
+      scope: "main-or-workbench",
+      denyMessage: "该窗口不能访问脉络",
+    }
+  );
   registerSecureIpc(
     rt,
     "veloom:core:listAttachableFiles",

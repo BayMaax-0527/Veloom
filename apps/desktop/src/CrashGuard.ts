@@ -204,19 +204,19 @@ export function attachWindowResilience(
       }
     }
   };
+  const isPopupOwnedSession = (rawSessionId: string): boolean => {
+    if (typeof rt.loomCore?.isPopupLoomiSession !== "function") return false;
+    const resolvedId = resolvePoolEventSession(rt, rawSessionId);
+    return rt.loomCore.isPopupLoomiSession(resolvedId) || rt.loomCore.isPopupLoomiSession(rawSessionId);
+  };
   const settlePopupOwnedPrompts = () => {
-    const isPopupOwned = (rawSessionId: string): boolean => {
-      if (typeof rt.loomCore?.isPopupLoomiSession !== "function") return false;
-      const resolvedId = resolvePoolEventSession(rt, rawSessionId);
-      return rt.loomCore.isPopupLoomiSession(resolvedId) || rt.loomCore.isPopupLoomiSession(rawSessionId);
-    };
     for (const [reqId, pending] of Array.from(rt.pendingPermissions?.entries() ?? [])) {
-      if (!isPopupOwned(pending.sessionId)) continue;
+      if (!isPopupOwnedSession(pending.sessionId)) continue;
       rt.pendingPermissions.delete(reqId);
       pending.resolve(null);
     }
     for (const [reqId, pending] of Array.from(rt.pendingElicitations?.entries() ?? [])) {
-      if (!isPopupOwned(pending.sessionId)) continue;
+      if (!isPopupOwnedSession(pending.sessionId)) continue;
       rt.pendingElicitations.delete(reqId);
       pending.resolve({ action: "cancel" });
     }
@@ -251,12 +251,12 @@ export function attachWindowResilience(
         rt.terminalManager?.disposeAll?.();
       }
       for (const [reqId, pending] of Array.from(rt.pendingPermissions?.entries() ?? [])) {
-        if (rt.loomCore?.isPopupLoomiSession?.(pending.sessionId)) continue;
+        if (isPopupOwnedSession(pending.sessionId)) continue;
         rt.pendingPermissions.delete(reqId);
         pending.resolve(null);
       }
       for (const [reqId, pending] of Array.from(rt.pendingElicitations?.entries() ?? [])) {
-        if (rt.loomCore?.isPopupLoomiSession?.(pending.sessionId)) continue;
+        if (isPopupOwnedSession(pending.sessionId)) continue;
         rt.pendingElicitations.delete(reqId);
         pending.resolve({ action: "cancel" });
       }

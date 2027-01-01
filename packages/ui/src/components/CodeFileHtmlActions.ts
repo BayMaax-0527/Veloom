@@ -8,7 +8,8 @@ export async function exportHtmlDocument(
   notify: (msg: string, tone?: "info" | "error") => void
 ): Promise<void> {
   const files = tryGetVeloomClient()?.files;
-  if (!files) {
+  const exportFn = format === "pdf" ? files?.exportHtmlToPdf : files?.exportHtmlToPng;
+  if (typeof exportFn !== "function") {
     notify(t("ms.app.exportFailed", { error: t("mr.export.serviceUnavailable") }), "error");
     return;
   }
@@ -16,8 +17,8 @@ export async function exportHtmlDocument(
   try {
     const res =
       format === "pdf"
-        ? await files.exportHtmlToPdf({ defaultFileName: `${cleanBase}.pdf`, html })
-        : await files.exportHtmlToPng({ defaultFileName: `${cleanBase}.png`, html });
+        ? await files!.exportHtmlToPdf({ defaultFileName: `${cleanBase}.pdf`, html })
+        : await files!.exportHtmlToPng({ defaultFileName: `${cleanBase}.png`, html });
     if (res.canceled) return;
     if (res.ok && res.savedPath) {
       notify(t("ms.app.exportSuccess", { path: res.savedPath }), "info");

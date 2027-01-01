@@ -30,6 +30,7 @@ import {
   sendEvent,
 } from "./MainRuntime.js";
 import type { createScopedIpcRegistrar } from "./SecureIpc.js";
+import { withLoomiPopupModalGuard } from "./SurfaceGovernance.js";
 
 export function registerPluginConnectorAuthIpc(
   rt: MainRuntime,
@@ -583,9 +584,9 @@ export function registerPluginConnectorAuthIpc(
           title: "选择保存日程 (.ics) 的文件夹",
           properties: ["openDirectory", "createDirectory"],
         };
-        const picked = parent
-          ? await dialog.showOpenDialog(parent, dialogOpts)
-          : await dialog.showOpenDialog(dialogOpts);
+        const picked = await withLoomiPopupModalGuard(rt, event.sender, () =>
+          parent ? dialog.showOpenDialog(parent, dialogOpts) : dialog.showOpenDialog(dialogOpts)
+        );
         if (picked.canceled || picked.filePaths.length === 0) {
           return { ok: false, canceled: true };
         }

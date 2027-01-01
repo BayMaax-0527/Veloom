@@ -258,8 +258,9 @@ export function RightWorkbenchPane({
   tabsRef.current = tabs;
   const activeTabIdRef = useRef(activeTabId);
   activeTabIdRef.current = activeTabId;
-  const activeSessionIdRef = useRef(activeSessionId);
-  activeSessionIdRef.current = activeSessionId;
+  const tabFilterSessionId = detached ? undefined : activeSessionId;
+  const activeSessionIdRef = useRef(tabFilterSessionId);
+  activeSessionIdRef.current = tabFilterSessionId;
   React.useLayoutEffect(() => {
     onTabsChange({ tabs, activeTabId });
   }, [tabs, activeTabId, onTabsChange]);
@@ -480,14 +481,14 @@ export function RightWorkbenchPane({
       : undefined,
   });
 
-  const prevSessionIdRef = useRef<string | null | undefined>(activeSessionId);
+  const prevSessionIdRef = useRef<string | null | undefined>(tabFilterSessionId);
   useEffect(() => {
-    if (activeSessionId === undefined) return;
-    const sessionChanged = prevSessionIdRef.current !== activeSessionId;
-    prevSessionIdRef.current = activeSessionId;
+    if (tabFilterSessionId === undefined) return;
+    const sessionChanged = prevSessionIdRef.current !== tabFilterSessionId;
+    prevSessionIdRef.current = tabFilterSessionId;
     const { nextActiveId, needsGuide } = resolveActiveTabForSession(
       tabsRef.current,
-      activeSessionId,
+      tabFilterSessionId,
       activeTabId,
       activeTabBySessionRef.current,
       sessionChanged
@@ -503,7 +504,7 @@ export function RightWorkbenchPane({
     } else if (activeTabId !== "") {
       setActiveTabId("");
     }
-  }, [activeSessionId, activeTabId, visible, detached]);
+  }, [tabFilterSessionId, activeTabId, visible, detached]);
 
   // Open local file requested externally (chat diff card, deliverable card, file:// link, file:line, pdf#pN&quote=)
   useEffect(() => {
@@ -697,7 +698,7 @@ export function RightWorkbenchPane({
   }
 
   const pendingDrafts = drafts.filter((d) => d.status === "pending");
-  const visibleTabs = decorateVisibleWorkbenchTabs(tabs, activeSessionId, {
+  const visibleTabs = decorateVisibleWorkbenchTabs(tabs, tabFilterSessionId, {
     activePlanReview,
     sidechats,
     subagents: subagentCollab?.subagents,

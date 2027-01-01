@@ -25,6 +25,7 @@ import { revokeProjectHtmlPreviewGrants } from "./LocalHtmlPreviewServer.js";
 import { revokeSelectedFiles } from "./LoomiFiles.js";
 import { ensureDefaultPersonalProject } from "./LoomiSessionPool.js";
 import { probeProviderConfig } from "./MainAcpSession.js";
+import { revokeAttestedNativeDropPaths } from "./NativeDropGuard.js";
 import { registerAgentIpc } from "./MainIpcAgent.js";
 import { registerApiProfiles } from "./MainIpcApiProfiles.js";
 import { CODEX_ISOLATED_CLI_VERSION_RE, detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
@@ -656,6 +657,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
         rt.selectedExternalPaths
       );
       await revokeSelectedFiles(e.sender, paths);
+      revokeAttestedNativeDropPaths(e.sender, paths);
       return { ok: true, revokedCount };
     }
   );

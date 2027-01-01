@@ -128,7 +128,8 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
     },
     onWorkflowUpdated: (snapshot) => {
       if (isLoomiReplication(snapshot.sessionId)) return notifyLoomiReplication(rt, snapshot.sessionId);
-      sendTypedRendererEvent(rt.mainWindow, "veloom:agent:workflowUpdated", snapshot);
+      const targets = resolveScopedWorkbenchTargetIds(rt, { sessionId: snapshot.sessionId });
+      broadcastWorkbenchEvent(rt, "veloom:agent:workflowUpdated", snapshot, undefined, targets);
     },
     onSessionStatusesUpdated: (statuses) => {
       sendTypedRendererEvent(rt.mainWindow, "veloom:agent:sessionStatusesUpdated", statuses, {

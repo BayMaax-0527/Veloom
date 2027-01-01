@@ -36,7 +36,10 @@ import { routeManagedBrowserDownload } from "./BrowserDownloadGuard.js";
 export interface BrowserBridgeHost {
   dataDir?: string | null;
   openBrowserTab: (url: string, meta?: { sessionId?: string; projectRoot?: string }) => void;
-  emitState: (state: BrowserBridgeControlState) => void;
+  emitState: (
+    state: BrowserBridgeControlState,
+    meta?: { previousSessionId?: string | null; previousTabWebContentsId?: number | null }
+  ) => void;
   onDownloadSaved?: (absPath: string, relativePath: string) => void;
   lookupImpl?: Parameters<typeof inspectBrowserNavigationTarget>[1];
 }
@@ -127,6 +130,24 @@ export class BrowserBridge {
 
   getState(): BrowserBridgeControlState {
     return { ...this.state };
+  }
+
+  getGuestHostWebContentsId(guestId: number): number | null {
+    const rec = this.guests.get(guestId);
+    if (!rec || rec.webContents.isDestroyed()) return null;
+    const hostWc = (rec.webContents as WebContents & { hostWebContents?: WebContents | null })
+      .hostWebContents;
+    return hostWc && !hostWc.isDestroyed?.() ? hostWc.id : null;
+  }
+
+  getSessionGuestHostWebContentsId(sessionId: string): number | null {
+    const tabId =
+      (this.state.phase !== "idle" && this.state.sessionId === sessionId
+        ? this.state.tabWebContentsId
+        : null) ??
+      this.sessionTabs.get(sessionId) ??
+      null;
+    return tabId !== null ? this.getGuestHostWebContentsId(tabId) : null;
   }
 
   approvePrivateHost(sessionId: string, host: string): void {
@@ -450,6 +471,10 @@ export class BrowserBridge {
     });
 
     guest.once("destroyed", () => {
+      const wasActivelyControlled = this.state.phase !== "idle" && this.state.tabWebContentsId === id;
+      const controlledSessionId = wasActivelyControlled
+        ? (this.state.sessionId ?? this.tabOwners.get(id) ?? null)
+        : null;
       this.guests.delete(id);
       this.blockedSsrfByGuest.delete(id);
       this.tabControlGraceUntil.delete(id);
@@ -458,7 +483,16 @@ export class BrowserBridge {
         this.tabOwners.delete(id);
         if (this.sessionTabs.get(owner) === id) this.sessionTabs.delete(owner);
       }
-      if (this.state.tabWebContentsId === id) {
+      if (wasActivelyControlled) {
+        if (controlledSessionId) {
+          this.cancelledSessions.add(controlledSessionId);
+          this.clearGraceForSession(controlledSessionId);
+          rejectPendingOpensForSession(
+            this.pendingOpens,
+            controlledSessionId,
+            "浏览器标签页已关闭，已中止本轮浏览器操控。"
+          );
+        }
         this.resetToIdle("cancelled");
       }
     });
@@ -595,13 +629,15 @@ export class BrowserBridge {
   }
 
   private resetToIdle(decision: "cancelled" = "cancelled"): void {
+    const previousSessionId = this.state.sessionId;
+    const previousTabWebContentsId = this.state.tabWebContentsId;
     const human = this.pendingHuman;
     this.pendingHuman = null;
     if (human) human.resolve(decision);
     for (const w of this.pauseResumeWaiters.splice(0)) w(decision);
     for (const wake of [...this.settleWakeups]) wake();
     this.state = { ...IDLE_STATE, updatedAt: Date.now() };
-    this.host.emitState(this.getState());
+    this.host.emitState(this.getState(), { previousSessionId, previousTabWebContentsId });
   }
 
   private async checkPostAwait(

@@ -693,7 +693,7 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
         if (agentPage && !reference?.path && reference?.kind !== "loom_note") {
           // Stay in Loomi tab when quoting from a Loomi artifact/panel instead of hijacking into Chat.
           if (prompt) {
-            agent.edit?.("main", (prev) => ({ text: prev.text ? `${prev.text}\n${prompt}` : prompt }));
+            agent.edit?.(agent.chatKey, (prev) => ({ text: prev.text ? `${prev.text}\n${prompt}` : prompt }));
           }
           if (nav.rightFullscreen) nav.setRightFullscreen(false);
           return true;

@@ -18,7 +18,15 @@ export type LoomiAttachment =
       replicationStructure?: import("@veloom/shared/Types.js").PromptAttachment["replicationStructure"];
       replicationRole?: "source" | "target";
     }
-  | { id: string; kind: "image"; name: string; mimeType: string; dataBase64: string; size: number }
+  | {
+      id: string;
+      kind: "image";
+      name: string;
+      mimeType: string;
+      dataBase64: string;
+      size: number;
+      sourcePath?: string;
+    }
   | { id: string; kind: "quote"; name: string; quote: SelectionQuotePayload };
 interface Draft {
   replay?: ReplaySelection;

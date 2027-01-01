@@ -538,6 +538,9 @@ export const EN_DELIVERY_RIGHT = {
   "dr.sendAi.failed": "Unable to add to chat. Please try again.",
   "dr.body.browserError": "Built-in browser tab error",
   "dr.body.terminalError": "Built-in terminal error",
+  "dr.body.planError": "Plan preview tab error",
+  "dr.body.sidechatError": "Sidechat tab error",
+  "dr.body.subagentError": "Subagent tab error",
   "dr.body.docError": "Document view “{name}” render error",
 
   // Detachable Workbench Multi-Window

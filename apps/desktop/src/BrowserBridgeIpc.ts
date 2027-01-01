@@ -36,8 +36,12 @@ export function createBrowserBridge(rt: MainRuntime): BrowserBridge {
         source: "bridge",
       });
     },
-    emitState: (state: BrowserBridgeControlState) => {
-      const targets = resolveScopedWorkbenchTargetIds(rt, { sessionId: state.sessionId });
+    emitState: (
+      state: BrowserBridgeControlState,
+      meta?: { previousSessionId?: string | null; previousTabWebContentsId?: number | null }
+    ) => {
+      const scopeSessionId = state.sessionId ?? meta?.previousSessionId ?? null;
+      const targets = resolveScopedWorkbenchTargetIds(rt, { sessionId: scopeSessionId });
       broadcastWorkbenchEvent(rt, "veloom:browserBridge:state", state, undefined, targets);
     },
     onDownloadSaved: (absPath: string) => {

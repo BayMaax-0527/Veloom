@@ -17,7 +17,9 @@ import { generateChatWord } from "./ChatWordExport.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { markAppWritten } from "./MainRuntimeWorkspace.js";
 import { enrichQuickInboxInputWithMediaTranscripts } from "./MediaTranscriptIngest.js";
-import { createScopedIpcRegistrar } from "./SecureIpc.js";
+import { isDetachedWorkbenchWindowId } from "@veloom/shared/WorkbenchWindowTypes.js";
+import { createScopedIpcRegistrar, resolveIpcSenderWindowId } from "./SecureIpc.js";
+import { withLoomiPopupModalGuard } from "./SurfaceGovernance.js";
 import { hasLocalOnlyTurnMaterial } from "./WebSearchTurnRuntime.js";
 import {
   listQuickInboxDays,
@@ -109,30 +111,35 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
   );
 
   const handleShared = createScopedIpcRegistrar(rt, "main-or-loomi");
+  const handleAllWindows = createScopedIpcRegistrar(rt, "all-windows");
   handleShared("veloom:quickInbox:pickFiles", async (event) => {
     const popup = rt.loomiPopup?.webContents === event.sender;
     const parent = popup ? rt.loomiPopup : rt.mainWindow;
     if (!parent || parent.isDestroyed()) return [];
-    if (popup) rt.pickingLoomiFile = true;
-    try {
-      const picked = await dialog.showOpenDialog(parent, {
+    const picked = await withLoomiPopupModalGuard(rt, event.sender, () =>
+      dialog.showOpenDialog(parent, {
         title: t("rt.dialog.pickFilesTitle"),
         properties: ["openFile", "multiSelections"],
-      });
-      if (picked.canceled) return [];
-      selectFiles(event.sender, picked.filePaths);
-      return picked.filePaths;
-    } finally {
-      if (popup) rt.pickingLoomiFile = false;
-    }
+      })
+    );
+    if (picked.canceled) return [];
+    selectFiles(event.sender, picked.filePaths);
+    return picked.filePaths;
   });
-  handleShared("veloom:quickInbox:submit", async (event, input: QuickInboxSubmitInput) => {
+  handleAllWindows("veloom:quickInbox:submit", async (event, input: QuickInboxSubmitInput) => {
     if (
       rt.loomiPopup?.webContents === event.sender &&
       input.projectId &&
       input.projectId !== rt.activeProjectId
     )
       return { ok: false, error: "当前项目已变化，请重新打开小窗核对。" };
+    const senderWindowId = resolveIpcSenderWindowId(rt, event);
+    if (senderWindowId && isDetachedWorkbenchWindowId(senderWindowId) && input.projectId) {
+      const boundProjectId = rt.workbenchHub?.getState(senderWindowId).group.projectId ?? null;
+      if (!boundProjectId || input.projectId !== boundProjectId) {
+        return { ok: false, error: "独立工作台窗口无权跨项目写入脉络收集箱。" };
+      }
+    }
     const workspace = input.projectId ? rt.db.getProject(input.projectId) : null;
     if (input.files?.some((file) => file.copyToProject) && !workspace) {
       return { ok: false, error: "目标项目不可用，请重新选择或保留文件原位。" };

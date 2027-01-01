@@ -25,6 +25,7 @@ import type { MatterTurnTarget } from "@veloom/shared/MatterAttachment.js";
 import { WORKBENCH_WINDOW_ARG_FLAG, type WorkbenchWindowId } from "@veloom/shared/WorkbenchWindowTypes.js";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import { buildDetachedWorkbenchApi } from "./PreloadDetachedWorkbench.js";
+import { buildLoomiPopupApi } from "./PreloadLoomiPopup.js";
 
 const TRUSTED_DROP_TTL_MS = 2 * 60 * 1000;
 const trustedDropPaths = new Map<string, number>();
@@ -896,32 +897,8 @@ const api: VeloomApi = {
 
 const popup = process.argv.includes("--veloom-loomi-popup");
 const workbenchWindow = process.argv.includes(WORKBENCH_WINDOW_ARG_FLAG);
-const { pickFiles, submit, getDroppedFilePaths } = api.quickInbox;
-const { getStatus: getWebSearchStatus } = api.webSearch;
 
 contextBridge.exposeInMainWorld(
   "veloom",
-  popup
-    ? {
-        loomiPopup: api.loomiPopup,
-        extensions: { resolvePersonalSkillReview: api.extensions.resolvePersonalSkillReview },
-        webSearch: {
-          getStatus: getWebSearchStatus,
-        },
-        surface: {
-          app: api.surface.app,
-          state: api.surface.state,
-          sendMail: api.surface.sendMail,
-          createCalendarEvent: api.surface.createCalendarEvent,
-          exportCalendarIcs: api.surface.exportCalendarIcs,
-        },
-        quickInbox: { pickFiles, submit, getDroppedFilePaths },
-        speech: api.speech,
-        files: { openExternalUrl: api.files.openExternalUrl },
-        chat: { revokeTempAttachmentPaths: api.chat.revokeTempAttachmentPaths },
-        diagnostics: api.diagnostics,
-      }
-    : workbenchWindow
-      ? buildDetachedWorkbenchApi(api)
-      : api
+  popup ? buildLoomiPopupApi(api) : workbenchWindow ? buildDetachedWorkbenchApi(api) : api
 );

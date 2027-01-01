@@ -744,4 +744,12 @@ export type StreamEvent =
       grounding: import("./WebSearchTypes.js").WebSearchGroundingPayload;
     }
   | { type: "theme_changed"; resolvedTheme: "light" | "dark" }
+  | {
+      type: "workbench_preferences_changed";
+      theme: import("./CoreTypes.js").ThemePreference;
+      contentFontSize?: number;
+      codeFontSize?: number;
+      enterKeyMode?: import("./CoreTypes.js").EnterKeyMode;
+      loomEnabled?: boolean;
+    }
   | { type: "plugin_auth_changed"; result: PluginAuthProbeResult };

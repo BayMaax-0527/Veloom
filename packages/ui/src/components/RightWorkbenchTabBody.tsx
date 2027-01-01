@@ -293,70 +293,91 @@ export function RightWorkbenchTabBody({
 
         if (tab.kind === "plan_preview") {
           return (
-            <PlanPreviewTab
-              key={tab.id}
-              reviewId={tab.reviewId}
-              sessionId={tab.sessionId}
-              title={tab.title}
-              summary={tab.summary}
-              planMarkdown={tab.planMarkdown}
-              status={tab.status}
-              active={isTabActive}
-              projectRoot={projectRoot}
-              onApprove={onApprovePlanReview}
-              onClose={() => onCloseTab?.(tab.id)}
-              onOpenLocalFile={(filePath, line, location) => {
-                if (projectRoot && isPathWithinRoot(filePath, projectRoot)) {
-                  onOpenFile(buildFileEntryFromPath(filePath, projectRoot), "preview", false, line, location);
-                }
-              }}
-              onOpenWebUrl={openSafeWebUrl}
-            />
+            <ErrorBoundary key={tab.id} variant="inline" resetKey={tab.id} title={t("dr.body.planError")}>
+              <PlanPreviewTab
+                reviewId={tab.reviewId}
+                sessionId={tab.sessionId}
+                title={tab.title}
+                summary={tab.summary}
+                planMarkdown={tab.planMarkdown}
+                status={tab.status}
+                active={isTabActive}
+                projectRoot={projectRoot}
+                onApprove={onApprovePlanReview}
+                onClose={() => onCloseTab?.(tab.id)}
+                onOpenLocalFile={(filePath, line, location) => {
+                  if (projectRoot && isPathWithinRoot(filePath, projectRoot)) {
+                    onOpenFile(
+                      buildFileEntryFromPath(filePath, projectRoot),
+                      "preview",
+                      false,
+                      line,
+                      location
+                    );
+                  }
+                }}
+                onOpenWebUrl={openSafeWebUrl}
+              />
+            </ErrorBoundary>
           );
         }
 
         if (tab.kind === "sidechat") {
           const thread = sidechats?.find((s) => s.id === tab.sidechatId) ?? null;
           return (
-            <SidechatTab
-              key={tab.id}
-              thread={thread}
-              active={isTabActive}
-              projectRoot={projectRoot}
-              enterKeyMode={enterKeyMode}
-              getProviderLabel={getProviderLabel}
-              onSendMessage={onSendSidechatMessage ?? (async () => ({ ok: false }))}
-              onStop={onStopSidechat ?? (async () => ({ ok: false, stopped: false }))}
-              onInsertToComposer={onInsertSidechatReply ?? (() => {})}
-              onOpenLocalFile={(filePath, line, location) => {
-                if (projectRoot && isPathWithinRoot(filePath, projectRoot)) {
-                  onOpenFile(buildFileEntryFromPath(filePath, projectRoot), "preview", false, line, location);
-                }
-              }}
-              onOpenWebUrl={openSafeWebUrl}
-            />
+            <ErrorBoundary key={tab.id} variant="inline" resetKey={tab.id} title={t("dr.body.sidechatError")}>
+              <SidechatTab
+                thread={thread}
+                active={isTabActive}
+                projectRoot={projectRoot}
+                enterKeyMode={enterKeyMode}
+                getProviderLabel={getProviderLabel}
+                onSendMessage={onSendSidechatMessage ?? (async () => ({ ok: false }))}
+                onStop={onStopSidechat ?? (async () => ({ ok: false, stopped: false }))}
+                onInsertToComposer={onInsertSidechatReply ?? (() => {})}
+                onOpenLocalFile={(filePath, line, location) => {
+                  if (projectRoot && isPathWithinRoot(filePath, projectRoot)) {
+                    onOpenFile(
+                      buildFileEntryFromPath(filePath, projectRoot),
+                      "preview",
+                      false,
+                      line,
+                      location
+                    );
+                  }
+                }}
+                onOpenWebUrl={openSafeWebUrl}
+              />
+            </ErrorBoundary>
           );
         }
 
         if (tab.kind === "subagent") {
           const subagent = subagentCollab?.subagents?.find((item) => item.id === tab.subagentId) ?? null;
           return (
-            <SubagentTab
-              key={tab.id}
-              subagent={subagent}
-              parentSessionTitle={subagentCollab?.parentSessionTitle}
-              active={isTabActive}
-              projectRoot={projectRoot}
-              enterKeyMode={enterKeyMode}
-              onInterrupt={subagentCollab?.onInterruptSubagent ?? (async () => ({ ok: false }))}
-              onSendMessage={subagentCollab?.onSendSubagentMessage ?? (async () => ({ ok: false }))}
-              onOpenLocalFile={(filePath, line, location) => {
-                if (projectRoot && isPathWithinRoot(filePath, projectRoot)) {
-                  onOpenFile(buildFileEntryFromPath(filePath, projectRoot), "preview", false, line, location);
-                }
-              }}
-              onOpenWebUrl={openSafeWebUrl}
-            />
+            <ErrorBoundary key={tab.id} variant="inline" resetKey={tab.id} title={t("dr.body.subagentError")}>
+              <SubagentTab
+                subagent={subagent}
+                parentSessionTitle={subagentCollab?.parentSessionTitle}
+                active={isTabActive}
+                projectRoot={projectRoot}
+                enterKeyMode={enterKeyMode}
+                onInterrupt={subagentCollab?.onInterruptSubagent ?? (async () => ({ ok: false }))}
+                onSendMessage={subagentCollab?.onSendSubagentMessage ?? (async () => ({ ok: false }))}
+                onOpenLocalFile={(filePath, line, location) => {
+                  if (projectRoot && isPathWithinRoot(filePath, projectRoot)) {
+                    onOpenFile(
+                      buildFileEntryFromPath(filePath, projectRoot),
+                      "preview",
+                      false,
+                      line,
+                      location
+                    );
+                  }
+                }}
+                onOpenWebUrl={openSafeWebUrl}
+              />
+            </ErrorBoundary>
           );
         }
 

@@ -1,12 +1,4 @@
-import { resolveLocalePreference, setActiveLocale } from "@veloom/shared/I18n.js";
-import type {
-  CanvasDraftRecord,
-  EnterKeyMode,
-  PromptAttachment,
-  SidechatThread,
-  SubagentSummary,
-  ThemePreference,
-} from "@veloom/shared/Types";
+import type { CanvasDraftRecord, PromptAttachment } from "@veloom/shared/Types";
 import type {
   DetachedWorkbenchWindowId,
   WorkbenchForwardTargetSessionMode,
@@ -15,8 +7,7 @@ import type {
 import { isPathWithinRoot, sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { publishProjectPathChange } from "../app/ProjectPathChanges.js";
-import { applySidechatStreamEvent } from "../app/UseAgentPowerTools.js";
-import { syncDocumentLocale, useT } from "../app/UseLocale.js";
+import { useT } from "../app/UseLocale.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { ConfirmDialogHost } from "./ConfirmDialog.js";
 import styles from "./DetachedWorkbenchWindow.module.css";
@@ -32,8 +23,15 @@ import type {
   DetachedSendToAiTargetProps,
   DetachedSendToAiTargetSelection,
 } from "./RightWorkbenchSendToAiPill.js";
-import type { SidechatTabRequest, WorkbenchTabs } from "./RightWorkbenchTypes.js";
+import { isSessionScopedTab, type SidechatTabRequest, type WorkbenchTabs } from "./RightWorkbenchTypes.js";
 import { resolveTabDragIconKind } from "./TabStripTearOffHelpers.js";
+import {
+  applyDetachedTypographyAndTheme,
+  detectDetachedPlatform,
+  useDetachedWorkbenchMultiSessionState,
+  useDetachedWorkbenchPreferences,
+  useDetachedWorkbenchShortcuts,
+} from "./UseDetachedWorkbenchSync.js";
 import { useDetachedWindowDragHandle } from "./UseTabStripTearOff.js";
 import {
   forwardWorkbenchActionToMainChat,
@@ -53,20 +51,6 @@ interface DetachedGroupContext {
   projectRoot: string | null;
   projectName: string | null;
   activeSessionId: string | null;
-}
-
-function resolveTheme(pref: ThemePreference | undefined): "light" | "dark" {
-  if (pref === "dark") return "dark";
-  if (pref === "light") return "light";
-  if (typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches) {
-    return "dark";
-  }
-  return "light";
-}
-
-function detectPlatform(): "darwin" | "other" {
-  if (typeof navigator === "undefined") return "other";
-  return /mac/i.test(navigator.platform || navigator.userAgent) ? "darwin" : "other";
 }
 
 function buildForwardTargetFields(target: DetachedSendToAiTargetSelection): {
@@ -98,14 +82,11 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
     projectName: null,
     activeSessionId: null,
   });
-  const [enterKeyMode, setEnterKeyMode] = useState<EnterKeyMode>("enter");
-  const [themePref, setThemePref] = useState<ThemePreference>("system");
+  const [tabSessionIds, setTabSessionIds] = useState<string[]>([]);
   const [drafts, setDrafts] = useState<CanvasDraftRecord[]>([]);
   const [fileChangedSignal, setFileChangedSignal] = useState<{ filePath: string; seq: number } | null>(null);
   const [requestedWebUrl, setRequestedWebUrl] = useState<{ url: string; seq: number } | null>(null);
   const [requestedSidechat, setRequestedSidechat] = useState<SidechatTabRequest | null>(null);
-  const [sidechats, setSidechats] = useState<SidechatThread[]>([]);
-  const [subagents, setSubagents] = useState<SubagentSummary[]>([]);
   const [dragMeta, setDragMeta] = useState<{
     tabIds: string[];
     activeTitle: string | null;
@@ -133,68 +114,21 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
     };
   }, []);
 
-  // Keep native window title aligned with bound project
   useEffect(() => {
     document.title = groupCtx.projectName
       ? t("dr.wb.windowTitleWithProject", { project: groupCtx.projectName })
       : t("dr.wb.windowTitle");
   }, [groupCtx.projectName, t]);
 
-  // Hydrate preferences (theme, typography scale, locale, enterKeyMode) + subscribe to locale changes
-  useEffect(() => {
-    let active = true;
-    const settings = tryGetVeloomClient()?.settings;
-    if (typeof settings?.getPreferences === "function") {
-      void settings
-        .getPreferences()
-        .then((prefs) => {
-          if (!active || !prefs) return;
-          setThemePref(prefs.theme);
-          document.documentElement.setAttribute("data-theme", resolveTheme(prefs.theme));
-          if (typeof prefs.contentFontSize === "number") {
-            document.documentElement.style.setProperty(
-              "--vl-content-font-size",
-              `calc(${prefs.contentFontSize}px * var(--vl-font-scale, 1))`
-            );
-          }
-          if (typeof prefs.codeFontSize === "number") {
-            document.documentElement.style.setProperty(
-              "--vl-code-font-size",
-              `calc(${prefs.codeFontSize}px * var(--vl-font-scale, 1))`
-            );
-          }
-          if (prefs.enterKeyMode) setEnterKeyMode(prefs.enterKeyMode);
-          const resolved = resolveLocalePreference(
-            prefs.locale,
-            typeof navigator !== "undefined" ? navigator.language : "zh-CN"
-          );
-          setActiveLocale(resolved);
-          syncDocumentLocale(resolved);
-        })
-        .catch(() => {});
-    }
-    const unsubLocale = settings?.onLocaleChanged?.((payload) => {
-      if (!active || !payload?.resolved) return;
-      setActiveLocale(payload.resolved);
-      syncDocumentLocale(payload.resolved);
-    });
-    return () => {
-      active = false;
-      unsubLocale?.();
-    };
-  }, []);
+  const { enterKeyMode, setEnterKeyMode, setThemePref, loomEnabled, setLoomEnabled } =
+    useDetachedWorkbenchPreferences();
 
-  // Track system dark/light changes when theme preference follows OS
-  useEffect(() => {
-    if (themePref !== "system") return;
-    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
-    if (!mq) return;
-    const onChange = (ev: MediaQueryListEvent) => {
-      document.documentElement.setAttribute("data-theme", ev.matches ? "dark" : "light");
-    };
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, [themePref]);
+  const { sidechats, setSidechats, subagents, activePlanReview, resolvedPlanReview } =
+    useDetachedWorkbenchMultiSessionState({
+      activeSessionId: groupCtx.activeSessionId,
+      tabSessionIds,
+      tabsStateRef,
+    });
 
   const refreshDrafts = useCallback(async () => {
     const root = groupCtx.projectRoot;
@@ -223,6 +157,17 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
       if (!mountedRef.current || !ev) return;
       if (ev.type === "theme_changed") {
         document.documentElement.setAttribute("data-theme", ev.resolvedTheme);
+        return;
+      }
+      if (ev.type === "workbench_preferences_changed") {
+        setThemePref(ev.theme);
+        applyDetachedTypographyAndTheme({
+          theme: ev.theme,
+          contentFontSize: ev.contentFontSize,
+          codeFontSize: ev.codeFontSize,
+        });
+        if (ev.enterKeyMode) setEnterKeyMode(ev.enterKeyMode);
+        if (typeof ev.loomEnabled === "boolean") setLoomEnabled(ev.loomEnabled);
         return;
       }
       if (ev.type === "file_changed") {
@@ -301,56 +246,7 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
       unsubChat?.();
       window.removeEventListener("veloom:open-web-url", onOpenWebUrl);
     };
-  }, []);
-
-  // Hydrate & live-sync sidechats and subagents for the detached window's activeSessionId
-  useEffect(() => {
-    const sid = groupCtx.activeSessionId;
-    const agent = tryGetVeloomClient()?.agent;
-    if (!sid || !agent) {
-      setSidechats([]);
-      setSubagents([]);
-      return;
-    }
-    let active = true;
-    if (typeof agent.listSidechats === "function") {
-      void agent
-        .listSidechats(sid)
-        .then((list) => {
-          if (active && Array.isArray(list)) setSidechats(list);
-        })
-        .catch(() => {});
-    }
-    if (typeof agent.listSubagents === "function") {
-      void agent
-        .listSubagents(sid)
-        .then((list) => {
-          if (active && Array.isArray(list)) setSubagents(list);
-        })
-        .catch(() => {});
-    }
-
-    const unsubSidechat = agent.onSidechatEvent?.((event) => {
-      if (!active) return;
-      const parentSid =
-        event.type === "thread_created" || event.type === "thread_updated"
-          ? event.thread.parentSessionId
-          : event.parentSessionId;
-      if (parentSid !== sid) return;
-      setSidechats((prev) => applySidechatStreamEvent(prev, event, sid));
-    });
-
-    const unsubSubagents = agent.onSubagentsUpdated?.((payload) => {
-      if (!active || payload.parentSessionId !== sid) return;
-      setSubagents(Array.isArray(payload.subagents) ? payload.subagents : []);
-    });
-
-    return () => {
-      active = false;
-      unsubSidechat?.();
-      unsubSubagents?.();
-    };
-  }, [groupCtx.activeSessionId]);
+  }, [setEnterKeyMode, setLoomEnabled, setThemePref]);
 
   const handleRemoteGroupApplied = useCallback((payload: WorkbenchStateUpdatePayload) => {
     setGroupCtx((prev) => {
@@ -374,6 +270,19 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
 
   const handleTabsChange = useCallback((next: WorkbenchTabs) => {
     tabsStateRef.current = next;
+    const nextTabSids = [
+      ...new Set(
+        next.tabs
+          .filter(isSessionScopedTab)
+          .map((tab) => tab.sessionId)
+          .filter((sid): sid is string => typeof sid === "string" && sid.length > 0)
+      ),
+    ].sort();
+    setTabSessionIds((prev) =>
+      prev.length === nextTabSids.length && prev.every((id, idx) => id === nextTabSids[idx])
+        ? prev
+        : nextTabSids
+    );
     const detachableIds = next.tabs.filter((tab) => tab.kind !== "guide").map((tab) => tab.id);
     const nextIds = detachableIds.length > 0 ? detachableIds : next.tabs.map((tab) => tab.id);
     const activeTab =
@@ -502,7 +411,6 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
       .catch(() => {});
   }, [windowId]);
 
-  // Forward Send-to-AI / Attach / Insert Sidechat Reply actions to main window
   const handleAskAiForSelection = useCallback(
     async (promptText: string, reference?: PromptAttachment): Promise<boolean> => {
       const ctx = groupCtxRef.current;
@@ -642,91 +550,20 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
         // ignore sidechat creation failure
       }
     },
-    [t]
+    [t, setSidechats]
   );
 
-  // Chrome-aligned detached window keyboard shortcuts:
-  // Cmd/Ctrl+W closes active tab, Cmd/Ctrl+Shift+W closes window, Cmd/Ctrl+T opens new tab,
-  // Ctrl+Tab / Ctrl+Shift+Tab & Cmd/Ctrl+1..9 cycle/select tabs.
-  useEffect(() => {
-    const isMac = detectPlatform() === "darwin";
-    const unsubCommand = tryGetVeloomClient()?.workbench?.onWindowCommand?.((payload) => {
-      if (!mountedRef.current || payload?.windowId !== windowId) return;
-      if (document.querySelector('[role="alertdialog"]')) return;
-      if (payload.command === "close_active_tab") {
-        tabActionsRef.current?.closeActiveTab();
-      } else if (payload.command === "new_tab") {
-        tabActionsRef.current?.openNewTab();
-      } else if (payload.command === "close_window") {
-        void tryGetVeloomClient()
-          ?.workbench?.requestCloseWindow?.({ windowId })
-          .catch(() => {});
-      }
-    });
+  const handleApprovePlanReview = useCallback(async (sessionId: string, reviewId: string) => {
+    const resolvePlan = tryGetVeloomClient()?.agent?.resolvePlanReview;
+    if (typeof resolvePlan !== "function") return;
+    const res = await resolvePlan(sessionId, { reviewId, action: "approve" });
+    if (res && !res.ok && res.error) {
+      pushFloatingToast(res.error, { scope: "right", tone: "error" });
+    }
+  }, []);
 
-    const handleKeyDown = (ev: KeyboardEvent) => {
-      if (ev.defaultPrevented || ev.isComposing || ev.repeat) return;
-      if (document.querySelector('[role="alertdialog"]')) return;
-      const targetEl = ev.target instanceof HTMLElement ? ev.target : null;
-      const inTerminal = Boolean(targetEl?.closest(".xterm"));
-      const primaryMod = isMac ? ev.metaKey && !ev.ctrlKey : ev.ctrlKey && !ev.metaKey;
+  useDetachedWorkbenchShortcuts({ windowId, mountedRef, tabActionsRef });
 
-      if (ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key === "Tab") {
-        ev.preventDefault();
-        tabActionsRef.current?.cycleTab(ev.shiftKey ? -1 : 1);
-        return;
-      }
-      if (isMac && ev.metaKey && ev.altKey && !ev.ctrlKey && !ev.shiftKey) {
-        if (ev.key === "ArrowRight") {
-          ev.preventDefault();
-          tabActionsRef.current?.cycleTab(1);
-          return;
-        }
-        if (ev.key === "ArrowLeft") {
-          ev.preventDefault();
-          tabActionsRef.current?.cycleTab(-1);
-          return;
-        }
-      }
-      if (!primaryMod || ev.altKey) return;
-      // On Windows/Linux, let Ctrl+W/Ctrl+T reach interactive terminal shells/vim unimpeded
-      if (!isMac && inTerminal) return;
-
-      const lower = ev.key.toLowerCase();
-      if (lower === "w") {
-        ev.preventDefault();
-        if (ev.shiftKey) {
-          void tryGetVeloomClient()
-            ?.workbench?.requestCloseWindow?.({ windowId })
-            .catch(() => {});
-        } else {
-          tabActionsRef.current?.closeActiveTab();
-        }
-        return;
-      }
-      if (lower === "t" && !ev.shiftKey) {
-        ev.preventDefault();
-        tabActionsRef.current?.openNewTab();
-        return;
-      }
-      if (!ev.shiftKey && ev.key >= "1" && ev.key <= "9") {
-        ev.preventDefault();
-        const num = Number(ev.key);
-        if (num === 9) tabActionsRef.current?.selectLastTab();
-        else tabActionsRef.current?.selectTabByIndex(num - 1);
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      unsubCommand?.();
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [windowId]);
-
-  // Unified Pointer-driven custom header drag handle via UseTabStripTearOff (avoids macOS app-region drag).
-  // Plain window repositioning on desktop never triggers destructive dirty/BrowserBridge prompts;
-  // dropping onto another window's tabstrip/edge flushes autosaves and runs dirty/BrowserBridge guards first.
   const {
     dragging: draggingWindow,
     handlePointerDown: handleDragPointerDown,
@@ -763,7 +600,7 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
     },
   });
 
-  const platform = detectPlatform();
+  const platform = detectDetachedPlatform();
 
   return (
     <ToastScopeProvider scope="right">
@@ -794,6 +631,9 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
             projectName={groupCtx.projectName}
             requestedWebUrl={requestedWebUrl}
             onConsumeRequestedWebUrl={() => setRequestedWebUrl(null)}
+            activePlanReview={activePlanReview}
+            resolvedPlanReview={resolvedPlanReview}
+            onApprovePlanReview={handleApprovePlanReview}
             requestedSidechat={requestedSidechat}
             onConsumeRequestedSidechat={() => setRequestedSidechat(null)}
             onOpenSidechat={(replaceGuideId) => void handleOpenSidechat(replaceGuideId)}
@@ -819,7 +659,7 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
             onRefreshDrafts={refreshDrafts}
             onOpenInlineAiReply={handleOpenInlineAiReply}
             onAskAiForSelection={handleAskAiForSelection}
-            allowChatTodo={true}
+            allowChatTodo={loomEnabled}
             detachedSendTarget={detachedSendTarget}
             onAttachFileToChat={handleAttachToMainChat}
             onAttachImageToChat={handleAttachToMainChat}
