@@ -89,37 +89,47 @@ export async function connectWorkspaceMcpServers(params: ConnectWorkspaceMcpPara
   };
 
   const noNetwork = Boolean(access?.noNetwork || params.webSearch?.localOnly);
-  const skipMcp = Boolean(noNetwork || access?.readOnly || access?.noExtensions);
-  if (!skipMcp && (!task || (!task.dingtalk && task.permissions.externalMcp))) {
+  const skipAllMcp = Boolean(access?.readOnly || access?.noExtensions || task?.retiredReason);
+  const skipExternalMcp = Boolean(noNetwork || skipAllMcp);
+  const skipMcp = skipExternalMcp;
+  const isOfflineLocalChartsServer = (s: McpServerConfig) =>
+    s.id === "plugin:veloom.tool.charts:charts" || s.id.endsWith(":charts");
+  const allowExternalInTask = !task || (!task.dingtalk && task.permissions.externalMcp);
+  if (!skipAllMcp && allowExternalInTask) {
     try {
       const resultSet = await params.listMcpServers();
       const rawConfigs = Array.isArray(resultSet) ? resultSet : resultSet.servers;
       allConfiguredMcpServers = rawConfigs;
-      const configs = rawConfigs.filter(
-        (s) =>
+      const configs = rawConfigs.filter((s) => {
+        if (isOfflineLocalChartsServer(s)) return true;
+        if (skipExternalMcp) return false;
+        return (
           allowSearchMcpServer(s) && (!access?.noDesktop || s.id !== "plugin:veloom.tool.computer-use:cua")
-      );
-      managedComputerUse = !Array.isArray(resultSet) && resultSet.managedComputerUse;
-      connectorSignal?.throwIfAborted();
-      const mcpConnectStartedAt = Date.now();
-      const result = await mcpBridge.connectServers(
-        bindChartWorkspace(configs, workspace),
-        10_000,
-        connectorSignal
-      );
-      params.onMcpConnectDuration?.(Date.now() - mcpConnectStartedAt);
-      connectorSignal?.throwIfAborted();
-      mcpTools = result.tools.filter((tool) => {
-        if (!initialWebSearchPlan) return true;
-        if (!isSearchMcpToolDeclaration(tool)) return true;
-        const route = mcpBridge.describeTool(tool.name);
-        return Boolean(
-          initialWebSearchPlan.allowed &&
-            route &&
-            initialWebSearchPlan.allowedSearchMcpServerIds.has(route.serverId)
         );
       });
-      mcpWarnings = result.warnings;
+      if (configs.length > 0) {
+        managedComputerUse = !skipExternalMcp && !Array.isArray(resultSet) && resultSet.managedComputerUse;
+        connectorSignal?.throwIfAborted();
+        const mcpConnectStartedAt = Date.now();
+        const result = await mcpBridge.connectServers(
+          bindChartWorkspace(configs, workspace),
+          10_000,
+          connectorSignal
+        );
+        params.onMcpConnectDuration?.(Date.now() - mcpConnectStartedAt);
+        connectorSignal?.throwIfAborted();
+        mcpTools = result.tools.filter((tool) => {
+          if (!initialWebSearchPlan) return true;
+          if (!isSearchMcpToolDeclaration(tool)) return true;
+          const route = mcpBridge.describeTool(tool.name);
+          return Boolean(
+            initialWebSearchPlan.allowed &&
+              route &&
+              initialWebSearchPlan.allowedSearchMcpServerIds.has(route.serverId)
+          );
+        });
+        mcpWarnings = result.warnings;
+      }
     } catch (error) {
       await mcpBridge.dispose();
       if (connectorSignal?.aborted) throw error;

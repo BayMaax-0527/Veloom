@@ -109,6 +109,7 @@ export interface RunDirectTurnBranchParams {
   preparedWebSearch: Awaited<ReturnType<typeof prepareTurnWebSearch>> | null;
   access?: TaskAccess;
   enablePiiShield?: boolean;
+  blockRawCloudImages?: boolean;
   turnStartedAt: number;
   turnId: string;
   getSavedUserMessageId: () => string | null;
@@ -155,6 +156,7 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
     preparedWebSearch,
     access,
     enablePiiShield,
+    blockRawCloudImages,
     turnStartedAt,
     turnId,
     getSavedUserMessageId,
@@ -332,6 +334,23 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
     const current = apiPrompt(promptBlocks);
     if (dynamicTurnParts.length > 0) {
       current.content = [...dynamicTurnParts, current.content].filter(Boolean).join("\n\n");
+    }
+    if (blockRawCloudImages && !isLocalOnlyModelEndpoint(profile.baseUrl)) {
+      let strippedImages = 0;
+      for (const msg of [...history, current]) {
+        if (msg.images?.length) {
+          strippedImages += msg.images.length;
+          msg.images = undefined;
+        }
+      }
+      if (strippedImages > 0) {
+        current.content = [
+          current.content,
+          `[隐私保护：已拦截 ${strippedImages} 张未脱敏原图发往云端模型，请使用本机隐私模型或先在看图器中手动打码]`,
+        ]
+          .filter(Boolean)
+          .join("\n\n");
+      }
     }
     history.push(current);
 

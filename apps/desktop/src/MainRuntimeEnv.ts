@@ -3,6 +3,7 @@ import { dirname, win32 as win32Path } from "node:path";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import { expandSearchBinDirs, getProxyTargetUrlForProvider } from "@veloom/acp-gateway";
+import { BLOCKED_CLAUDE_POLICY_REASON, isBlockedApiBaseUrl } from "@veloom/shared/BlockedProviders.js";
 import { createPlatformAdapter } from "@veloom/shared/PlatformAdapter.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { isPluginCompatibleWithEngine, type ProviderInfo } from "@veloom/shared/Types.js";
@@ -390,6 +391,9 @@ export const electronFetch: typeof fetch = async (input, init) => {
       throw new Error("请求重定向次数过多");
     }
     const nextUrl = new URL(validateElectronFetchUrl(new URL(loc, currentUrl).href));
+    if (isBlockedApiBaseUrl(nextUrl.href)) {
+      throw new Error(BLOCKED_CLAUDE_POLICY_REASON);
+    }
     if (nextUrl.origin !== currentUrl.origin) {
       headers = filterHeadersForCrossOriginRedirect(headers);
     }

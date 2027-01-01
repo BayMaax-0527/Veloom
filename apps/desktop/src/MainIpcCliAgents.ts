@@ -7,6 +7,7 @@ import { t } from "@veloom/shared/I18nRuntime.js";
 import type { CliInstallRequest, ProviderInfo } from "@veloom/shared";
 import type { MainRuntime } from "./MainRuntime.js";
 import { buildCliSpawnEnv } from "./MainRuntimeEnv.js";
+import { sanitizeRuntimeEnvVars } from "./SecurityRules.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 
 export const CODEX_ISOLATED_CLI_VERSION_RE = /(?:^|\s)v?0\.172\.0(?:\s|$)/;
@@ -16,12 +17,18 @@ export async function detectDesktopAcpProviders(
   options: Omit<DetectProvidersOptions, "extraSearchDirs" | "hiddenProviderIds" | "dynamicRecipes"> = {}
 ): Promise<ProviderInfo[]> {
   const dynamicRecipes = await rt.cliAgentInstaller.loadCachedDynamicRecipes();
+  const extraSearchDirs = [
+    ...rt.cliAgentInstaller.getSearchDirs(),
+    ...(rt.cachedPreferences.runtimeEnv?.extraPathDirs ?? []),
+  ];
+  const customVars = sanitizeRuntimeEnvVars(rt.cachedPreferences.runtimeEnv?.customVars);
+  const baseEnv = Object.keys(customVars).length > 0 ? { ...process.env, ...customVars } : process.env;
   const providers = await detectProviders(rt.appRoot, rt.cachedPreferences.cliOverrides, {
     ...options,
-    extraSearchDirs: rt.cliAgentInstaller.getSearchDirs(),
+    extraSearchDirs,
     hiddenProviderIds: rt.cachedPreferences.hiddenCliProviders,
     dynamicRecipes,
-    extraEnv: options.extraEnv ?? buildCliSpawnEnv(null, rt.cliAgentInstaller.getSearchDirs()),
+    extraEnv: options.extraEnv ?? buildCliSpawnEnv(null, extraSearchDirs, undefined, { baseEnv }),
   });
   return providers.map((p) => isolateCodex(p, rt.appRoot, rt.cachedPreferences.codexSessionIsolation, true));
 }

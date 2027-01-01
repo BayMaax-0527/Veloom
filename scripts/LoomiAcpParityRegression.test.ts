@@ -163,12 +163,17 @@ test("CheckContractParity reports 0 violations, AcpBuiltinToolLabels covers Loom
   assert.deepEqual(loomiCfg.hostTools.split(","), [
     "skill",
     "pdf_read",
+    "pdf_edit",
     "loomi_present",
     "loomi_settings",
     "skill_save",
     "python",
     "jobs",
     "document_render",
+    "office_convert",
+    "git_inspect",
+    "audio_transcribe",
+    "mail_calendar",
     "ask_user",
     "goal",
     "project_glob",
@@ -276,7 +281,7 @@ test("Loomi ACP bridge handles 4KB veloom_present, veloom_loomi_settings forward
   const wsEnv = Object.fromEntries(wsServer.env.map((e) => [e.name, e.value]));
   assert.equal(
     wsEnv.VELOOM_HOST_TOOLS,
-    "skill,pdf_read,loomi_present,loomi_settings,skill_save,python,jobs,document_render,ask_user,goal,project_glob"
+    "skill,pdf_read,pdf_edit,loomi_present,loomi_settings,skill_save,python,jobs,document_render,office_convert,git_inspect,audio_transcribe,mail_calendar,ask_user,goal,project_glob"
   );
 
   const client = new McpClient({ name: "loomi-acp-parity-client", version: "1.0.0" });

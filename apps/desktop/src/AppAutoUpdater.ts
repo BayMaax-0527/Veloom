@@ -178,6 +178,9 @@ export class AppAutoUpdater {
   }
 
   async checkForUpdates(signal?: AbortSignal): Promise<AppUpdaterStatus> {
+    if (this.status.state === "downloading") {
+      return this.getStatus();
+    }
     if (!this.feedUrl) {
       this.status = {
         state: "idle",

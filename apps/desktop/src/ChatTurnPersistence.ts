@@ -12,7 +12,14 @@ import type { MessageInput } from "./Database.js";
 import { electronFetch, extractAcpPromptUsage, type MainRuntime, sendEvent } from "./MainRuntime.js";
 import type { RetryTurn } from "./MainTurnExecution.js";
 import { isSessionDeleting } from "./MainTurnHelpers.js";
+import {
+  evaluatePrivacySignals,
+  isLocalOnlyModelEndpoint,
+  isPrivacyModeEnabled,
+} from "@veloom/shared/PrivacyRouting.js";
+import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 import { runApiAutoSessionTitleTask } from "./SessionAutoTitle.js";
+import { hasSessionPrivacyTainted, resolveConfiguredPrivacyTarget } from "./TurnPrivacyRouter.js";
 
 export function isLikelyNativeSlashCommand(
   rt: MainRuntime,
@@ -286,7 +293,86 @@ export function scheduleApiAutoTitleTask(
     attachments: PromptAttachment[];
   }
 ): void {
-  const { sessionId, projectId, providerId, modelId, profile, userText, assistantText, attachments } = params;
+  const { sessionId, projectId, attachments } = params;
+  let { providerId, modelId, profile, userText, assistantText } = params;
+  const privacyEnabled = isPrivacyModeEnabled(rt.cachedPreferences);
+  const privacyTriggered =
+    privacyEnabled &&
+    (hasSessionPrivacyTainted(rt, sessionId) ||
+      evaluatePrivacySignals({ texts: [userText, assistantText] }).isPrivate);
+
+  if (privacyTriggered) {
+    const isLocalCurrent = isLocalOnlyModelEndpoint(profile.baseUrl);
+    if (!isLocalCurrent) {
+      // Mask PII before sending to cloud auto-title, and prefer configured local privacy API model if any.
+      void rt.configStore
+        .listApiProfiles()
+        .then((allProfiles) => {
+          const resolved = resolveConfiguredPrivacyTarget({
+            prefs: rt.cachedPreferences,
+            scope: "chat",
+            profiles: allProfiles,
+          });
+          let targetProfile = profile;
+          let targetProviderId = providerId;
+          let targetModelId = modelId;
+          if (resolved.target?.profile && isLocalOnlyModelEndpoint(resolved.target.profile.baseUrl)) {
+            targetProfile = resolved.target.profile;
+            targetProviderId = resolved.target.providerId;
+            targetModelId = resolved.target.modelId;
+          } else {
+            const shield = createReversiblePiiShield();
+            userText = shield.mask(userText).text;
+            assistantText = shield.mask(assistantText).text;
+          }
+          return runApiAutoSessionTitleTask(
+            {
+              autoTitleEligibleSessions: rt.autoTitleEligibleSessions,
+              getSession: (id) => rt.db.getSession(id),
+              renameSession: (id, nextTitle) => rt.db.renameSession(id, nextTitle),
+              emitSessionUpdated: (id, updated) =>
+                sendEvent(rt, { type: "session_updated", sessionId: id, session: updated }),
+              recordUsage: (usage, durationMs) => {
+                const total = usage.totalTokens ?? (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0);
+                if (total <= 0) return;
+                rt.db.recordUsageEvent({
+                  sessionId,
+                  projectId,
+                  source: "chat",
+                  providerId: targetProviderId,
+                  modelId: targetModelId,
+                  tokensReported: true,
+                  inputTokens: usage.inputTokens ?? 0,
+                  outputTokens: usage.outputTokens ?? 0,
+                  thoughtTokens: usage.thoughtTokens ?? 0,
+                  cachedTokens: usage.cachedTokens ?? 0,
+                  totalTokens: total,
+                  contextUsed: usage.used ?? total,
+                  contextSize: usage.size ?? 0,
+                  costAmount: usage.cost?.amount ?? null,
+                  costCurrency: usage.cost?.currency ?? null,
+                  durationMs,
+                });
+              },
+              parentSignal: rt.extensionConnections.signal,
+              fetchImpl: electronFetch,
+            },
+            {
+              sessionId,
+              profile: targetProfile,
+              modelId: targetModelId,
+              providerId: targetProviderId,
+              userText,
+              assistantText,
+              attachments: [],
+              customInstructions: rt.cachedPreferences.agent?.customInstructions ?? null,
+            }
+          );
+        })
+        .catch(() => {});
+      return;
+    }
+  }
   void runApiAutoSessionTitleTask(
     {
       autoTitleEligibleSessions: rt.autoTitleEligibleSessions,

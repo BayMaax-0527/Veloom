@@ -19,13 +19,13 @@ import {
 } from "@veloom/shared/OfficeDeliverables.js";
 import { emptyAppendResult, officeEditPreview } from "@veloom/shared/OfficeEditPreview.js";
 import {
+  DOCX_EDIT_OP_NAMES,
   type DocxEditOp,
-  editDocxInPlace,
-  editPptxInPlace,
-  editXlsxInPlace,
+  PPTX_EDIT_OP_NAMES,
   type PptxEditOp,
   type XlsxEditOp,
-} from "@veloom/shared/OfficeInPlaceEditor.js";
+} from "@veloom/shared/OfficeEditTypes.js";
+import { editDocxInPlace, editPptxInPlace, editXlsxInPlace } from "@veloom/shared/OfficeInPlaceEditor.js";
 import type { OfficeWrite } from "@veloom/shared/OfficeXmlHelpers.js";
 import { createUniqueProjectFile, resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { isProtectedSensitiveFile } from "@veloom/shared/SecurityRules.js";
@@ -634,8 +634,12 @@ if (projectRoot && canOfferOfficeTools()) {
       title: "Edit Existing Word (.docx) In Place",
       description:
         "Edit an existing .docx document in place while preserving templates, styles, headers, and images. " +
-        "Supported op types: replace_text { op:'replace_text', find, replace, replaceAll? }, " +
-        "append_paragraph { op:'append_paragraph', text, heading? }, " +
+        "Supported op types: replace_text { op:'replace_text', find, replace, replaceAll?, includeHeadersFooters? }, " +
+        "append_paragraph { op:'append_paragraph', text, heading?, headingLevel? }, " +
+        "replace_block_text { op:'replace_block_text', matchText, newText, occurrence?, headingLevel? }, " +
+        "insert_paragraph_after { op:'insert_paragraph_after', afterMatchText?, occurrence?, afterTableIndex?, atStart?, text, headingLevel? }, " +
+        "delete_paragraph { op:'delete_paragraph', matchText, occurrence? }, " +
+        "update_table_cell { op:'update_table_cell', tableIndex, rowIndex, colIndex, text }, " +
         "insert_table_row { op:'insert_table_row', tableIndex, afterRowIndex?, beforeRowIndex?, cells? }, " +
         "delete_table_row { op:'delete_table_row', tableIndex, rowIndex }, " +
         "move_paragraph { op:'move_paragraph', matchText, occurrence?, direction }.",
@@ -646,13 +650,7 @@ if (projectRoot && canOfferOfficeTools()) {
           .array(
             z
               .object({
-                op: z.enum([
-                  "replace_text",
-                  "append_paragraph",
-                  "insert_table_row",
-                  "delete_table_row",
-                  "move_paragraph",
-                ]),
+                op: z.enum(DOCX_EDIT_OP_NAMES),
               })
               .passthrough()
           )
@@ -679,10 +677,14 @@ if (projectRoot && canOfferOfficeTools()) {
       title: "Edit Existing PowerPoint (.pptx) In Place",
       description:
         "Edit an existing .pptx presentation in place while preserving slide masters, themes, images, and untouched slides. " +
-        "Supported op types: replace_text { op:'replace_text', find, replace, slideNumbers?, includeNotes? }, " +
+        "Supported op types: replace_text { op:'replace_text', find, replace, slideNumber?, slideNumbers?, replaceAll?, includeNotes? }, " +
         "update_slide { op:'update_slide', slideNumber, title?, bullets?, notes? }, " +
-        "add_slide { op:'add_slide', title, bullets?, notes?, afterSlideNumber? }, " +
+        "add_slide { op:'add_slide', title, subtitle?, bullets?, notes?, afterSlide?, afterSlideNumber? }, " +
         "delete_slide { op:'delete_slide', slideNumber }, " +
+        "update_shape_text { op:'update_shape_text', slideNumber, matchText, newText, occurrence? }, " +
+        "update_notes { op:'update_notes', slideNumber, notes }, " +
+        "move_slide { op:'move_slide', fromSlide, toSlide }, " +
+        "duplicate_slide { op:'duplicate_slide', slideNumber }, " +
         "update_table_cell { op:'update_table_cell', slideNumber, tableIndex, rowIndex, colIndex, text }, " +
         "replace_image { op:'replace_image', slideNumber, imageIndex, dataBase64, mimeType }.",
       inputSchema: {
@@ -692,14 +694,7 @@ if (projectRoot && canOfferOfficeTools()) {
           .array(
             z
               .object({
-                op: z.enum([
-                  "replace_text",
-                  "update_slide",
-                  "add_slide",
-                  "delete_slide",
-                  "update_table_cell",
-                  "replace_image",
-                ]),
+                op: z.enum(PPTX_EDIT_OP_NAMES),
               })
               .passthrough()
           )

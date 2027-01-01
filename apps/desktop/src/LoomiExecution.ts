@@ -1,6 +1,6 @@
 import { basename } from "node:path";
-import { extractApiProfileId, isApiProviderId } from "@veloom/acp-gateway";
-import { check, hash, requireItem } from "@veloom/context-loom/core/Contracts";
+import { isApiProviderId } from "@veloom/acp-gateway";
+import { check, hash } from "@veloom/context-loom/core/Contracts";
 import {
   type Preparation,
   type Presentation,
@@ -22,12 +22,13 @@ import {
   type LoomiSettingsAction,
 } from "@veloom/shared/LoomTools.js";
 import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
-import { evaluatePrivacySignals, isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
+import { evaluatePrivacySignals } from "@veloom/shared/PrivacyRouting.js";
 import { hasInlineSurface, surfaceProgress } from "@veloom/shared/surface/SurfaceStream.js";
 import { checkTaskAccess } from "@veloom/shared/TaskAccess.js";
 import { extractLegacySummaryFromBlocks } from "@veloom/shared/Timeline.js";
 import { checkTurnCompletion } from "@veloom/shared/TurnCompletion.js";
 import { isSafeCitationHttpUrl } from "@veloom/shared/WebSearchTypes.js";
+import { resetComputerUseProxies } from "./ComputerUseApprovalBridge.js";
 import type { Access } from "./CoreAccess.js";
 import { createDynamicToolPiiShield } from "./EgressLedgerService.js";
 import {
@@ -47,17 +48,13 @@ import {
 import { recheckAnswer } from "./LoomiRecheck.js";
 import { isLoomiReplication, loomiReplicationContext, rememberLoomiInputs } from "./LoomiReplication.js";
 import type { ChatInput, ForegroundRun } from "./LoomiRuns.js";
-import {
-  computeLoomiExecutionScopes,
-  isLocalOnlyModelEndpoint,
-  runInLoomiScopePool,
-  touchLoomiApiScope,
-} from "./LoomiSessionPool.js";
+import { computeLoomiExecutionScopes, runInLoomiScopePool, touchLoomiApiScope } from "./LoomiSessionPool.js";
 import {
   createLoomiAcpForegroundHooks,
   getLoomiPersistedSuites,
   LOOMI_TOOL_STATUS,
 } from "./LoomiToolHandlers.js";
+import { resolveLoomiAuthorizedProject, resolveLoomiTurnPrivacyRoute } from "./LoomiTurnPrivacy.js";
 import { ensureLiveSession, requestDirectPermission } from "./MainAcpSession.js";
 import { buildPromptBlocks } from "./MainPromptBuilder.js";
 import { closeLiveSession, electronFetch, extractAcpPromptUsage, type MainRuntime } from "./MainRuntime.js";
@@ -71,11 +68,7 @@ import {
   openDirectWorkspace,
   type TurnModel,
 } from "./SharedTurn.js";
-import {
-  collectAttachmentTexts,
-  collectMatchedProtectedPaths,
-  resolveConfiguredPrivacyTarget,
-} from "./TurnPrivacyRouter.js";
+import { collectMatchedProtectedPaths } from "./TurnPrivacyRouter.js";
 import {
   isExternalLoomOriginal,
   LOOM_PREINJECTED_EXTERNAL_TAINT_SOURCE,
@@ -100,9 +93,17 @@ export function foregroundModels(access: Access): LiteView["models"] {
 }
 export function foregroundModel(rt: MainRuntime, r: ChatInput, access: Access): TurnModel | null {
   const p = rt.cachedPreferences;
-  const providerId = r.providerId || p.defaultProviderId || access.options.provider;
+  const useLoomPref = !r.providerId && Boolean(p.loomBackgroundProviderId);
+  const providerId =
+    r.providerId || p.loomBackgroundProviderId || p.defaultProviderId || access.options.provider;
   const model =
-    (r.providerId ? r.modelId : p.defaultProviderId ? p.defaultModelId : access.options.model) || null;
+    (r.providerId
+      ? r.modelId
+      : useLoomPref
+        ? p.loomBackgroundModelId
+        : p.defaultProviderId
+          ? p.defaultModelId
+          : access.options.model) || null;
   if (!providerId) return null;
   const engine = access.options.engines?.find((e) => e.id === providerId);
   if (!engine && !r.providerId) return null;
@@ -114,14 +115,16 @@ export function foregroundModel(rt: MainRuntime, r: ChatInput, access: Access): 
       !isApiProviderId(providerId) && engine.modes?.some((m) => m.value === r.modeId),
       "官方模式已变化，请重新选择"
     );
+  const thoughtLevel = useLoomPref
+    ? (p.loomBackgroundThoughtLevel ?? p.defaultThoughtLevel ?? null)
+    : providerId === p.defaultProviderId && (!p.defaultModelId || modelId === p.defaultModelId)
+      ? (p.defaultThoughtLevel ?? null)
+      : null;
   return {
     providerId,
     modelId,
     ...(r.modeId ? { modeId: r.modeId } : {}),
-    thoughtLevel:
-      providerId === p.defaultProviderId && modelId === (p.defaultModelId ?? null)
-        ? (p.defaultThoughtLevel ?? null)
-        : null,
+    thoughtLevel,
   };
 }
 export { computeLoomiExecutionScopes };
@@ -171,69 +174,26 @@ async function executeLoomiRound(
   const signal = io.signal ?? run.signal;
   const { ctx } = input;
   const focus = verifyFocus(input.selected.length === 1 ? input.selected[0] : undefined, r);
-  const explicitProjectId =
-    focus?.execution?.projectId ?? (focus?.execution?.workspace ? undefined : r.projectId);
-  const explicitProject = explicitProjectId ? await turnProject(rt, r, focus, popup) : undefined;
-  const isLocalOnlyProject =
-    Boolean(explicitProject) &&
-    access.auth.bindings.some(
-      (b) => b.category === "workspace" && b.account === explicitProject!.id && b.localOnly
-    );
-  const allProfiles = await rt.configStore.listApiProfiles();
-  const privacyModeEnabled = isPrivacyModeEnabled(rt.cachedPreferences);
-  const initialAttachments = r.attachments ?? [];
-  const initialProtectedPatterns =
-    privacyModeEnabled && initialAttachments.length && rt.configStore.getPermissionPolicy
-      ? (await rt.configStore.getPermissionPolicy().catch(() => null))?.protectedFilePatterns
-      : undefined;
-  const initialAttachPaths = initialAttachments.map((a) => a.path ?? "").filter(Boolean);
-  const initialHasLocalOnly =
-    isLocalOnlyProject ||
-    input.selected.some((c) => !permitted(store.db, c, true)) ||
-    ctx.facts.some((f) => !permitted(store.db, f, true)) ||
-    ctx.os.some((o, idx) => idx > 0 && !original(store.db, o.original_id, ctx.domain, true)) ||
-    (privacyModeEnabled &&
-      initialAttachments.length > 0 &&
-      (await hasLocalOnlyTurnMaterial(rt, explicitProject?.id ?? "", initialAttachments)));
-  const loomiNeedsPrivacy =
-    privacyModeEnabled &&
-    evaluatePrivacySignals({
-      texts: [r.text, ...collectAttachmentTexts(initialAttachments)],
-      hasLocalOnlyMaterial: initialHasLocalOnly,
-      matchedProtectedPaths: collectMatchedProtectedPaths(initialAttachPaths, initialProtectedPatterns),
-    }).isPrivate;
-  let effectiveModel = model;
-  let loomiPrivacyShieldEnabled = false;
-  if (loomiNeedsPrivacy) {
-    const resolvedPrivacy = resolveConfiguredPrivacyTarget({
-      prefs: rt.cachedPreferences,
-      scope: "loomi",
-      profiles: allProfiles,
-    });
-    if (resolvedPrivacy.configured && !resolvedPrivacy.target) {
-      throw new Error(resolvedPrivacy.unavailableError || "隐私信息模型不可用，请核对模型设置");
-    }
-    if (resolvedPrivacy.target) {
-      effectiveModel = {
-        providerId: resolvedPrivacy.target.providerId,
-        modelId: resolvedPrivacy.target.modelId,
-        thoughtLevel: resolvedPrivacy.target.thoughtLevel,
-      };
-    }
-  }
-  const profileId = isApiProviderId(effectiveModel.providerId)
-    ? extractApiProfileId(effectiveModel.providerId)
-    : undefined;
-  const selectedProfile = profileId
-    ? requireItem(
-        allProfiles.find((p) => p.id === profileId && p.enabled),
-        "前台模型不可用"
-      )
-    : undefined;
-  const isCloudModel = selectedProfile ? !isLocalOnlyModelEndpoint(selectedProfile.baseUrl) : true;
-  if (loomiNeedsPrivacy && isCloudModel) {
-    loomiPrivacyShieldEnabled = true;
-  }
+  const { explicitProject, isLocalOnlyProject } = await resolveLoomiAuthorizedProject({
+    rt,
+    r,
+    focus,
+    access,
+    domain: ctx.domain,
+    popup,
+  });
+  const privacyRouteState = await resolveLoomiTurnPrivacyRoute({
+    rt,
+    store,
+    r,
+    input,
+    explicitProject,
+    isLocalOnlyProject,
+    model,
+  });
+  const { privacyModeEnabled, loomiNeedsPrivacy, effectiveModel, selectedProfile, profileId, isCloudModel } =
+    privacyRouteState;
+  let { loomiPrivacyShieldEnabled } = privacyRouteState;
   if (
     privacyModeEnabled &&
     isLocalOnlyProject &&
@@ -810,7 +770,9 @@ async function executeLoomiRound(
             entry.turnTaintGuard = undefined;
           }
           rt.apiSessionApprovedPermissions.delete(poolSessionKey);
+          rt.apiSessionApprovedPermissions.delete(sessionId);
           rt.onComputerUseTurnEnded?.(poolSessionKey);
+          resetComputerUseProxies(rt, "loomi_turn_end");
           unbind();
         }
       });

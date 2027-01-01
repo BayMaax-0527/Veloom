@@ -70,14 +70,31 @@ export function isFailoverEligibleError(err: unknown): boolean {
         ? record.statusCode
         : null;
   if (status === 400 || status === 401 || status === 403 || status === 404 || status === 422) return false;
-  if (status === 429 || status === 502 || status === 503 || status === 504) return true;
+  if (
+    status === 408 ||
+    status === 429 ||
+    status === 500 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    status === 529
+  )
+    return true;
+  if (record.name === "CircuitOpenError" || record.name === "TimeoutError") return true;
+  const code = typeof record.code === "string" ? record.code.toUpperCase() : "";
+  if (["ETIMEDOUT", "ECONNRESET", "ECONNREFUSED", "EPIPE", "UND_ERR_CONNECT_TIMEOUT"].includes(code)) {
+    return true;
+  }
   const msg = err instanceof Error ? err.message : String(err);
   if (/\b(?:abort(?:ed)?|cancelled|canceled)\b/i.test(msg)) return false;
   if (/\b(?:400|401|403|404|422|invalid[_\s-]?api[_\s-]?key|unauthorized|forbidden)\b/i.test(msg)) {
     return false;
   }
-  return /\b(?:429|502|503|504|rate[\s_-]?limit|overloaded|circuit[\s_-]?(?:is\s+)?open|quota[\s_-]?exceeded|service[\s_-]?unavailable|temporarily[\s_-]?unavailable)\b/i.test(
-    msg
+  return (
+    /熔断/.test(msg) ||
+    /\b(?:408|429|500|502|503|504|529|rate[\s_-]?limit|overloaded|circuit[\s_-]?(?:is\s+)?open|quota[\s_-]?exceeded|service[\s_-]?unavailable|temporarily[\s_-]?unavailable|timeout|timed[\s_-]?out|fetch failed|socket hang up)\b/i.test(
+      msg
+    )
   );
 }
 

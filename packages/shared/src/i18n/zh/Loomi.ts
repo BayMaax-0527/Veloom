@@ -66,6 +66,7 @@ export const ZH_LOOMI = {
   "loomi.expandRight": "展开右侧栏 (⌘\\)",
   "loomi.firstHint": "启用后，直接告诉我跟进什么、何时汇报。",
   "loomi.chooseSources": "选择读取范围",
+  "loomi.configureModels": "配置模型",
   "loomi.enableAction": "启用 {loomiName}",
   "loomi.organizeNow": "立即整理现有来源",
   "loomi.startersAria": "快捷指令示例",

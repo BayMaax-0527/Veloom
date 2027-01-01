@@ -11,7 +11,6 @@ import {
   mkdirSync,
   openSync,
   readdirSync,
-  rmSync,
   rmdirSync,
   unlinkSync,
 } from "node:fs";
@@ -19,7 +18,7 @@ import { lstat, mkdir, open, realpath, rm } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
 
 import { parseMindMapJson } from "./Mindmap.js";
-import { moveToSystemTrash } from "./SafeTrash.js";
+import { moveToQuarantineTrashDirSync, moveToSystemTrash } from "./SafeTrash.js";
 import {
   isDirectCanonicalMatchAsync,
   pathsEqual,
@@ -345,7 +344,8 @@ export function moveProjectEntryExclusive(source: string, destination: string): 
           }
           throw cpErr;
         }
-        rmSync(source, { recursive: true, force: true }); // iron-rule-3-allow: hardlink-move
+        const quarantined = moveToQuarantineTrashDirSync(source);
+        void moveToSystemTrash(quarantined).catch(() => {});
         return;
       }
       throw error;

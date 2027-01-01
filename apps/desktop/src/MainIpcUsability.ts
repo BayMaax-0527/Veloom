@@ -159,15 +159,28 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
         }
         return p;
       };
+      const isFileAuthorized = async (realPath: string, rawPath: string) => {
+        if (await isSelectedFileForSender(event.sender, rawPath)) return true;
+        return resolvedProjects.some((p) => safeRelativeInsideRoot(p.realRoot, realPath) !== null);
+      };
+      // Enforce file authorization on ALL submitted files (not only audio transcripts) so an unpicked
+      // host file cannot be copied or snapshotted by renderer IPC.
+      if (input.files?.length) {
+        for (const fileItem of input.files) {
+          const rawPath = fileItem.path?.trim();
+          if (!rawPath) continue;
+          const realPath = await realpath(rawPath).catch(() => resolve(rawPath));
+          if (!(await isFileAuthorized(realPath, rawPath))) {
+            return { ok: false, error: "所选文件未通过文件选择或拖放授权，已拒绝访问" };
+          }
+        }
+      }
       const enrichedInput = await enrichQuickInboxInputWithMediaTranscripts({
         input,
         dataDir: rt.dataDir,
         allowedDataSubdirs,
         protectedFilePatterns: policy?.protectedFilePatterns,
-        isFileAuthorized: async (realPath, rawPath) => {
-          if (await isSelectedFileForSender(event.sender, rawPath)) return true;
-          return resolvedProjects.some((p) => safeRelativeInsideRoot(p.realRoot, realPath) !== null);
-        },
+        isFileAuthorized,
         isCloudTranscriptionBlocked: async (realPath) => {
           if (!isCloudAsrActive) return false;
           if (workspace && (await isProjectLocalOnly(workspace.id))) return true;

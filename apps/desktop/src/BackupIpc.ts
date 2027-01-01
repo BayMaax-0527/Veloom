@@ -1,9 +1,11 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { app, dialog, shell } from "electron";
 import { resolveLocalePreference, setActiveLocale, t } from "@veloom/shared/I18nRuntime.js";
 import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
+import { isBlockedSensitiveHostPath } from "@veloom/shared/SensitivePathRules.js";
 import type { BackupExportOptions, BackupRestoreOptions } from "@veloom/shared/Types.js";
 import { appendRuntimeDiagnostic, buildSanitizedDiagnosticsMarkdown } from "./BackupDiagnostics.js";
 import { inspectBackupBuffer, restoreSanitizedBackupBuffer } from "./BackupArchive.js";
@@ -347,11 +349,18 @@ export function registerBackupIpc(rt: MainRuntime): void {
         if (picked.canceled || picked.filePaths.length === 0) return { ok: false, canceled: true };
         targetPath = picked.filePaths[0];
       }
-      const fileInfo = await stat(targetPath);
+      if (!/\.(?:zip|vbackup)$/i.test(targetPath)) {
+        return { ok: false, error: "仅支持 .zip 或 .vbackup 备份文件" };
+      }
+      const realTarget = await realpath(targetPath).catch(() => resolve(targetPath));
+      if (isBlockedSensitiveHostPath({ realTargetPath: realTarget, dataDir: rt.dataDir }).blocked) {
+        return { ok: false, error: "已拒绝读取受保护目录中的文件" };
+      }
+      const fileInfo = await stat(realTarget);
       if (fileInfo.size > 256 * 1024 * 1024) {
         return { ok: false, error: "备份文件体积超过 256 MB 安全上限" };
       }
-      const buf = await readFile(targetPath);
+      const buf = await readFile(realTarget);
       const meta = await inspectBackupBuffer(buf);
       return {
         ok: true,
@@ -379,9 +388,6 @@ export function registerBackupIpc(rt: MainRuntime): void {
         if (!proj) return { ok: false, error: "未找到要备份的项目" };
         defaultName = `veloom-project-${sanitizeBackupSlug(proj.name)}-${stamp}.${ext}`;
         defaultDir = options?.saveToDir?.trim() || resolveProjectBackupDir(proj.path);
-        if (existsSync(proj.path)) {
-          await mkdir(defaultDir, { recursive: true, mode: 0o700 }).catch(() => {});
-        }
       } else {
         const customDir = rt.cachedPreferences?.autoBackup?.backupDir?.trim();
         if (options?.saveToDir?.trim()) {
@@ -440,11 +446,18 @@ export function registerBackupIpc(rt: MainRuntime): void {
         if (picked.canceled || picked.filePaths.length === 0) return { ok: false, canceled: true };
         targetPath = picked.filePaths[0];
       }
-      const fileInfo = await stat(targetPath);
+      if (!/\.(?:zip|vbackup)$/i.test(targetPath)) {
+        return { ok: false, restoredFiles: 0, error: "仅支持 .zip 或 .vbackup 备份文件" };
+      }
+      const realBackupPath = await realpath(targetPath).catch(() => resolve(targetPath));
+      if (isBlockedSensitiveHostPath({ realTargetPath: realBackupPath, dataDir: rt.dataDir }).blocked) {
+        return { ok: false, restoredFiles: 0, error: "已拒绝读取受保护目录中的备份文件" };
+      }
+      const fileInfo = await stat(realBackupPath);
       if (fileInfo.size > 256 * 1024 * 1024) {
         return { ok: false, restoredFiles: 0, error: "备份文件体积超过 256 MB 安全上限" };
       }
-      const buf = await readFile(targetPath);
+      const buf = await readFile(realBackupPath);
       let resolvedTargetProjectPath: string | undefined;
       if (options?.targetProjectPath?.trim()) {
         const targetDir = options.targetProjectPath.trim();
@@ -453,8 +466,17 @@ export function registerBackupIpc(rt: MainRuntime): void {
         if (!targetInfo.isDirectory() || dirname(resolvedTargetProjectPath) === resolvedTargetProjectPath) {
           return { ok: false, restoredFiles: 0, error: "请选择有效的项目文件夹（不能为文件或磁盘根目录）" };
         }
-        if (isInsideAppDataDir(rt.dataDir, resolvedTargetProjectPath)) {
-          return { ok: false, restoredFiles: 0, error: "不能将项目还原到应用内部数据目录中" };
+        if (
+          isInsideAppDataDir(rt.dataDir, resolvedTargetProjectPath) ||
+          resolvedTargetProjectPath === homedir() ||
+          isBlockedSensitiveHostPath({ realTargetPath: resolvedTargetProjectPath, dataDir: rt.dataDir })
+            .blocked
+        ) {
+          return {
+            ok: false,
+            restoredFiles: 0,
+            error: "不能将项目还原到应用内部数据目录、用户主目录或系统敏感目录中",
+          };
         }
       }
       return restoreBackupBufferWithQuiesce(rt, buf, {

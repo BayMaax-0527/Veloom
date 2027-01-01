@@ -766,15 +766,15 @@ function main(): void {
     process.exit(code ?? 0);
   });
 
-  process.stdin.on("end", terminateChild);
-  process.once("SIGTERM", () => {
+  const gracefulExit = () => {
     terminateChild();
-    process.exit(0);
-  });
-  process.once("SIGINT", () => {
-    terminateChild();
-    process.exit(0);
-  });
+    // Allow terminateChild()'s 1500ms SIGKILL escalation to kill hung dsh instead of exiting immediately.
+    const fallback = setTimeout(() => process.exit(0), 2_000);
+    fallback.unref?.();
+  };
+  process.stdin.on("end", gracefulExit);
+  process.once("SIGTERM", gracefulExit);
+  process.once("SIGINT", gracefulExit);
 }
 
 if (process.env.VELOOM_CUA_PROXY_LIB_ONLY !== "1") {

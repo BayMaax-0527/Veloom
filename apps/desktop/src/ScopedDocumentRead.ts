@@ -246,9 +246,14 @@ export async function readScopedStructuredDocument(
     });
   }
 
-  // A text-only selection in a converted or unlocated Word preview has no
-  // native coordinates. Keep its excerpt without appending the whole document.
-  if (scope.kind === "word" && scope.excerpt && (scope.startParagraph === undefined || ext !== ".docx")) {
+  // A text-only selection in a converted or unlocated Word preview (including
+  // LibreOffice PDF-layout mode) has no native paragraph coordinates. Keep its
+  // excerpt without silently dumping the whole document.
+  if (
+    (scope.kind === "word" || (ext === ".docx" && scope.kind === "pdf")) &&
+    scope.excerpt &&
+    (scope.startParagraph === undefined || ext !== ".docx")
+  ) {
     const identity = await readStructuredDocument({
       filePath: params.filePath,
       revision: params.revision,

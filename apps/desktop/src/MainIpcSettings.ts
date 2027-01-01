@@ -6,6 +6,7 @@ import { z } from "zod";
 import type { AppPreferencesPatch, PermissionPolicy, ThemePreference } from "@veloom/shared/Types.js";
 import { invalidateProviderLaunchCache } from "./AcpProviderLaunchRegistry.js";
 import { warmAllReadyProvidersSilently } from "./AcpProviderLaunchSync.js";
+import { resetComputerUseProxies } from "./ComputerUseApprovalBridge.js";
 import { coreProvider } from "./CoreProvider.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import {
@@ -49,6 +50,7 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
     }
     cleared += rt.apiSessionApprovedPermissions.size;
     invalidateTaskApprovals(rt);
+    resetComputerUseProxies(rt, "clear_session_approvals");
     sendEvent(rt, { type: "approvals_cleared" });
     return { ok: true, clearedSessions: cleared };
   });

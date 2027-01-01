@@ -531,8 +531,13 @@ export class CoreReadSession {
         jpeg,
         acpRunner
       );
-      const result =
+      const unmasked =
         shield && rawResult.text ? { ...rawResult, text: shield.unmask(rawResult.text) } : rawResult;
+      const result: ModelResponse = {
+        ...unmasked,
+        selectedModel: model,
+        selectedProvider: provider,
+      };
       if (s0Source) {
         const verifiedModel = matchesReportedModel(model, result.reported);
         const rejectedReason = !verifiedModel ? "无法核实响应模型，已停止本次读取规划" : result.rejected;

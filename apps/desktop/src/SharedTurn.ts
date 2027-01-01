@@ -671,6 +671,7 @@ export async function executeNative({
   liveSessionKey,
   initialTaintSources,
   enablePiiShield,
+  blockRawCloudImages,
 }: TurnInput & {
   entry: LiveSessionEntry;
   safeAttachments: PromptAttachment[];
@@ -687,6 +688,7 @@ export async function executeNative({
   liveSessionKey?: string;
   initialTaintSources?: readonly string[];
   enablePiiShield?: boolean;
+  blockRawCloudImages?: boolean;
 }) {
   entry.inTurn = false;
   entry.turnTaintGuard = new TurnTaintGuard(initialTaintSources);
@@ -779,10 +781,19 @@ export async function executeNative({
     history: !nativeCommand && !entry.handoffInjected ? prior : undefined,
   });
 
-  let outboundBlocks = contentBlocks;
+  let outboundBlocks = blockRawCloudImages
+    ? contentBlocks.map((block) =>
+        block.type === "image"
+          ? ({
+              type: "text",
+              text: "[隐私保护：已拦截未脱敏原图发往外部 ACP 模型，请使用本机隐私模型或先手动打码]",
+            } as const)
+          : block
+      )
+    : contentBlocks;
   let effectivePiiShield = Boolean(enablePiiShield);
   if (!effectivePiiShield && isPrivacyModeEnabled(rt.cachedPreferences)) {
-    const compiledTexts = contentBlocks
+    const compiledTexts = outboundBlocks
       .filter(
         (b): b is Extract<typeof b, { type: "text" }> => b.type === "text" && typeof b.text === "string"
       )
@@ -795,7 +806,7 @@ export async function executeNative({
   let acpPiiUnmasker: AcpPiiUnmasker | undefined;
   if (effectivePiiShield) {
     const shield = createReversiblePiiShield();
-    outboundBlocks = contentBlocks.map((block) => {
+    outboundBlocks = outboundBlocks.map((block) => {
       if (block.type === "text" && typeof block.text === "string" && block.text.length > 0) {
         const res = shield.mask(block.text);
         return res.replacedCount > 0 ? { ...block, text: res.text } : block;

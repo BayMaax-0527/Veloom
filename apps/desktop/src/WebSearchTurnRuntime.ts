@@ -1,5 +1,6 @@
 import { type ApiNativeSearchTurnOptions, isApiProviderId } from "@veloom/acp-gateway";
 import { permitted } from "@veloom/context-loom/lite/LoomWork";
+import { isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
 import type {
   ApiProviderProfile,
   PromptAttachment,
@@ -60,6 +61,7 @@ export async function hasLocalOnlyTurnMaterial(
   projectId: string,
   attachments: readonly PromptAttachment[] = []
 ): Promise<boolean> {
+  if (!isPrivacyModeEnabled(rt.cachedPreferences)) return false;
   try {
     const overview = await rt.loomCore?.overview?.();
     const sources = overview?.options?.sources ?? [];
@@ -195,7 +197,11 @@ export async function resolveRuntimeWebSearchStatus(params: {
     profile,
   });
   const sessionGrant = params.rt.webSearchGrants?.getValidGrant(scope) ?? null;
-  const proxyActive = Boolean(process.env.HTTPS_PROXY || process.env.HTTP_PROXY || process.env.ALL_PROXY);
+  const proxyActive =
+    Boolean(process.env.HTTPS_PROXY || process.env.HTTP_PROXY || process.env.ALL_PROXY) ||
+    (await import("./MainRuntimeSystem.js")
+      .then((m) => m.resolveSystemProxyActive("https://www.google.com"))
+      .catch(() => false));
   return buildWebSearchStatusSnapshot({
     providerId: params.providerId,
     modelId: effectiveModel,
@@ -269,7 +275,11 @@ export async function prepareTurnWebSearch(params: {
         ? params.resolveLocalOnlyMaterial().catch(() => true)
         : Promise.resolve(false),
   ]);
-  const proxyActive = Boolean(process.env.HTTPS_PROXY || process.env.HTTP_PROXY || process.env.ALL_PROXY);
+  const proxyActive =
+    Boolean(process.env.HTTPS_PROXY || process.env.HTTP_PROXY || process.env.ALL_PROXY) ||
+    (await import("./MainRuntimeSystem.js")
+      .then((m) => m.resolveSystemProxyActive("https://www.google.com"))
+      .catch(() => false));
   const plan = resolveWebSearchTurnPlan({
     providerId: params.providerId,
     modelId: effectiveModel,

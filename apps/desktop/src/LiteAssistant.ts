@@ -363,8 +363,9 @@ export class LiteAssistant {
             signal
           )) as ModelResponse;
           signal.throwIfAborted();
+          const effectiveModel = response.selectedModel || route.model;
           check(
-            !response.rejected && matchesReportedModel(route.model, response.reported),
+            !response.rejected && matchesReportedModel(effectiveModel, response.reported),
             response.rejected || "模型回报与所选模型不符"
           );
           await session.handle({ ...job, query: { kind: "check" } }, signal);
@@ -378,8 +379,8 @@ export class LiteAssistant {
             progress.calls.push({
               stage: request.stage,
               source: request.source,
-              provider: route.provider,
-              model: route.model,
+              provider: response?.selectedProvider || route.provider,
+              model: response?.selectedModel || route.model,
               reported: response?.reported ?? "",
               inputHash: request.hash,
               elapsedMs: Date.now() - start,

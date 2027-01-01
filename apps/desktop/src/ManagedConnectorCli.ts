@@ -113,6 +113,8 @@ export function installManagedConnectorCli(
       env,
       timeout: 240_000,
       maxBuffer: 8 * 1024 * 1024,
+      windowsHide: true,
+      ...(process.platform === "win32" && /\.(?:cmd|bat)$/i.test(npm) ? { shell: true } : {}),
     });
   })().finally(() => pendingInstalls.delete(prefix));
   pendingInstalls.set(prefix, install);

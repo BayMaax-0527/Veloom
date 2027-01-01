@@ -11,6 +11,7 @@ import type { JobRegistry } from "./JobRegistry.js";
 import { hasNativeFileSandbox } from "./OsSandboxRunner.js";
 import { isSafePythonPackageSpec } from "./PortableRuntimeManifest.js";
 import { type PortableRuntimeService, safeSliceUtf16 } from "./PortableRuntimeService.js";
+import { evaluateVeloomHardDeny } from "./VeloomHardDenyGuard.js";
 
 export const PORTABLE_PYTHON_TOOL_NAME = "veloom_run_python";
 const MAX_APPROVAL_INLINE_CODE_CHARS = 4_000;
@@ -266,6 +267,22 @@ export async function executePortablePythonTool(
   const cleanArgs = Array.isArray(args.args)
     ? args.args.filter((a): a is string => typeof a === "string")
     : [];
+  // Enforce Veloom Redlines 2 & 3 on inline Python code and script paths before approval/execution.
+  const hardDeny = evaluateVeloomHardDeny({
+    kind: "execute",
+    changedPaths: scriptPath ? [scriptPath] : undefined,
+    commandText: [code ?? "", scriptPath ?? "", ...cleanArgs].filter(Boolean).join("\n"),
+    projectRoot: ctx.projectRoot,
+    dataDir: effectiveDataDir,
+    allowedDataSubdirs,
+    protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
+    cuaKillSwitchTripped: Boolean(
+      (ctx as { isCuaKillSwitchTripped?: () => boolean }).isCuaKillSwitchTripped?.()
+    ),
+  });
+  if (hardDeny.deny) {
+    return { isError: true, outputText: hardDeny.reason };
+  }
   const invocationDigest = createHash("sha256")
     .update(JSON.stringify([scriptPath ?? "", code ?? "", cleanArgs]))
     .digest("hex")
@@ -280,7 +297,10 @@ export async function executePortablePythonTool(
 
   const scope = ctx.approvalScope ?? ctx;
   const remember = Boolean(
-    scope.sessionId && scope.projectRoot && ctx.permissionPolicy?.rememberSessionApprovals !== false
+    ctx.replication &&
+      scope.sessionId &&
+      scope.projectRoot &&
+      ctx.permissionPolicy?.rememberSessionApprovals !== false
   );
   const approved = await ctx.permit({
     title: scriptPath ? `运行便携 Python 脚本：${scriptPath}` : "运行便携 Python 分析脚本",
@@ -300,7 +320,7 @@ export async function executePortablePythonTool(
     onceOnly: !remember,
     allowSessionRemember: remember,
   });
-  if (!approved) return ctx.denied();
+  if (!approved || ctx.signal?.aborted) return ctx.denied();
 
   const beforeFiles = ctx.onWrite ? await snapshotProjectFiles(ctx.projectRoot) : null;
   let notified = false;

@@ -53,8 +53,6 @@ export const HOST_WORKSPACE_READ_TOOL_NAMES = [
   "veloom_read_skill",
   "veloom_read_pdf",
   "veloom_document_render",
-  "veloom_document_convert",
-  "veloom_document_recalculate",
   "veloom_git_inspect",
   "veloom_transcribe_audio",
   "veloom_open_workbench_view",
@@ -70,6 +68,8 @@ export const HOST_WORKSPACE_READ_TOOL_NAMES = [
 ] as const;
 export const HOST_WORKSPACE_WRITE_TOOL_NAMES = [
   "veloom_edit_pdf",
+  "veloom_document_convert",
+  "veloom_document_recalculate",
   "veloom_present_files",
   "veloom_update_goal",
   "veloom_run_python",

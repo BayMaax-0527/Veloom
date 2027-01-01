@@ -8,6 +8,8 @@ import {
   isBlockedCliProviderId,
   isBlockedModelId,
 } from "@veloom/shared/BlockedProviders.js";
+import { evaluatePrivacySignals, isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
+import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 import type { ProviderConfigState, UsageInfo } from "@veloom/shared/Types.js";
 import { extractAcpPromptUsage } from "./AcpPromptUsage.js";
 import { buildPlanModeSystemPrompt } from "./AgentWorkflowSchemas.js";
@@ -16,6 +18,7 @@ import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { prepareScopedAcpProviderLaunch } from "./MainRuntimeEnv.js";
 import type { SubagentAcpRunParams } from "./SubagentService.js";
+import { hasSessionPrivacyTainted } from "./TurnPrivacyRouter.js";
 
 function findBlockedConfigModel(options?: readonly acp.SessionConfigOption[] | null): string | null {
   if (!Array.isArray(options)) return null;
@@ -283,17 +286,25 @@ export async function runDesktopAcpSubagent(
     ]
       .filter(Boolean)
       .join("\n\n");
+    const privacyEnabled = isPrivacyModeEnabled(rt.cachedPreferences);
+    const acpShield =
+      privacyEnabled &&
+      (hasSessionPrivacyTainted(rt, params.rootSessionId) ||
+        evaluatePrivacySignals({ texts: [combinedPrompt], hasLocalOnlyMaterial: params.localOnly }).isPrivate)
+        ? createReversiblePiiShield()
+        : null;
+    const outboundPrompt = acpShield ? acpShield.mask(combinedPrompt).text : combinedPrompt;
     const promptSignal = AbortSignal.any([params.signal, modeViolationAbort.signal]);
     inPrompt = true;
     try {
-      promptResponse = await client.prompt(combinedPrompt, promptSignal);
+      promptResponse = await client.prompt(outboundPrompt, promptSignal);
     } catch (err) {
       if (modeViolationError) throw modeViolationError;
       throw err;
     }
     if (modeViolationError) throw modeViolationError;
     return {
-      text,
+      text: acpShield ? acpShield.unmask(text) : text,
       stopReason: params.signal.aborted ? "cancelled" : (promptResponse.stopReason ?? "end_turn"),
       modelId: confirmedModel,
     };

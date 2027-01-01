@@ -7,7 +7,7 @@ import { useT } from "../app/UseLocale.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { PptLightweightEditor } from "./PptLightweightEditor.js";
 import { PptPreviewStage } from "./PptPreviewStage.js";
-import type { PromptAttachmentDocScope } from "./ScopedPreviewSelection.js";
+import { formatDocPagesLabel, type PromptAttachmentDocScope } from "./ScopedPreviewSelection.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
 import { WordDocPreview } from "./WordDocPreview.js";
 
@@ -309,7 +309,31 @@ export function OfficeDocPreview({
           )
         }
         onAskAi={onAskAi}
-        onAskAiScoped={onAskAiScoped}
+        onAskAiScoped={
+          onAskAiScoped
+            ? (scope) => {
+                if (data.kind === "ppt") {
+                  const slidePages = scope.pages?.length
+                    ? scope.pages
+                    : scope.startPage !== undefined
+                      ? Array.from(
+                          { length: Math.max(1, (scope.endPage ?? scope.startPage) - scope.startPage + 1) },
+                          (_, idx) => scope.startPage! + idx
+                        )
+                      : [];
+                  const pptLabel =
+                    slidePages.length > 0 ? formatDocPagesLabel("ppt", slidePages) : scope.label;
+                  onAskAiScoped({ ...scope, kind: "ppt", label: pptLabel });
+                  return;
+                }
+                if (data.kind === "word") {
+                  onAskAiScoped({ ...scope, kind: "word" });
+                  return;
+                }
+                onAskAiScoped(scope);
+              }
+            : undefined
+        }
         onMultiPagesChange={(pages) =>
           onAnchorChange(pages.length > 0 ? { kind: data.kind, multiPages: pages } : null)
         }

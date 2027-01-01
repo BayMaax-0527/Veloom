@@ -651,7 +651,8 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     return paths;
   });
 
-  handleMain("veloom:files:pickLocalAttachments", async (_e, projectRoot?: string | null) => {
+  handleWb("veloom:files:pickLocalAttachments", async (event, projectRoot?: string | null) => {
+    if (projectRoot) assertDetachedWindowProjectRoot(rt, event, projectRoot);
     const result = await chooseChatAttachmentPaths(process.platform, dialog);
     if (result.canceled || result.filePaths.length === 0) {
       return { attachments: [], warnings: [] };

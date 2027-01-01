@@ -196,6 +196,23 @@ export function createAcpActiveSteerHandler(
       }
       if (!existingSession || existingSession.archived) return true;
 
+      // Flush any buffered ACP PII unmasker tokens before committing the pre-steer assistant message.
+      const piiUnmasker = getAcpPiiUnmasker(ctx.entry);
+      if (piiUnmasker) {
+        const trailingText = piiUnmasker.text.flush();
+        if (trailingText) {
+          ctx.entry.currentBlocks.push({ id: `text-flush-${Date.now()}`, type: "text", text: trailingText });
+        }
+        const trailingThought = piiUnmasker.thought.flush();
+        if (trailingThought) {
+          ctx.entry.currentBlocks.push({
+            id: `thought-flush-${Date.now()}`,
+            type: "thought",
+            text: trailingThought,
+          });
+        }
+      }
+
       const sanitizedPre = sanitizeBlocksForPersistence(ctx.entry.currentBlocks);
       const attachedNotice = !handoffNoticeConsumed && ctx.handoffNotice ? ctx.handoffNotice : undefined;
       const preBlocks = attachedNotice ? [attachedNotice, ...sanitizedPre] : sanitizedPre;

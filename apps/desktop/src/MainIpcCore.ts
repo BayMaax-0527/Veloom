@@ -5,10 +5,12 @@ import { revokeSelectedFiles } from "./LoomiFiles.js";
 import { registerApiProfiles } from "./MainIpcApiProfiles.js";
 import { registerCoreSettingsIpc } from "./MainIpcSettings.js";
 import { mkdir, realpath, stat, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { app, dialog } from "electron";
 import { assertAllowedSessionTarget } from "@veloom/shared/BlockedProviders.js";
 import { getActiveLocale, t } from "@veloom/shared/I18nRuntime.js";
+import { isBlockedSensitiveHostPath } from "@veloom/shared/SensitivePathRules.js";
 import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
 import { z } from "zod";
 import {
@@ -45,7 +47,6 @@ import {
   clearTurnPermissions,
   closeLiveSession,
   sendEvent,
-  stopActiveFileWatcher,
   type MainRuntime,
 } from "./MainRuntime.js";
 import {
@@ -217,6 +218,19 @@ export function registerCoreIpc(rt: MainRuntime): void {
             error: "不能将项目关联到应用内部数据目录中，请选择独立的本地文件夹",
           };
         }
+        const homeDir = homedir();
+        if (
+          normalizeProjectPathForCompare(resolvedDir) === normalizeProjectPathForCompare(homeDir) ||
+          isBlockedSensitiveHostPath({
+            realTargetPath: resolvedDir,
+            dataDir: rt.dataDir,
+          }).blocked
+        ) {
+          return {
+            ok: false,
+            error: "不能将用户主目录或系统敏感目录关联为项目文件夹，请选择具体子目录",
+          };
+        }
         const targetKey = normalizeProjectPathForCompare(resolvedDir);
         const existingConflict = rt.db
           .listProjects()
@@ -238,7 +252,6 @@ export function registerCoreIpc(rt: MainRuntime): void {
         rt.terminalManager?.disposeProject?.(current.path);
         unwatchProjectFilesUnderRoot(rt, current.path);
         rt.workbenchHub?.closeWindowsForProject?.(projectId);
-        stopActiveFileWatcher(rt, { force: true });
         await rt.loomCore.settingsChanged().catch(() => {});
         return {
           ok: true,

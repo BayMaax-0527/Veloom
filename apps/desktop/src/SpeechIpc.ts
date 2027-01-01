@@ -20,7 +20,7 @@ import {
   type MediaTranscriptHost,
   transcribeWorkspaceMediaToMarkdown,
 } from "./MediaTranscriptIngest.js";
-import { createScopedIpcRegistrar } from "./SecureIpc.js";
+import { assertDetachedWindowProjectRoot, createScopedIpcRegistrar } from "./SecureIpc.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { SPEECH_EVENT_CANCELLED_PREFIX, SpeechService } from "./SpeechService.js";
 import { hasLocalOnlyTurnMaterial } from "./WebSearchTurnRuntime.js";
@@ -67,6 +67,10 @@ function broadcastSpeechChannel<
 >(rt: MainRuntime, channel: C, payload: VeloomPushEventMap[C]): void {
   sendTypedRendererEvent(rt.mainWindow, channel, payload);
   sendTypedRendererEvent(rt.loomiPopup, channel, payload);
+  const detachedWindows = rt.workbenchHub?.getDetachedBrowserWindows?.() ?? [];
+  for (const win of detachedWindows) {
+    sendTypedRendererEvent(win, channel, payload);
+  }
 }
 
 function createMediaTranscriptHost(rt: MainRuntime): MediaTranscriptHost {
@@ -156,7 +160,12 @@ export function registerSpeechIpc(rt: MainRuntime): void {
     const isLoomi = Boolean(
       rt.loomiPopup && !rt.loomiPopup.isDestroyed() && webContents.id === rt.loomiPopup.webContents.id
     );
-    return isMain || isLoomi;
+    const isDetachedWorkbench = Boolean(
+      rt.workbenchHub
+        ?.getDetachedBrowserWindows?.()
+        .some((win) => !win.isDestroyed() && win.webContents.id === webContents.id)
+    );
+    return isMain || isLoomi || isDetachedWorkbench;
   };
   const ALLOWED_HOST_PERMISSIONS = new Set(["media", "clipboard-read", "clipboard-sanitized-write"]);
 
@@ -205,7 +214,8 @@ export function registerSpeechIpc(rt: MainRuntime): void {
   });
 
   const handleMain = createScopedIpcRegistrar(rt, "main-only");
-  const handleShared = createScopedIpcRegistrar(rt, "main-or-loomi");
+  const handleMainOrWorkbench = createScopedIpcRegistrar(rt, "main-or-workbench");
+  const handleShared = createScopedIpcRegistrar(rt, "all-windows");
   const sessionIdArg = z.tuple([z.string().min(1)]);
 
   handleShared("veloom:speech:getStatus", () => rt.speechService.getStatus());
@@ -244,6 +254,9 @@ export function registerSpeechIpc(rt: MainRuntime): void {
     if (rawInput?.recordAudioPath) {
       if (popup) {
         return { ok: false, error: "悬浮窗口不支持直接落盘录音文件。" };
+      }
+      if (rawInput.projectRoot) {
+        assertDetachedWindowProjectRoot(rt, event, rawInput.projectRoot);
       }
       const checked = await validateSpeechRecordAudioTarget(rt, {
         projectRoot: rawInput.projectRoot,
@@ -341,14 +354,15 @@ export function registerSpeechIpc(rt: MainRuntime): void {
 
   const mediaHost = createMediaTranscriptHost(rt);
   const fileJobs = new Map<string, AbortController>();
-  handleMain("veloom:speech:cancelFileTranscribe", (event, jobId: string) => {
+  handleMainOrWorkbench("veloom:speech:cancelFileTranscribe", (event, jobId: string) => {
     const job = fileJobs.get(event.sender.id + ":" + jobId);
     job?.abort();
     return { ok: !!job };
   });
-  handleMain(
+  handleMainOrWorkbench(
     "veloom:speech:transcribeWorkspaceMedia",
     async (event, input: TranscribeWorkspaceMediaInput) => {
+      if (input.projectRoot) assertDetachedWindowProjectRoot(rt, event, input.projectRoot);
       const key = input.jobId && event.sender.id + ":" + input.jobId;
       if (key && fileJobs.has(key)) return { ok: false, error: "该转写任务已在运行。" };
       const controller = new AbortController();
@@ -370,7 +384,8 @@ export function registerSpeechIpc(rt: MainRuntime): void {
     }
   );
 
-  handleMain("veloom:speech:ingestDocToLoomi", (_e, input: IngestMarkdownToLoomiInput) =>
-    ingestMarkdownRecordToLoomi(mediaHost, input)
-  );
+  handleMainOrWorkbench("veloom:speech:ingestDocToLoomi", (event, input: IngestMarkdownToLoomiInput) => {
+    if (input.projectRoot) assertDetachedWindowProjectRoot(rt, event, input.projectRoot);
+    return ingestMarkdownRecordToLoomi(mediaHost, input);
+  });
 }

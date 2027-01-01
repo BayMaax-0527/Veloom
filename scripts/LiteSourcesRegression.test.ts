@@ -665,7 +665,9 @@ test("syncLiteSources preserves owner_override sources for manual style rules an
   syncLiteSources(store, access);
 
   const states = store.db
-    .prepare("SELECT source_id, collection_state FROM sources_cursor WHERE category='owner_override'")
+    .prepare(
+      "SELECT source_id, collection_state FROM sources_cursor WHERE source_id LIKE 'owner:%' AND category='agent_decision'"
+    )
     .all() as Array<{ source_id: string; collection_state: string }>;
   assert.equal(states.length, 2);
   assert.ok(states.every((s) => s.collection_state === "active"));

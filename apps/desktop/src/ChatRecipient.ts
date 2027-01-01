@@ -1,6 +1,13 @@
 import { createHash } from "node:crypto";
-import type { ApiProviderProfile, SessionRecord } from "@veloom/shared/Types.js";
+import { extractApiProfileId, isApiProviderId } from "@veloom/acp-gateway";
+import {
+  evaluatePrivacySignals,
+  isLocalOnlyModelEndpoint,
+  isPrivacyModeEnabled,
+} from "@veloom/shared/PrivacyRouting.js";
+import type { ApiProviderProfile, ProviderId, ProviderInfo, SessionRecord } from "@veloom/shared/Types.js";
 import type { MainRuntime } from "./MainRuntime.js";
+import { hasSessionPrivacyTainted, resolveConfiguredPrivacyTarget } from "./TurnPrivacyRouter.js";
 
 type Recipient = Pick<SessionRecord, "id" | "projectId" | "providerId" | "modelId">;
 
@@ -53,4 +60,183 @@ export function confirmedSummaryModel(rt: MainRuntime, session: Recipient, profi
   )
     return null;
   return model;
+}
+
+export type ResolvedCompactionTarget =
+  | {
+      kind: "api";
+      providerId: ProviderId;
+      profile: ApiProviderProfile;
+      modelId: string;
+      explicitConfigured: boolean;
+      maskPii: boolean;
+    }
+  | {
+      kind: "acp";
+      providerId: ProviderId;
+      modelId: string;
+      explicitConfigured: boolean;
+      maskPii: boolean;
+    }
+  | {
+      kind: "extractive_only";
+      reason?: string;
+    };
+
+export function resolveExplicitSummaryApiTarget(
+  rt: MainRuntime,
+  profiles: readonly ApiProviderProfile[]
+): { providerId: ProviderId; profile: ApiProviderProfile; modelId: string } | null {
+  const sid = rt.cachedPreferences.summaryProviderId;
+  if (!sid || !isApiProviderId(sid)) return null;
+  const profileId = extractApiProfileId(sid);
+  const profile = profiles.find(
+    (p) => p.id === profileId && p.enabled && !p.credentialsUnavailable && p.baseUrl.trim().length > 0
+  );
+  if (!profile) return null;
+  const modelId = rt.cachedPreferences.summaryModelId || profile.defaultModel || profile.models[0];
+  if (!modelId) return null;
+  return { providerId: sid, profile, modelId };
+}
+
+export function confirmedRecipientProfile(
+  rt: MainRuntime,
+  session: Recipient,
+  profile: ApiProviderProfile
+): boolean {
+  const model = session.modelId || profile.defaultModel || profile.models[0];
+  return Boolean(
+    model &&
+      profile.enabled &&
+      !profile.credentialsUnavailable &&
+      profile.baseUrl.trim() &&
+      session.providerId === "api:" + profile.id &&
+      recipients.get(rt)?.get(session.id) === binding(rt, session, profile)
+  );
+}
+
+export function resolveCompactionTarget(params: {
+  rt: MainRuntime;
+  session: Recipient;
+  profiles: readonly ApiProviderProfile[];
+  acpProviders: readonly ProviderInfo[];
+  transcript: string;
+  hasLocalOnlyMaterial: boolean;
+  allowedCli: () => boolean;
+}): ResolvedCompactionTarget | null {
+  const { rt, session, profiles, acpProviders, transcript, hasLocalOnlyMaterial, allowedCli } = params;
+  const prefs = rt.cachedPreferences;
+  const cli = !isApiProviderId(session.providerId);
+  const currentProfileId = cli ? null : extractApiProfileId(session.providerId);
+  const currentProfile = currentProfileId ? profiles.find((p) => p.id === currentProfileId) : undefined;
+  const currentSessionVerified = cli
+    ? Boolean(allowedCli() && session.modelId)
+    : Boolean(currentProfile && confirmedRecipientProfile(rt, session, currentProfile));
+
+  const privacyEnabled = isPrivacyModeEnabled(prefs);
+  const privacyEval = privacyEnabled
+    ? evaluatePrivacySignals({
+        texts: [transcript],
+        hasLocalOnlyMaterial,
+        priorTurnPrivacyMarked: hasSessionPrivacyTainted(rt, session.id),
+      })
+    : { isPrivate: false };
+
+  // Never send compaction transcripts to any unverified/revoked session destination.
+  if (!currentSessionVerified) {
+    return null;
+  }
+
+  if (privacyEnabled && privacyEval.isPrivate) {
+    const privacy = resolveConfiguredPrivacyTarget({
+      prefs,
+      scope: "chat",
+      profiles,
+      acpProviders,
+    });
+    if (privacy.configured) {
+      if (!privacy.target) {
+        return { kind: "extractive_only", reason: privacy.unavailableError };
+      }
+      if (privacy.target.profile) {
+        const modelId =
+          privacy.target.modelId || privacy.target.profile.defaultModel || privacy.target.profile.models[0];
+        if (!modelId) return { kind: "extractive_only" };
+        const isLocal = isLocalOnlyModelEndpoint(privacy.target.profile.baseUrl);
+        return {
+          kind: "api",
+          providerId: privacy.target.providerId,
+          profile: privacy.target.profile,
+          modelId,
+          explicitConfigured: true,
+          maskPii: !isLocal,
+        };
+      }
+      return {
+        kind: "acp",
+        providerId: privacy.target.providerId,
+        modelId: privacy.target.modelId || "",
+        explicitConfigured: true,
+        maskPii: true,
+      };
+    }
+    if (hasLocalOnlyMaterial) {
+      return { kind: "extractive_only" };
+    }
+  }
+
+  // Dedicated Summary Model in Settings:
+  // - For verified API sessions, honor a lighter summaryModelId on the SAME confirmed provider (never silently divert to an alternate unconfirmed provider).
+  // - For verified ACP sessions, honor an explicit configured API summary provider if set.
+  if (prefs.summaryProviderId) {
+    if (!cli) {
+      if (prefs.summaryProviderId !== session.providerId || !currentProfile) return null;
+      const summaryModelId =
+        prefs.summaryModelId || session.modelId || currentProfile.defaultModel || currentProfile.models[0];
+      if (!summaryModelId) return null;
+      const isLocal = isLocalOnlyModelEndpoint(currentProfile.baseUrl);
+      return {
+        kind: "api",
+        providerId: session.providerId,
+        profile: currentProfile,
+        modelId: summaryModelId,
+        explicitConfigured: true,
+        maskPii: Boolean(privacyEnabled && privacyEval.isPrivate && !isLocal),
+      };
+    }
+    const explicit = resolveExplicitSummaryApiTarget(rt, profiles);
+    if (!explicit) return null;
+    const isLocal = isLocalOnlyModelEndpoint(explicit.profile.baseUrl);
+    return {
+      kind: "api",
+      providerId: explicit.providerId,
+      profile: explicit.profile,
+      modelId: explicit.modelId,
+      explicitConfigured: true,
+      maskPii: Boolean(privacyEnabled && privacyEval.isPrivate && !isLocal),
+    };
+  }
+
+  // Default "Follow Chat Model": keep strict same-recipient verification.
+  if (cli) {
+    if (!allowedCli() || !session.modelId) return null;
+    return {
+      kind: "acp",
+      providerId: session.providerId,
+      modelId: session.modelId,
+      explicitConfigured: false,
+      maskPii: Boolean(privacyEnabled && privacyEval.isPrivate),
+    };
+  }
+  const modelId = currentProfile ? confirmedSummaryModel(rt, session, currentProfile) : null;
+  if (!currentProfile || !modelId) return null;
+  const isLocal = isLocalOnlyModelEndpoint(currentProfile.baseUrl);
+  return {
+    kind: "api",
+    providerId: session.providerId,
+    profile: currentProfile,
+    modelId,
+    explicitConfigured: false,
+    maskPii: Boolean(privacyEnabled && privacyEval.isPrivate && !isLocal),
+  };
 }

@@ -533,14 +533,15 @@ export function resolveModelThoughtLevels(
 
 export function estimateModelCostUsd(
   modelId: string | null | undefined,
-  usage: { inputTokens: number; outputTokens: number; cachedTokens?: number }
+  usage: { inputTokens: number; outputTokens: number; thoughtTokens?: number; cachedTokens?: number }
 ): number | null {
   const pricing = findModelSpec(modelId)?.pricingPerMillionUsd;
   if (!pricing) return null;
   const totalInput = Math.max(0, usage.inputTokens);
   const cached = Math.max(0, Math.min(totalInput, usage.cachedTokens ?? 0));
   const uncachedInput = totalInput - cached;
-  const output = Math.max(0, usage.outputTokens);
+  // Reasoning/thinking tokens (e.g. Gemini thoughtsTokenCount) are billed at the output token rate.
+  const output = Math.max(0, usage.outputTokens) + Math.max(0, usage.thoughtTokens ?? 0);
   const cachedRate = pricing.cachedInput ?? pricing.input;
   const usd = (uncachedInput * pricing.input + cached * cachedRate + output * pricing.output) / 1_000_000;
   return Number.isFinite(usd) ? Math.round(usd * 1_000_000) / 1_000_000 : null;

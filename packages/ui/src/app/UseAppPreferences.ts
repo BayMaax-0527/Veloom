@@ -166,7 +166,7 @@ export function useAppPreferences(params: { onTogglePalette: () => void; onToggl
         prev.locale === payload.preference ? prev : { ...prev, locale: payload.preference }
       );
     });
-  }, [veloom]);
+  }, [veloom, setPreferences]);
 
   useEffect(() => {
     document.documentElement.style.setProperty(
@@ -184,10 +184,16 @@ export function useAppPreferences(params: { onTogglePalette: () => void; onToggl
       if (!(e.metaKey || e.ctrlKey) || e.defaultPrevented) return;
       const targetEl = e.target instanceof HTMLElement ? e.target : null;
       if (targetEl?.closest(".xterm")) return;
+      // Do not mount CommandPalette behind or stack Settings on top of open modal dialogs (e.g. Onboarding).
+      const hasOpenModal = Boolean(
+        document.querySelector('[role="dialog"][data-state="open"], .vl-onboarding-overlay')
+      );
       if (!e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
+        if (hasOpenModal) return;
         e.preventDefault();
         onTogglePalette();
       } else if (!e.shiftKey && !e.altKey && e.key === ",") {
+        if (hasOpenModal) return;
         e.preventDefault();
         onToggleSettings();
       }

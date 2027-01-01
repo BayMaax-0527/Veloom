@@ -66,7 +66,15 @@ export async function evictIdleAcpSessions(
       rt.deferredSessionReloads?.delete(sid);
       if (!target) return;
       rt.liveSessions.delete(sid);
-      await Promise.all([target.client.close(), target.closeSessionBridges?.()]);
+      await Promise.all([
+        target.client.close(),
+        target.closeSessionBridges?.(),
+        target.authorizationFile
+          ? import("@veloom/shared/SafeTrash.js")
+              .then((m) => m.moveToSystemTrash(target.authorizationFile!).catch(() => {}))
+              .catch(() => {})
+          : Promise.resolve(),
+      ]);
     });
   const evicted: string[] = [];
   for (const sid of toEvict) {

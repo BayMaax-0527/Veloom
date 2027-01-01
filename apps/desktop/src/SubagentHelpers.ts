@@ -81,6 +81,8 @@ export interface SubagentServiceOptions {
   listMessages: (sessionId: string) => MessageRecord[];
   getHistoryScope?: (sessionId: string) => HistoryScope | null | undefined;
   isProjectLocalOnly?: (projectId: string) => boolean | Promise<boolean>;
+  isPrivacyModeEnabled?: () => boolean;
+  isSessionPrivacyTainted?: (sessionId: string) => boolean;
   listApiProfiles: () => Promise<ApiProviderProfile[]>;
   getDefaultProviderId?: () => ProviderId | null | undefined;
   getMaxConcurrent?: () => number;
@@ -298,14 +300,16 @@ export async function resolveDirectSubagentProfile(params: {
   historyScope?: HistoryScope | null;
   hasForkHistory?: boolean;
   localOnly?: boolean;
+  privacyModeEnabled?: boolean;
 }): Promise<
   | { ok: true; profile: ApiProviderProfile; providerId: ProviderId; modelId: string }
   | { ok: false; error: string }
 > {
+  const enforceLocalOnly = Boolean(params.localOnly && params.privacyModeEnabled !== false);
   const rawProfiles = await params.listApiProfiles().catch(() => []);
   const profiles = rawProfiles.filter((p) => {
     if (!p.enabled || p.credentialsUnavailable) return false;
-    if (params.localOnly && !isLocalOnlyModelEndpoint(p.baseUrl)) return false;
+    if (enforceLocalOnly && !isLocalOnlyModelEndpoint(p.baseUrl)) return false;
     try {
       assertAllowedApiProfile(p);
       return true;
@@ -317,7 +321,7 @@ export async function resolveDirectSubagentProfile(params: {
   if (profiles.length === 0) {
     return {
       ok: false,
-      error: params.localOnly
+      error: enforceLocalOnly
         ? "项目或轮次受仅本机（localOnly）限制，当前没有可用的本机 Direct API 模型配置。"
         : "No enabled Direct API profile is available for subagent execution.",
     };
@@ -363,6 +367,7 @@ export async function resolveDirectSubagentProfile(params: {
       targetProviderId: providerId,
       targetProfile: chosen,
       localOnly: params.localOnly,
+      privacyModeEnabled: params.privacyModeEnabled,
     });
     if (!scopeCheck.ok) return scopeCheck;
     return { ok: true, profile: chosen, providerId, modelId };

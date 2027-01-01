@@ -17,6 +17,8 @@ export interface OfficeDraftMeta {
   stagedPath: string;
   baseRevision: string;
   opsSummary: string;
+  tool?: "veloom_edit_xlsx" | "veloom_edit_docx" | "veloom_edit_pptx";
+  ops?: unknown[];
   diffRows: OfficeDraftDiffRow[];
   addedCount: number;
   removedCount: number;

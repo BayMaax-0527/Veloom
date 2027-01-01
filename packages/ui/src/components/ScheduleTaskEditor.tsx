@@ -362,7 +362,7 @@ function ActiveTaskEditor({
         ? { dirty: existingDirty, invalidReason, flush: flushExistingSave }
         : {
             dirty: formDirty,
-            invalidReason: formDirty ? (draftInvalidReason ?? t("sk.newTask")) : null,
+            invalidReason: formDirty ? draftInvalidReason : null,
             flush: async () => false,
           }
     );
@@ -375,7 +375,6 @@ function ActiveTaskEditor({
     invalidReason,
     draftInvalidReason,
     flushExistingSave,
-    t,
   ]);
 
   async function save(event: React.FormEvent) {
@@ -839,7 +838,12 @@ function ActiveTaskEditor({
                 type="button"
                 className="vl-sched-perm-trigger"
                 title={grantLabels.join(t("sk.listSeparator")) || t("sk.readOnlyProject")}
-                onClick={() => nativeAuthRef.current?.scrollIntoView({ block: "center", behavior: "smooth" })}
+                onClick={() => {
+                  const target =
+                    nativeAuthRef.current ??
+                    document.querySelector<HTMLElement>(".schedule-form .schedule-section");
+                  target?.scrollIntoView({ block: "center", behavior: "smooth" });
+                }}
               >
                 <ShieldCheck size={13} className="vl-sched-perm-ico" />
                 <span className="vl-sched-perm-text">

@@ -111,7 +111,12 @@ export async function probePluginAuthStateForRuntime(
       codex,
       command: cli.command,
       env: cli.env,
-      runExec: execFileAsync,
+      runExec: (file, args, opts) =>
+        execFileAsync(file, args, {
+          ...opts,
+          windowsHide: true,
+          ...(process.platform === "win32" && /\.(?:cmd|bat)$/i.test(file) ? { shell: true } : {}),
+        }),
     });
   }
 

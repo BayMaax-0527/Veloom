@@ -190,9 +190,15 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
         <button
           type="button"
           className="vl-sidebar-nav-item"
-          disabled={!activeProject}
+          disabled={!activeProject && navTab === "chat"}
           title={t("sidebar.newChatTooltip")}
-          onClick={props.onNewSession}
+          onClick={() => {
+            if (!activeProject) {
+              onSelectNavTab("chat");
+              return;
+            }
+            props.onNewSession();
+          }}
         >
           <SquarePen size={16} strokeWidth={1.75} />
           <span className="vl-sidebar-nav-label">{t("cc.common.newChat")}</span>

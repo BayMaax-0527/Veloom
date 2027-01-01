@@ -398,26 +398,26 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
 
       if (ev.type === "turn_released") {
         burstBySession.delete(ev.sessionId);
-        if (ev.outcome === "cancelled") {
-          if (ev.sessionId in liveTurnsRef.current) {
-            const nextRef = { ...liveTurnsRef.current };
-            delete nextRef[ev.sessionId];
-            liveTurnsRef.current = nextRef;
-          }
-          cur.setInlineAiTasksByFile((prev) => {
-            let changed = false;
-            const next: typeof prev = {};
-            for (const [fp, task] of Object.entries(prev)) {
-              if (task.sessionId === ev.sessionId && task.phase === "running") {
-                next[fp] = { ...task, phase: "reply" };
-                changed = true;
-              } else {
-                next[fp] = task;
-              }
-            }
-            return changed ? next : prev;
-          });
+        // Always clean up liveTurns on turn_released (not only outcome === "cancelled") so retry-cancel
+        // or teardown errors never leave a zombie isStreaming === true lock.
+        if (ev.sessionId in liveTurnsRef.current) {
+          const nextRef = { ...liveTurnsRef.current };
+          delete nextRef[ev.sessionId];
+          liveTurnsRef.current = nextRef;
         }
+        cur.setInlineAiTasksByFile((prev) => {
+          let changed = false;
+          const next: typeof prev = {};
+          for (const [fp, task] of Object.entries(prev)) {
+            if (task.sessionId === ev.sessionId && task.phase === "running") {
+              next[fp] = { ...task, phase: "reply" };
+              changed = true;
+            } else {
+              next[fp] = task;
+            }
+          }
+          return changed ? next : prev;
+        });
         flushLiveTurnsSnapshot();
         return;
       }
@@ -570,9 +570,13 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
         }
         flushLiveTurnsSnapshot();
         setPendingPermissionsBySession((prev) => {
-          if (!(ev.sessionId in prev)) return prev;
+          const queue = prev[ev.sessionId];
+          if (!queue) return prev;
+          const kept = queue.filter((item) => item.lifecycleOwned === true);
+          if (kept.length === queue.length) return prev;
           const next = { ...prev };
-          delete next[ev.sessionId];
+          if (kept.length === 0) delete next[ev.sessionId];
+          else next[ev.sessionId] = kept;
           return next;
         });
         setPendingElicitationsBySession((prev) => {
@@ -652,9 +656,13 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
           )
         );
         setPendingPermissionsBySession((prev) => {
-          if (!(ev.sessionId in prev)) return prev;
+          const queue = prev[ev.sessionId];
+          if (!queue) return prev;
+          const kept = queue.filter((item) => item.lifecycleOwned === true);
+          if (kept.length === queue.length) return prev;
           const next = { ...prev };
-          delete next[ev.sessionId];
+          if (kept.length === 0) delete next[ev.sessionId];
+          else next[ev.sessionId] = kept;
           return next;
         });
         setPendingElicitationsBySession((prev) => {

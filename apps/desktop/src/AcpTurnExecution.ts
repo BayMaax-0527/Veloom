@@ -1,6 +1,7 @@
 import { markCliAuthNeedsLogin } from "@veloom/acp-gateway";
 import type { DocumentScope } from "@veloom/shared/DocumentReader.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
+import type { TaskAccess } from "@veloom/shared/TaskAccess.js";
 import { extractLegacySummaryFromBlocks, sanitizeBlocksForPersistence } from "@veloom/shared/Timeline.js";
 import { checkTurnCompletion, IncompleteTurnError } from "@veloom/shared/TurnCompletion.js";
 import type {
@@ -63,6 +64,8 @@ export interface RunAcpTurnBranchParams {
   turnId?: string;
   anchorMessageId?: string | null;
   enablePiiShield?: boolean;
+  blockRawCloudImages?: boolean;
+  access?: TaskAccess;
   privacyTargetOverride?: RetryTurn["targetOverride"];
   onUserMessageSaved: (id: string) => void;
   saveAssistant: (assistant: MessageInput, stopReason: string, acpSessionId?: string) => MessageRecord;
@@ -98,11 +101,19 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
     turnId,
     anchorMessageId,
     enablePiiShield,
+    blockRawCloudImages,
+    access,
     privacyTargetOverride,
     onUserMessageSaved,
     saveAssistant,
     markSavedUserTurnFailed,
   } = params;
+
+  const prevPlanMode = rt.sessionWorkflows?.getPlanMode(sessionId) ?? false;
+  const forcedReadOnlyPlan = Boolean(access?.readOnly && !prevPlanMode);
+  if (forcedReadOnlyPlan) {
+    rt.sessionWorkflows?.setPlanMode(sessionId, true);
+  }
 
   let entry: LiveSessionEntry | null = null;
   try {
@@ -193,6 +204,7 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
         }
       },
       ...(enablePiiShield ? { enablePiiShield: true } : {}),
+      ...(blockRawCloudImages ? { blockRawCloudImages: true } : {}),
       ...(sessionRefCtx ? { instructions: sessionRefCtx } : {}),
     });
     const blocks = sanitizeBlocksForPersistence(entry.currentBlocks);
@@ -219,6 +231,7 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
       }
     }
     if (wasCancelled) {
+      recordUsage();
       if (retry) throw new Error("已停止重新生成，原对话仍可继续使用");
       const isSteerInterrupt = Boolean(rt.steerInterruptSessions?.has(sessionId));
       if (isSteerInterrupt && !entry.client.cancelTimedOut) {
@@ -282,6 +295,18 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
     if (entry) {
       await entry.mediaWorkQueue.catch(() => {});
       entry.inTurn = false;
+      if (entry.lastTurnUsage) {
+        recordAcpTurnUsage(rt, {
+          sessionId,
+          projectId: project.id,
+          providerId: entry.providerId,
+          modelId: sess.modelId || entry.configState?.currentModelId || null,
+          result: { stopReason: signal.aborted ? "cancelled" : "end_turn" },
+          lastTurnUsage: entry.lastTurnUsage,
+          acpSessionId: entry.client.sessionId ?? null,
+          startedAt: turnStartedAt,
+        });
+      }
     }
     if (!retry && signal.aborted && entry) {
       const isSteerInterrupt = Boolean(rt.steerInterruptSessions?.has(sessionId));
@@ -329,6 +354,9 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
     emitTurnErrorIfSessionPresent(rt, sessionId, message);
     return { ok: false, error: message, outcome: "error" };
   } finally {
+    if (forcedReadOnlyPlan) {
+      rt.sessionWorkflows?.setPlanMode(sessionId, prevPlanMode);
+    }
     if (entry) {
       entry.activeSteerHandler = undefined;
       entry.activeCheckpointRecorder = undefined;

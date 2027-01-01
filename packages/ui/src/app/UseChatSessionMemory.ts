@@ -249,16 +249,17 @@ export function useChatSessionMemory({
       const session = sessions.find((s) => s.id === id);
       const next = items.map((item) => {
         const { expected } = item;
+        // Never pause queued follow-ups merely because `sessions` is filtered by search or another project.
         if (
           item.route &&
-          (!session ||
-            item.route !==
-              JSON.stringify([
-                session.projectId,
-                session.providerId,
-                session.modelId,
-                access.instances?.[session.providerId],
-              ]))
+          session &&
+          item.route !==
+            JSON.stringify([
+              session.projectId,
+              session.providerId,
+              session.modelId,
+              access.instances?.[session.providerId],
+            ])
         )
           return pause(item);
         if (item.task && id === activeSessionId && item.projectId === activeProjectId) {

@@ -25,13 +25,16 @@ const maxBytes = 4 * 1024 * 1024;
 const readLimit = "日历过大或读取不完整，未更新此来源";
 function subscription(value: string) {
   const url = URL.parse(value);
+  const allowLocalhostHttp =
+    process.env.VELOOM_ALLOW_LOCALHOST_ICS === "1" ||
+    Boolean(process.env.NODE_TEST_CONTEXT || process.env.VITEST);
   check(
     url &&
       !url.username &&
       !url.password &&
       !url.hash &&
       (url.protocol === "https:" ||
-        (url.protocol === "http:" && ["127.0.0.1", "[::1]"].includes(url.hostname))),
+        (allowLocalhostHttp && url.protocol === "http:" && ["127.0.0.1", "[::1]"].includes(url.hostname))),
     "日历订阅需使用 HTTPS，不支持内嵌账号或重定向"
   );
   return url;

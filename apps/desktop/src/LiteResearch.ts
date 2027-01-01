@@ -297,7 +297,12 @@ export function createPublicResearch(
       interrupt.throwIfAborted();
       if (!available()) throw new Error("求证已过期或权限已变化");
 
-      const proxyActive = options?.proxyActive ?? hasProxyEnvVars();
+      const proxyActive =
+        options?.proxyActive ??
+        (hasProxyEnvVars() ||
+          (await import("./MainRuntimeSystem.js")
+            .then((m) => m.resolveSystemProxyActive("https://www.google.com"))
+            .catch(() => false)));
       if (!storedConfig) return makePageReader([], true);
       const config = storedConfig;
       const ready = listHostWebSearchDescriptors(config, proxyActive).filter(

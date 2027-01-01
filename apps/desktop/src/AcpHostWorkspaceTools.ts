@@ -41,7 +41,7 @@ export function createAcpHostWorkspaceToolHandler(
 ): HostWorkspaceToolHandler {
   const { rt, sessionId, project, entry } = input;
 
-  return async (name, args, reqSignal) => {
+  return async (name, rawArgs, reqSignal) => {
     const eventSessionId = entry.activeEventSessionId ?? sessionId;
     const turn = rt.activeTurns.get(eventSessionId) ?? rt.activeTurns.get(sessionId);
     if (
@@ -54,6 +54,12 @@ export function createAcpHostWorkspaceToolHandler(
       return { isError: true, outputText: "当前会话不可用或已停止" };
     }
     const signal = AbortSignal.any([turn.signal, reqSignal]);
+    const shield = getAcpPiiUnmasker(entry)?.shield;
+    const args = shield ? (unmaskToolArgsDeep(shield, rawArgs) as typeof rawArgs) : rawArgs;
+    const finalize = (res: Awaited<ReturnType<HostWorkspaceToolHandler>>) =>
+      shield && typeof res.outputText === "string" && res.outputText.length > 0
+        ? { ...res, outputText: shield.mask(res.outputText).text }
+        : res;
     const isLoomi =
       Boolean(input.isLoomi) ||
       isLoomiSessionId(sessionId) ||
@@ -64,466 +70,525 @@ export function createAcpHostWorkspaceToolHandler(
       (scope) => (scope.allowedNodeIds?.length ?? 0) > 0
     );
     const approvalCacheKey = eventSessionId.startsWith("loomi:") ? eventSessionId : sessionId;
-
-    if (name === "glob_project_files") {
-      if (branchRestricted) return { isError: true, outputText: "本轮仅授权导图选区，无法浏览项目。" };
-      await entry.foregroundHooks?.verify?.();
-      return executeGlobProjectFilesTool(project.path, args, {
-        protectedFilePatterns: (await rt.configStore.getPermissionPolicy()).protectedFilePatterns,
-        signal,
-      });
-    }
-
-    if (name === "veloom_open_workbench_view") {
-      if (isLoomi) {
-        return { isError: true, outputText: "当前会话无主工作台右栏视图" };
-      }
-      const permissionPolicy = await rt.configStore.getPermissionPolicy();
-      return executeOpenWorkbenchViewTool(args, {
-        rt,
-        sessionId: eventSessionId,
-        projectRoot: project.path,
-        permissionPolicy,
-      });
-    }
-
-    if (name === "veloom_git_inspect") {
-      if (branchRestricted) return { isError: true, outputText: "本轮仅授权导图选区，无法查看 Git 状态。" };
-      const permissionPolicy = await rt.configStore.getPermissionPolicy();
-      return executeGitInspectTool(project.path, args, {
-        protectedFilePatterns: permissionPolicy.protectedFilePatterns,
-        signal,
-      });
-    }
-
-    if (name === "veloom_transcribe_audio") {
-      if (branchRestricted) return { isError: true, outputText: "本轮仅授权导图选区，无法转写其他文件。" };
-      const permissionPolicy = await rt.configStore.getPermissionPolicy();
-      return executeAudioTranscribeTool(args, {
-        projectRoot: project.path,
-        authorizedLocalPaths: entry.activeAuthorizedPaths,
-        permissionPolicy,
-        signal,
-        offlineOnly: Boolean(getAcpPiiUnmasker(entry)) || (await hasLocalOnlyTurnMaterial(rt, project.id)),
-        transcribeAudioFile: (filePath, opts) => rt.speechService.transcribeAudioFile(filePath, opts),
-      });
-    }
-
-    if (
-      name === "veloom_mail_list_accounts" ||
-      name === "veloom_mail_search" ||
-      name === "veloom_mail_read" ||
-      name === "veloom_calendar_list_sources" ||
-      name === "veloom_calendar_list_events"
-    ) {
-      if (branchRestricted) return { isError: true, outputText: "本轮仅授权导图选区，无法查询外部来源。" };
-      const shield = getAcpPiiUnmasker(entry)?.shield;
-      const actual = shield ? (unmaskToolArgsDeep(shield, args) as typeof args) : args;
-      const result = await executeOfficeConnectorTool(rt, name, actual, signal);
-      return shield ? { ...result, outputText: shield.mask(result.outputText).text } : result;
-    }
-
-    if (name === "veloom_document_convert" || name === "veloom_document_recalculate") {
-      if (branchRestricted || isPlanMode) {
-        return { isError: true, outputText: "当前受限或计划模式下禁止文档转换或重算落盘。" };
-      }
-      const permissionPolicy = await rt.configStore.getPermissionPolicy();
-      const readOnlyMountDirs =
-        normalizeMountTable(
-          rt.cachedPreferences.projectReadOnlyMounts,
-          permissionPolicy.protectedFilePatterns
-        )[project.id] ?? [];
-      return executeOfficeDocumentTool(name, args, {
-        projectRoot: project.path,
-        authorizedLocalPaths: entry.activeAuthorizedPaths,
-        readOnlyMountDirs,
-        permissionPolicy,
-        signal,
-        permit: async (permission) => {
-          if (isPlanMode) return false;
-          const granted = await requestDirectPermission(
-            rt,
-            eventSessionId,
-            applyTaintGateToPermission(entry.turnTaintGuard, name, { ...permission, onceOnly: true }),
+    return finalize(
+      await (async () => {
+        if (name === "glob_project_files") {
+          if (branchRestricted) return { isError: true, outputText: "本轮仅授权导图选区，无法浏览项目。" };
+          await entry.foregroundHooks?.verify?.();
+          return executeGlobProjectFilesTool(project.path, args, {
+            protectedFilePatterns: (await rt.configStore.getPermissionPolicy()).protectedFilePatterns,
             signal,
-            approvalCacheKey
-          );
-          if (granted && permission.file?.path) {
-            await entry.activeCheckpointRecorder?.captureBeforeWrite(permission.file.path).catch(() => {});
-          }
-          return granted && entry.inTurn && !signal.aborted;
-        },
-        denied: () => ({ isError: true, outputText: "操作未获用户授权" }),
-        onWrite: (writtenPath) => {
-          markAppWritten(rt, writtenPath);
-          rt.loomCore?.workspaceSaved?.(writtenPath);
-          const rel = toProjectRelativePosixPath(project.path, writtenPath);
-          if (rel) entry.turnWrittenFiles.add(rel);
-        },
-      });
-    }
+          });
+        }
 
-    if (
-      name === "veloom_run_python" ||
-      name === "veloom_save_personal_skill" ||
-      name === "veloom_job_output" ||
-      name === "veloom_job_kill" ||
-      name === "veloom_job_list"
-    ) {
-      // A warm Loomi CLI keeps the same catalog across turns. Check the current binding on each call.
-      const replica = entry.activeReplication;
-      if ((isLoomi && !replica && name !== "veloom_save_personal_skill") || branchRestricted || isPlanMode)
-        return { isError: true, outputText: "当前受限会话不可执行该工具。" };
-      await entry.foregroundHooks?.verify?.();
-      if (name === "veloom_save_personal_skill")
-        return executeSavePersonalSkillTool(rt, args, signal, replica?.binding, replica?.onReviewed, {
-          sessionId: eventSessionId,
-          runId: replica?.runId ?? entry.activePythonRunId,
-          loomi: isLoomi,
-          rehearse:
-            replica?.binding.mode === "replicate"
-              ? createRehearsal({
-                  rt,
-                  replica,
-                  sessionId: eventSessionId,
-                  projectRoot: project.path,
-                  signal,
-                  shield: getAcpPiiUnmasker(entry)?.shield,
-                  policy: await rt.configStore.getPermissionPolicy(),
-                  model: {
-                    providerId: entry.providerId,
-                    modelId: entry.configState.currentModelId,
-                    thoughtLevel: entry.configState.currentThoughtLevel,
-                    modeId: entry.configState.currentModeId,
-                  },
-                  permit: (permission) =>
-                    requestDirectPermission(
-                      rt,
-                      eventSessionId,
-                      applyTaintGateToPermission(entry.turnTaintGuard, "veloom_run_python", permission),
-                      signal,
-                      approvalCacheKey
-                    ),
-                  generate: async (task) => (await import("./RehearsalAcp.js")).runRehearsalAcp(task),
-                })
-              : undefined,
-        });
-      if (name !== "veloom_run_python")
-        return executeJobTool(name, args, { sessionId: eventSessionId, registry: rt.jobRegistry }, signal);
-      const permissionPolicy = await rt.configStore.getPermissionPolicy();
-      return executePortablePythonTool(
-        replicationPythonArgs(args, replica?.paths, getAcpPiiUnmasker(entry)?.shield),
-        {
-          projectRoot: project.path,
-          dataDir: rt.dataDir,
-          sessionId: eventSessionId,
-          runId: replica?.runId ?? entry.activePythonRunId,
-          authorizedLocalPaths: replica?.paths ?? entry.activeAuthorizedPaths,
-          sessionAttachmentPaths: entry.activeAuthorizedPaths,
-          readOnlyMountDirs: replica
-            ? normalizeMountTable(
-                rt.cachedPreferences.projectReadOnlyMounts,
-                permissionPolicy.protectedFilePatterns
-              )[project.id]
-            : undefined,
-          replication: Boolean(replica),
-          rehearsal: replica?.binding.mode === "replicate",
-          jobRegistry: rt.jobRegistry,
-          runtimeService: rt.portableRuntimeService,
-          permissionPolicy,
-          signal,
-          permit: (permission) =>
-            requestDirectPermission(
+        if (name === "veloom_open_workbench_view") {
+          if (isLoomi) {
+            return { isError: true, outputText: "当前会话无主工作台右栏视图" };
+          }
+          const permissionPolicy = await rt.configStore.getPermissionPolicy();
+          return executeOpenWorkbenchViewTool(args, {
+            rt,
+            sessionId: eventSessionId,
+            projectRoot: project.path,
+            permissionPolicy,
+          });
+        }
+
+        if (name === "veloom_git_inspect") {
+          if (branchRestricted)
+            return { isError: true, outputText: "本轮仅授权导图选区，无法查看 Git 状态。" };
+          const permissionPolicy = await rt.configStore.getPermissionPolicy();
+          return executeGitInspectTool(project.path, args, {
+            protectedFilePatterns: permissionPolicy.protectedFilePatterns,
+            signal,
+          });
+        }
+
+        if (name === "veloom_transcribe_audio") {
+          if (branchRestricted)
+            return { isError: true, outputText: "本轮仅授权导图选区，无法转写其他文件。" };
+          const permissionPolicy = await rt.configStore.getPermissionPolicy();
+          return executeAudioTranscribeTool(args, {
+            projectRoot: project.path,
+            authorizedLocalPaths: entry.activeAuthorizedPaths,
+            permissionPolicy,
+            signal,
+            offlineOnly:
+              Boolean(getAcpPiiUnmasker(entry)) || (await hasLocalOnlyTurnMaterial(rt, project.id)),
+            transcribeAudioFile: (filePath, opts) => rt.speechService.transcribeAudioFile(filePath, opts),
+          });
+        }
+
+        if (
+          name === "veloom_mail_list_accounts" ||
+          name === "veloom_mail_search" ||
+          name === "veloom_mail_read" ||
+          name === "veloom_calendar_list_sources" ||
+          name === "veloom_calendar_list_events"
+        ) {
+          if (branchRestricted)
+            return { isError: true, outputText: "本轮仅授权导图选区，无法查询外部来源。" };
+          const isReadDataCall =
+            name === "veloom_mail_search" ||
+            name === "veloom_mail_read" ||
+            name === "veloom_calendar_list_events";
+          if (isReadDataCall) {
+            const granted = await requestDirectPermission(
               rt,
               eventSessionId,
-              applyTaintGateToPermission(entry.turnTaintGuard, name, permission),
+              applyTaintGateToPermission(entry.turnTaintGuard, name, {
+                kind: "read",
+                title: name.startsWith("veloom_mail_") ? "读取邮箱内容" : "读取日历日程",
+                summary: JSON.stringify(args).slice(0, 400),
+                permKey: `acp_office_connector::${name}`,
+                isReadOnly: true,
+                onceOnly: false,
+                allowSessionRemember: true,
+              }),
               signal,
               approvalCacheKey
-            ),
-          denied: () => ({ isError: true, outputText: "操作未获用户授权" }),
-          onWrite: (writtenPath) => {
-            markAppWritten(rt, writtenPath);
-            rt.loomCore?.workspaceSaved?.(writtenPath);
-            const rel = toProjectRelativePosixPath(project.path, writtenPath);
-            if (rel) entry.turnWrittenFiles.add(rel);
-          },
+            );
+            if (!granted || !entry.inTurn || signal.aborted) {
+              return { isError: true, outputText: "用户已拒绝访问邮箱/日历连接器。" };
+            }
+          }
+          const overview = await rt.loomCore?.overview?.().catch(() => null);
+          const busyCalendarIds = (overview?.options?.sources ?? [])
+            .filter((s) => s.category === "calendar" && s.localOnly)
+            .map((s) => s.account);
+          const scope = busyCalendarIds.length
+            ? { domain: rt.cachedPreferences.agent?.defaultTodoDomain ?? ("work" as const), busyCalendarIds }
+            : undefined;
+          const result = await executeOfficeConnectorTool(
+            scope ? { configStore: rt.configStore, mailOAuth: rt.mailOAuth, scope } : rt,
+            name,
+            args,
+            signal
+          );
+          if (!result.isError && isReadDataCall) {
+            entry.turnTaintGuard?.markTainted(name);
+          }
+          return result;
         }
-      );
-    }
-    if (name === "veloom_read_skill") {
-      const skillName = typeof args.name === "string" ? args.name.trim() : "";
-      if (!skillName) {
-        return { isError: true, outputText: "veloom_read_skill 需要提供技能名称 name" };
-      }
-      try {
-        const skills =
-          entry.activeTurnSkills && entry.activeTurnSkills.length > 0
-            ? entry.activeTurnSkills
-            : (
-                await loadSkillContext(rt.configStore, project.path, "", {
-                  allowCommands: true,
-                  providerId: entry.providerId,
-                  native: true,
-                  hasReadSkillTool: true,
-                  continuation: entry.activeReplication?.binding,
-                })
-              ).skills;
-        const content = await readSkillInstructions(skills, skillName, {
-          store: rt.configStore,
-          selectedSkillId: entry.activeReplication?.binding.skillId,
-          shard: args.shard,
-        });
-        return { outputText: content };
-      } catch (err) {
-        return { isError: true, outputText: err instanceof Error ? err.message : String(err) };
-      }
-    }
 
-    if (name === "veloom_present") {
-      if (!isLoomi || !entry.foregroundHooks?.present) {
-        return {
-          isError: true,
-          outputText: "当前会话未绑定 Loomi 成果暂存通道（veloom_present 仅限活跃 Loomi 回合调用）",
-        };
-      }
-      try {
-        await entry.foregroundHooks.verify?.();
-      } catch (err) {
-        return { isError: true, outputText: err instanceof Error ? err.message : "会话依据已变化" };
-      }
-      signal.throwIfAborted();
-      try {
-        const res = await entry.foregroundHooks.present(args);
-        return {
-          outputText: res.outputText,
-          isError: res.isError ?? !res.ok,
-        };
-      } catch (err) {
-        if (signal.aborted) throw err;
-        return { isError: true, outputText: err instanceof Error ? err.message : String(err) };
-      }
-    }
-
-    if (name === "veloom_loomi_settings") {
-      if (!isLoomi || !entry.foregroundHooks?.settings) {
-        return {
-          isError: true,
-          outputText: "当前会话未绑定 Loomi 设置通道（veloom_loomi_settings 仅限活跃独立 Loomi 回合调用）",
-        };
-      }
-      try {
-        await entry.foregroundHooks.verify?.();
-      } catch (err) {
-        return { isError: true, outputText: err instanceof Error ? err.message : "会话依据已变化" };
-      }
-      signal.throwIfAborted();
-      try {
-        const res = await entry.foregroundHooks.settings(args);
-        return {
-          outputText: res.outputText,
-          isError: res.isError ?? !res.ok,
-        };
-      } catch (err) {
-        if (signal.aborted) throw err;
-        return { isError: true, outputText: err instanceof Error ? err.message : String(err) };
-      }
-    }
-
-    if (branchRestricted) {
-      return {
-        isError: true,
-        outputText: "本轮仅授权查看指定导图分支，无法用其他工具绕过选区读取或编辑原件",
-      };
-    }
-
-    if (name === PDF_READ_TOOL_NAME || name === PDF_EDIT_TOOL_NAME || name === "veloom_document_render") {
-      if (name === PDF_EDIT_TOOL_NAME && isLoomi) {
-        return { isError: true, outputText: "当前会话不支持原地编辑 PDF 文档" };
-      }
-      if (name === PDF_EDIT_TOOL_NAME && isPlanMode) {
-        return {
-          isError: true,
-          outputText: "Plan mode is active (read-only research). Draft your plan before editing PDF files.",
-        };
-      }
-      const permissionPolicy = await rt.configStore.getPermissionPolicy();
-      signal.throwIfAborted();
-      const readOnlyMountDirs =
-        normalizeMountTable(
-          rt.cachedPreferences.projectReadOnlyMounts,
-          permissionPolicy.protectedFilePatterns
-        )[project.id] ?? [];
-
-      const authorizedLocalPaths = entry.activeReplication?.paths ?? entry.activeAuthorizedPaths;
-      if (name === "veloom_document_render") {
-        await entry.foregroundHooks?.verify?.();
-        const replica = entry.activeReplication;
-        const lease = replica
-          ? await rt.portableRuntimeService?.scratch.acquire(eventSessionId, replica.runId)
-          : undefined;
-        try {
-          signal.throwIfAborted();
-          return await executeOfficeDocumentTool(name, args, {
+        if (name === "veloom_document_convert" || name === "veloom_document_recalculate") {
+          if (branchRestricted || isPlanMode) {
+            return { isError: true, outputText: "当前受限或计划模式下禁止文档转换或重算落盘。" };
+          }
+          const permissionPolicy = await rt.configStore.getPermissionPolicy();
+          const readOnlyMountDirs =
+            normalizeMountTable(
+              rt.cachedPreferences.projectReadOnlyMounts,
+              permissionPolicy.protectedFilePatterns
+            )[project.id] ?? [];
+          return executeOfficeDocumentTool(name, args, {
             projectRoot: project.path,
-            // Folder attachments expand to individual file grants for this task.
+            authorizedLocalPaths: entry.activeAuthorizedPaths,
+            readOnlyMountDirs,
+            permissionPolicy,
+            signal,
+            permit: async (permission) => {
+              if (isPlanMode) return false;
+              const granted = await requestDirectPermission(
+                rt,
+                eventSessionId,
+                applyTaintGateToPermission(entry.turnTaintGuard, name, { ...permission, onceOnly: true }),
+                signal,
+                approvalCacheKey
+              );
+              if (granted && permission.file?.path) {
+                await entry.activeCheckpointRecorder
+                  ?.captureBeforeWrite(permission.file.path)
+                  .catch(() => {});
+              }
+              return granted && entry.inTurn && !signal.aborted;
+            },
+            denied: () => ({ isError: true, outputText: "操作未获用户授权" }),
+            onWrite: (writtenPath) => {
+              markAppWritten(rt, writtenPath);
+              rt.loomCore?.workspaceSaved?.(writtenPath);
+              const rel = toProjectRelativePosixPath(project.path, writtenPath);
+              if (rel) entry.turnWrittenFiles.add(rel);
+            },
+          });
+        }
+
+        if (
+          name === "veloom_run_python" ||
+          name === "veloom_save_personal_skill" ||
+          name === "veloom_job_output" ||
+          name === "veloom_job_kill" ||
+          name === "veloom_job_list"
+        ) {
+          // A warm Loomi CLI keeps the same catalog across turns. Check the current binding on each call.
+          const replica = entry.activeReplication;
+          if (
+            (isLoomi && !replica && name !== "veloom_save_personal_skill") ||
+            branchRestricted ||
+            isPlanMode
+          )
+            return { isError: true, outputText: "当前受限会话不可执行该工具。" };
+          await entry.foregroundHooks?.verify?.();
+          if (name === "veloom_save_personal_skill")
+            return executeSavePersonalSkillTool(rt, args, signal, replica?.binding, replica?.onReviewed, {
+              sessionId: eventSessionId,
+              runId: replica?.runId ?? entry.activePythonRunId,
+              loomi: isLoomi,
+              rehearse:
+                replica?.binding.mode === "replicate"
+                  ? createRehearsal({
+                      rt,
+                      replica,
+                      sessionId: eventSessionId,
+                      projectRoot: project.path,
+                      signal,
+                      shield: getAcpPiiUnmasker(entry)?.shield,
+                      policy: await rt.configStore.getPermissionPolicy(),
+                      model: {
+                        providerId: entry.providerId,
+                        modelId: entry.configState.currentModelId,
+                        thoughtLevel: entry.configState.currentThoughtLevel,
+                        modeId: entry.configState.currentModeId,
+                      },
+                      permit: (permission) =>
+                        requestDirectPermission(
+                          rt,
+                          eventSessionId,
+                          applyTaintGateToPermission(entry.turnTaintGuard, "veloom_run_python", permission),
+                          signal,
+                          approvalCacheKey
+                        ),
+                      generate: async (task) => (await import("./RehearsalAcp.js")).runRehearsalAcp(task),
+                    })
+                  : undefined,
+            });
+          if (name !== "veloom_run_python")
+            return executeJobTool(
+              name,
+              args,
+              { sessionId: eventSessionId, registry: rt.jobRegistry },
+              signal
+            );
+          const permissionPolicy = await rt.configStore.getPermissionPolicy();
+          return executePortablePythonTool(
+            replicationPythonArgs(args, replica?.paths, getAcpPiiUnmasker(entry)?.shield),
+            {
+              projectRoot: project.path,
+              dataDir: rt.dataDir,
+              sessionId: eventSessionId,
+              runId: replica?.runId ?? entry.activePythonRunId,
+              authorizedLocalPaths: replica?.paths ?? entry.activeAuthorizedPaths,
+              sessionAttachmentPaths: entry.activeAuthorizedPaths,
+              readOnlyMountDirs: replica
+                ? normalizeMountTable(
+                    rt.cachedPreferences.projectReadOnlyMounts,
+                    permissionPolicy.protectedFilePatterns
+                  )[project.id]
+                : undefined,
+              replication: Boolean(replica),
+              rehearsal: replica?.binding.mode === "replicate",
+              jobRegistry: rt.jobRegistry,
+              runtimeService: rt.portableRuntimeService,
+              permissionPolicy,
+              signal,
+              permit: (permission) =>
+                requestDirectPermission(
+                  rt,
+                  eventSessionId,
+                  applyTaintGateToPermission(entry.turnTaintGuard, name, permission),
+                  signal,
+                  approvalCacheKey
+                ),
+              denied: () => ({ isError: true, outputText: "操作未获用户授权" }),
+              onWrite: (writtenPath) => {
+                markAppWritten(rt, writtenPath);
+                rt.loomCore?.workspaceSaved?.(writtenPath);
+                const rel = toProjectRelativePosixPath(project.path, writtenPath);
+                if (rel) entry.turnWrittenFiles.add(rel);
+              },
+            }
+          );
+        }
+        if (name === "veloom_read_skill") {
+          const skillName = typeof args.name === "string" ? args.name.trim() : "";
+          if (!skillName) {
+            return { isError: true, outputText: "veloom_read_skill 需要提供技能名称 name" };
+          }
+          try {
+            const skills =
+              entry.activeTurnSkills && entry.activeTurnSkills.length > 0
+                ? entry.activeTurnSkills
+                : (
+                    await loadSkillContext(rt.configStore, project.path, "", {
+                      allowCommands: true,
+                      providerId: entry.providerId,
+                      native: true,
+                      hasReadSkillTool: true,
+                      continuation: entry.activeReplication?.binding,
+                    })
+                  ).skills;
+            const content = await readSkillInstructions(skills, skillName, {
+              store: rt.configStore,
+              selectedSkillId: entry.activeReplication?.binding.skillId,
+              shard: args.shard,
+            });
+            return { outputText: content };
+          } catch (err) {
+            return { isError: true, outputText: err instanceof Error ? err.message : String(err) };
+          }
+        }
+
+        if (name === "veloom_present") {
+          if (!isLoomi || !entry.foregroundHooks?.present) {
+            return {
+              isError: true,
+              outputText: "当前会话未绑定 Loomi 成果暂存通道（veloom_present 仅限活跃 Loomi 回合调用）",
+            };
+          }
+          try {
+            await entry.foregroundHooks.verify?.();
+          } catch (err) {
+            return { isError: true, outputText: err instanceof Error ? err.message : "会话依据已变化" };
+          }
+          signal.throwIfAborted();
+          try {
+            const res = await entry.foregroundHooks.present(args);
+            return {
+              outputText: res.outputText,
+              isError: res.isError ?? !res.ok,
+            };
+          } catch (err) {
+            if (signal.aborted) throw err;
+            return { isError: true, outputText: err instanceof Error ? err.message : String(err) };
+          }
+        }
+
+        if (name === "veloom_loomi_settings") {
+          if (!isLoomi || !entry.foregroundHooks?.settings) {
+            return {
+              isError: true,
+              outputText:
+                "当前会话未绑定 Loomi 设置通道（veloom_loomi_settings 仅限活跃独立 Loomi 回合调用）",
+            };
+          }
+          try {
+            await entry.foregroundHooks.verify?.();
+          } catch (err) {
+            return { isError: true, outputText: err instanceof Error ? err.message : "会话依据已变化" };
+          }
+          signal.throwIfAborted();
+          try {
+            const res = await entry.foregroundHooks.settings(args);
+            return {
+              outputText: res.outputText,
+              isError: res.isError ?? !res.ok,
+            };
+          } catch (err) {
+            if (signal.aborted) throw err;
+            return { isError: true, outputText: err instanceof Error ? err.message : String(err) };
+          }
+        }
+
+        if (branchRestricted) {
+          return {
+            isError: true,
+            outputText: "本轮仅授权查看指定导图分支，无法用其他工具绕过选区读取或编辑原件",
+          };
+        }
+
+        if (name === PDF_READ_TOOL_NAME || name === PDF_EDIT_TOOL_NAME || name === "veloom_document_render") {
+          if (name === PDF_EDIT_TOOL_NAME && isLoomi) {
+            return { isError: true, outputText: "当前会话不支持原地编辑 PDF 文档" };
+          }
+          if (name === PDF_EDIT_TOOL_NAME && isPlanMode) {
+            return {
+              isError: true,
+              outputText:
+                "Plan mode is active (read-only research). Draft your plan before editing PDF files.",
+            };
+          }
+          const permissionPolicy = await rt.configStore.getPermissionPolicy();
+          signal.throwIfAborted();
+          const readOnlyMountDirs =
+            normalizeMountTable(
+              rt.cachedPreferences.projectReadOnlyMounts,
+              permissionPolicy.protectedFilePatterns
+            )[project.id] ?? [];
+
+          const authorizedLocalPaths = entry.activeReplication?.paths ?? entry.activeAuthorizedPaths;
+          if (name === "veloom_document_render") {
+            await entry.foregroundHooks?.verify?.();
+            const replica = entry.activeReplication;
+            const lease = replica
+              ? await rt.portableRuntimeService?.scratch.acquire(eventSessionId, replica.runId)
+              : undefined;
+            try {
+              signal.throwIfAborted();
+              return await executeOfficeDocumentTool(name, args, {
+                projectRoot: project.path,
+                // Folder attachments expand to individual file grants for this task.
+                authorizedLocalPaths,
+                readOnlyMountDirs,
+                permissionPolicy,
+                signal,
+                replication: Boolean(replica),
+                scratchDir: lease?.dir,
+                permit: async () => false,
+                denied: () => ({ isError: true, outputText: "文档快照仅读取已授权文件" }),
+                onWrite: () => {},
+              });
+            } finally {
+              lease?.release();
+            }
+          }
+
+          if (name === PDF_READ_TOOL_NAME) {
+            const rawPath = typeof args.path === "string" ? args.path.trim() : "";
+            let preResolved: { path: string; relativePath: string; insideProject: boolean };
+            try {
+              preResolved = await resolveAuthorizedOfficePath({
+                projectRoot: project.path,
+                rawPath,
+                mode: "read",
+                authorizedLocalPaths,
+                readOnlyMountDirs,
+                protectedFilePatterns: permissionPolicy.protectedFilePatterns,
+              });
+            } catch (err) {
+              return { isError: true, outputText: err instanceof Error ? err.message : String(err) };
+            }
+            const approved = await requestDirectPermission(
+              rt,
+              eventSessionId,
+              {
+                kind: "read",
+                title: "读取 PDF 文档",
+                summary: `读取 PDF：${preResolved.relativePath}`,
+                permKey: JSON.stringify(["read", project.path, preResolved.path, PDF_READ_TOOL_NAME]),
+                isReadOnly: true,
+                ...(preResolved.insideProject ? {} : { onceOnly: true }),
+              },
+              signal,
+              approvalCacheKey
+            );
+            if (!approved) return { isError: true, outputText: "读取 PDF 未获用户授权" };
+            await entry.foregroundHooks?.verify?.();
+            signal.throwIfAborted();
+          }
+
+          const res = await executePdfDocumentTool(name, args, {
+            projectRoot: project.path,
             authorizedLocalPaths,
             readOnlyMountDirs,
             permissionPolicy,
             signal,
-            replication: Boolean(replica),
-            scratchDir: lease?.dir,
-            permit: async () => false,
-            denied: () => ({ isError: true, outputText: "文档快照仅读取已授权文件" }),
-            onWrite: () => {},
-          });
-        } finally {
-          lease?.release();
-        }
-      }
-
-      if (name === PDF_READ_TOOL_NAME) {
-        const rawPath = typeof args.path === "string" ? args.path.trim() : "";
-        let preResolved: { path: string; relativePath: string; insideProject: boolean };
-        try {
-          preResolved = await resolveAuthorizedOfficePath({
-            projectRoot: project.path,
-            rawPath,
-            mode: "read",
-            authorizedLocalPaths,
-            readOnlyMountDirs,
-            protectedFilePatterns: permissionPolicy.protectedFilePatterns,
-          });
-        } catch (err) {
-          return { isError: true, outputText: err instanceof Error ? err.message : String(err) };
-        }
-        const approved = await requestDirectPermission(
-          rt,
-          eventSessionId,
-          {
-            kind: "read",
-            title: "读取 PDF 文档",
-            summary: `读取 PDF：${preResolved.relativePath}`,
-            permKey: JSON.stringify(["read", project.path, preResolved.path, PDF_READ_TOOL_NAME]),
-            isReadOnly: true,
-            ...(preResolved.insideProject ? {} : { onceOnly: true }),
-          },
-          signal,
-          approvalCacheKey
-        );
-        if (!approved) return { isError: true, outputText: "读取 PDF 未获用户授权" };
-        await entry.foregroundHooks?.verify?.();
-        signal.throwIfAborted();
-      }
-
-      const res = await executePdfDocumentTool(name, args, {
-        projectRoot: project.path,
-        authorizedLocalPaths,
-        readOnlyMountDirs,
-        permissionPolicy,
-        signal,
-        permit: async (permission) => {
-          if (isPlanMode) return false;
-          const relSummary = permission.file?.path
-            ? relative(project.path, permission.file.path) || permission.file.path
-            : "";
-          const granted = await requestDirectPermission(
-            rt,
-            eventSessionId,
-            {
-              ...permission,
-              onceOnly: true,
-              summary: [relSummary, permission.summary].filter(Boolean).join("\n"),
+            permit: async (permission) => {
+              if (isPlanMode) return false;
+              const relSummary = permission.file?.path
+                ? relative(project.path, permission.file.path) || permission.file.path
+                : "";
+              const granted = await requestDirectPermission(
+                rt,
+                eventSessionId,
+                {
+                  ...permission,
+                  onceOnly: true,
+                  summary: [relSummary, permission.summary].filter(Boolean).join("\n"),
+                },
+                signal,
+                approvalCacheKey
+              );
+              if (granted) {
+                await entry.foregroundHooks?.verify?.();
+                if (permission.file?.path) {
+                  await entry.activeCheckpointRecorder
+                    ?.captureBeforeWrite(permission.file.path)
+                    .catch(() => {});
+                }
+              }
+              return granted && entry.inTurn && !signal.aborted;
             },
-            signal,
-            approvalCacheKey
+            denied: () => ({ isError: true, outputText: "操作未获用户授权" }),
+            onWrite: (writtenPath) => {
+              markAppWritten(rt, writtenPath);
+              rt.loomCore?.workspaceSaved?.(writtenPath);
+              const rel = toProjectRelativePosixPath(project.path, writtenPath);
+              if (rel) entry.turnWrittenFiles.add(rel);
+            },
+          });
+          return { outputText: res.outputText, isError: res.isError };
+        }
+
+        if (name === "veloom_ask_user") {
+          if (!rt.sessionWorkflows || (isLoomi && !entry.activeReplication))
+            return { isError: true, outputText: "当前会话未启用问答工具" };
+          return executeAgentWorkflowTool(
+            name,
+            args,
+            { sessionId: eventSessionId, manager: rt.sessionWorkflows },
+            { projectRoot: project.path, signal }
           );
-          if (granted) {
-            await entry.foregroundHooks?.verify?.();
-            if (permission.file?.path) {
-              await entry.activeCheckpointRecorder?.captureBeforeWrite(permission.file.path).catch(() => {});
+        }
+
+        if (name === PRESENT_FILES_TOOL_NAME) {
+          if (isPlanMode) {
+            return {
+              isError: true,
+              outputText:
+                "Plan mode is active (read-only research). Complete execution before presenting deliverables.",
+            };
+          }
+          if (isLoomi || !rt.sessionWorkflows) {
+            return { isError: true, outputText: "当前会话未启用成果交付卡" };
+          }
+          const permissionPolicy = await rt.configStore.getPermissionPolicy();
+          signal.throwIfAborted();
+          const res = await executeAgentWorkflowTool(
+            PRESENT_FILES_TOOL_NAME,
+            args,
+            { sessionId: eventSessionId, manager: rt.sessionWorkflows },
+            {
+              projectRoot: project.path,
+              permissionPolicy,
+              dataDir: rt.dataDir,
+              signal,
+            }
+          );
+          return { outputText: res.outputText, isError: res.isError };
+        }
+
+        if (name === GET_GOAL_TOOL_NAME || name === UPDATE_GOAL_TOOL_NAME) {
+          if ((isLoomi && !entry.activeReplication) || !rt.goalDriver) {
+            return { isError: true, outputText: "当前会话未启用持续目标工具" };
+          }
+          if (name === UPDATE_GOAL_TOOL_NAME && isPlanMode) {
+            return {
+              isError: true,
+              outputText:
+                "Plan mode is active (read-only research). Approve the plan before updating goal state.",
+            };
+          }
+          const res = await executeBoundGoalTool(name, args, {
+            resumeWaiting: entry.activeReplication?.resumeWaiting,
+            sessionId: eventSessionId,
+            driver: rt.goalDriver,
+          });
+          if (!res.isError && args.resumeRunId && entry.activeReplication) {
+            entry.activePythonRunId = entry.activeReplication.runId;
+            try {
+              await writeAcpTurnAccess(entry);
+            } catch (error) {
+              turn.abort();
+              const { closeLiveSession } = await import("./MainRuntimeEnv.js");
+              void closeLiveSession(rt, sessionId).catch(() => {});
+              throw error;
             }
           }
-          return granted && entry.inTurn && !signal.aborted;
-        },
-        denied: () => ({ isError: true, outputText: "操作未获用户授权" }),
-        onWrite: (writtenPath) => {
-          markAppWritten(rt, writtenPath);
-          rt.loomCore?.workspaceSaved?.(writtenPath);
-          const rel = toProjectRelativePosixPath(project.path, writtenPath);
-          if (rel) entry.turnWrittenFiles.add(rel);
-        },
-      });
-      return { outputText: res.outputText, isError: res.isError };
-    }
-
-    if (name === "veloom_ask_user") {
-      if (!rt.sessionWorkflows || (isLoomi && !entry.activeReplication))
-        return { isError: true, outputText: "当前会话未启用问答工具" };
-      return executeAgentWorkflowTool(
-        name,
-        args,
-        { sessionId: eventSessionId, manager: rt.sessionWorkflows },
-        { projectRoot: project.path, signal }
-      );
-    }
-
-    if (name === PRESENT_FILES_TOOL_NAME) {
-      if (isPlanMode) {
-        return {
-          isError: true,
-          outputText:
-            "Plan mode is active (read-only research). Complete execution before presenting deliverables.",
-        };
-      }
-      if (isLoomi || !rt.sessionWorkflows) {
-        return { isError: true, outputText: "当前会话未启用成果交付卡" };
-      }
-      const permissionPolicy = await rt.configStore.getPermissionPolicy();
-      signal.throwIfAborted();
-      const res = await executeAgentWorkflowTool(
-        PRESENT_FILES_TOOL_NAME,
-        args,
-        { sessionId: eventSessionId, manager: rt.sessionWorkflows },
-        {
-          projectRoot: project.path,
-          permissionPolicy,
-          dataDir: rt.dataDir,
-          signal,
+          return { outputText: res.outputText, isError: res.isError };
         }
-      );
-      return { outputText: res.outputText, isError: res.isError };
-    }
 
-    if (name === GET_GOAL_TOOL_NAME || name === UPDATE_GOAL_TOOL_NAME) {
-      if ((isLoomi && !entry.activeReplication) || !rt.goalDriver) {
-        return { isError: true, outputText: "当前会话未启用持续目标工具" };
-      }
-      if (name === UPDATE_GOAL_TOOL_NAME && isPlanMode) {
-        return {
-          isError: true,
-          outputText:
-            "Plan mode is active (read-only research). Approve the plan before updating goal state.",
-        };
-      }
-      const res = await executeBoundGoalTool(name, args, {
-        resumeWaiting: entry.activeReplication?.resumeWaiting,
-        sessionId: eventSessionId,
-        driver: rt.goalDriver,
-      });
-      if (!res.isError && args.resumeRunId && entry.activeReplication) {
-        entry.activePythonRunId = entry.activeReplication.runId;
-        try {
-          await writeAcpTurnAccess(entry);
-        } catch (error) {
-          turn.abort();
-          const { closeLiveSession } = await import("./MainRuntimeEnv.js");
-          void closeLiveSession(rt, sessionId).catch(() => {});
-          throw error;
-        }
-      }
-      return { outputText: res.outputText, isError: res.isError };
-    }
-
-    return { isError: true, outputText: `未知工作台宿主工具：${name}` };
+        return { isError: true, outputText: `未知工作台宿主工具：${name}` };
+      })()
+    );
   };
 }

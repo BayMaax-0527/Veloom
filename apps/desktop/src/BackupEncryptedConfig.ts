@@ -158,6 +158,9 @@ export function exportEncryptedConfig(name: string, input: unknown, codec?: Secr
         ...item,
         headers: decodedHeaders,
         env: decodeSecretRecord(codec, item.env),
+        ...(typeof item.oauthClientSecret === "string"
+          ? { oauthClientSecret: decodeSecretString(codec, item.oauthClientSecret) }
+          : {}),
       };
     }
     return { mcpServers: out };
@@ -181,6 +184,10 @@ export function exportEncryptedConfig(name: string, input: unknown, codec?: Secr
             ? { refreshToken: decodeSecretString(codec, entry.refreshToken) }
             : {}),
           ...(typeof entry.token === "string" ? { token: decodeSecretString(codec, entry.token) } : {}),
+          ...(typeof entry.secret === "string" ? { secret: decodeSecretString(codec, entry.secret) } : {}),
+          ...(typeof entry.legacyToken === "string"
+            ? { legacyToken: decodeSecretString(codec, entry.legacyToken) }
+            : {}),
         };
       }
     }
@@ -351,6 +358,9 @@ export function restoreEncryptedConfig(
         ...item,
         headers: encodeSecretRecord(codec, item.headers),
         env: safeEnv,
+        ...(typeof item.oauthClientSecret === "string"
+          ? { oauthClientSecret: encodeSecretString(codec, item.oauthClientSecret) }
+          : {}),
       };
     }
     result = { mcpServers: out };
@@ -373,6 +383,10 @@ export function restoreEncryptedConfig(
             ? { refreshToken: encodeSecretString(codec, entry.refreshToken) }
             : {}),
           ...(typeof entry.token === "string" ? { token: encodeSecretString(codec, entry.token) } : {}),
+          ...(typeof entry.secret === "string" ? { secret: encodeSecretString(codec, entry.secret) } : {}),
+          ...(typeof entry.legacyToken === "string"
+            ? { legacyToken: encodeSecretString(codec, entry.legacyToken) }
+            : {}),
         };
       }
     }

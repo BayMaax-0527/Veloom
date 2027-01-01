@@ -48,6 +48,7 @@ export function buildDetachedWorkbenchApi(api: VeloomApi) {
       duplicateItem: api.files.duplicateItem,
       deleteItem: api.files.deleteItem,
       importFiles: api.files.importFiles,
+      pickLocalAttachments: api.files.pickLocalAttachments,
       revealInFinder: api.files.revealInFinder,
       openExternalUrl: api.files.openExternalUrl,
       saveExportFile: api.files.saveExportFile,
@@ -76,6 +77,22 @@ export function buildDetachedWorkbenchApi(api: VeloomApi) {
     git: api.git,
     terminal: api.terminal,
     surface: api.surface,
+    speech: api.speech
+      ? {
+          getStatus: api.speech.getStatus,
+          checkMicPermission: api.speech.checkMicPermission,
+          startSession: api.speech.startSession,
+          pushAudioChunk: api.speech.pushAudioChunk,
+          stopSession: api.speech.stopSession,
+          cancelSession: api.speech.cancelSession,
+          openSettings: api.speech.openSettings,
+          transcribeWorkspaceMedia: api.speech.transcribeWorkspaceMedia,
+          cancelFileTranscribe: api.speech.cancelFileTranscribe,
+          ingestDocToLoomi: api.speech.ingestDocToLoomi,
+          onSessionEvent: api.speech.onSessionEvent,
+          onFileTranscribeProgress: api.speech.onFileTranscribeProgress,
+        }
+      : undefined,
     browserBridge: api.browserBridge,
     agent: {
       createSidechat: api.agent.createSidechat,

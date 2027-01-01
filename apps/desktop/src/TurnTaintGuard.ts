@@ -16,6 +16,7 @@ const HIGH_RISK_EXPORT_TOOLS = new Set([
   "veloom_run_python",
   "veloom_session_send_message",
   "veloom_send_session_message",
+  "web_fetch",
 ]);
 
 const TAINT_GATED_BROWSER_ACTIONS = new Set([
@@ -67,6 +68,8 @@ export function isUntrustedExternalTool(toolName: string): boolean {
     lower.includes("mail_read") ||
     lower.includes("mail_search") ||
     lower.includes("mail_fetch") ||
+    lower.includes("calendar_list_events") ||
+    lower.includes("calendar_read") ||
     lower.includes("web_search")
   ) {
     return true;

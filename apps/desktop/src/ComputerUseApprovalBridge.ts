@@ -112,6 +112,12 @@ export function notifyComputerUseTurnEnded(rt: MainRuntime, sessionId: string): 
  * Revokes an application's in-memory session approval cache, top-bar grant badge,
  * and active CUA MCP connections so denied/revoked rules take effect immediately.
  */
+export function resetComputerUseProxies(rt: MainRuntime, reason = "revoke"): void {
+  const hostPromise = hostByRuntime.get(rt);
+  if (!hostPromise) return;
+  void hostPromise.then((host) => host?.resetActiveProxies(reason)).catch(() => {});
+}
+
 export async function clearComputerUseAppGrantState(rt: MainRuntime, appKeyOrName: string): Promise<void> {
   const normalized = normalizeAppKey(appKeyOrName);
   for (const set of rt.apiSessionApprovedPermissions.values()) {
@@ -415,6 +421,16 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
     }
 
     if (msg.type === "session_fallback_confirm") {
+      const isPlanMode =
+        !eventSessionId.startsWith("loomi:") &&
+        !eventSessionId.startsWith("loomi-scope:") &&
+        Boolean(rt.sessionWorkflows?.getPlanMode(eventSessionId));
+      if (isPlanMode) {
+        send({ id: msg.id, ok: false, decision: "Deny", reason: "计划模式下禁止桌面操控" });
+        return;
+      }
+      const isTainted = Boolean(rt.liveSessions.get(poolSessionId)?.turnTaintGuard?.isTainted());
+      const requireLive = resuming || isTainted;
       const turnSignal =
         rt.activeTurns.get(eventSessionId)?.signal ?? rt.activeTurns.get(poolSessionId)?.signal;
       const description = msg.description || t("rt.perm.cuaFallbackDefaultSummary");
@@ -424,11 +440,11 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
         {
           kind: "execute",
           title: t("rt.perm.cuaFallbackTitle"),
-          requireLiveConfirm: resuming,
+          requireLiveConfirm: requireLive,
           summary: resuming ? [t("rt.perm.cuaResume"), description].join("\n") : description,
           permKey: `cua_session_fallback::${poolSessionId}`,
-          onceOnly: false,
-          cua: { highRisk: false },
+          onceOnly: isTainted,
+          cua: { highRisk: isTainted },
         },
         turnSignal,
         poolSessionId
@@ -447,6 +463,15 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
     }
 
     if (msg.type === "elicit") {
+      const isPlanMode =
+        !eventSessionId.startsWith("loomi:") &&
+        !eventSessionId.startsWith("loomi-scope:") &&
+        Boolean(rt.sessionWorkflows?.getPlanMode(eventSessionId));
+      if (isPlanMode) {
+        send({ id: msg.id, ok: false, decision: "Deny", reason: "计划模式下禁止桌面操控" });
+        return;
+      }
+      const isTainted = Boolean(rt.liveSessions.get(poolSessionId)?.turnTaintGuard?.isTainted());
       const parsed = parseDshElicitationMessage(msg.message || "");
       const policy = await readComputerUsePolicy(rt.dataDir);
       const verdict = evaluateComputerUseTargetPolicy({
@@ -467,7 +492,7 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
         return;
       }
 
-      if (verdict.decision === "allow_session" && !resuming) {
+      if (verdict.decision === "allow_session" && !resuming && !isTainted) {
         // Always return session-scoped approval to upstream so Veloom remains the revocable source of truth.
         monitorHub.onAuthResolved(
           eventSessionId,
@@ -541,7 +566,7 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
           isPointer: parsed.isPointerConsent,
           used: false,
         });
-      } else {
+      } else if (onceOnlyGrantsBySession.get(poolSessionId)?.appKey === appKey) {
         onceOnlyGrantsBySession.delete(poolSessionId);
       }
       monitorHub.onAuthResolved(eventSessionId, appKey, appName, true, onceOnly ? "once" : "session");

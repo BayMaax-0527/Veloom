@@ -12,6 +12,7 @@ import type {
   WorkbenchForwardTargetSessionMode,
   WorkbenchStateUpdatePayload,
 } from "@veloom/shared/WorkbenchWindowTypes.js";
+import { sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { applySidechatStreamEvent } from "../app/UseAgentPowerTools.js";
 import { syncDocumentLocale, useT } from "../app/UseLocale.js";
@@ -38,6 +39,7 @@ import {
   type WorkbenchDockContext,
 } from "./UseWorkbenchDockSync.js";
 import { resolveDefaultSendTarget } from "./WorkbenchDockRoutingHelpers.js";
+import { publishWorkbenchFocus } from "./WorkbenchFocusEvents.js";
 
 export interface DetachedWorkbenchWindowProps {
   windowId: DetachedWorkbenchWindowId;
@@ -231,6 +233,19 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
       }
       if (ev.type === "draft_updated") {
         setDrafts((prev) => prev.map((d) => (d.draftId === ev.draft.draftId ? ev.draft : d)));
+        return;
+      }
+      if (ev.type === "workbench_focus") {
+        const root = groupCtxRef.current.projectRoot;
+        if (!root || !sameWorkspacePath(ev.projectRoot, root)) return;
+        publishWorkbenchFocus({
+          projectRoot: ev.projectRoot,
+          view: ev.view,
+          path: ev.path,
+          relativePath: ev.relativePath,
+          draftId: ev.draftId,
+          anchor: ev.anchor,
+        });
         return;
       }
       if (ev.type === "browser_download_updated") {
@@ -776,7 +791,7 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
             onRefreshDrafts={refreshDrafts}
             onOpenInlineAiReply={handleOpenInlineAiReply}
             onAskAiForSelection={handleAskAiForSelection}
-            allowChatTodo={false}
+            allowChatTodo={true}
             detachedSendTarget={detachedSendTarget}
             onAttachFileToChat={handleAttachToMainChat}
             onAttachImageToChat={handleAttachToMainChat}

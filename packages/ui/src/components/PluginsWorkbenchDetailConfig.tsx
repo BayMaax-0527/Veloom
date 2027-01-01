@@ -371,7 +371,13 @@ export function PluginsWorkbenchDetailConfig({
     });
   }
 
-  if (!open) return null;
+  const hasRenderableConfig = Boolean(
+    entry.mcpServer ||
+      entry.manifest?.id === BUILTIN_MAIL_PLUGIN_ID ||
+      entry.manifest?.id === BUILTIN_CALENDAR_PLUGIN_ID ||
+      entry.manifest?.cli
+  );
+  if (!open || !hasRenderableConfig) return null;
 
   const settingsSchema = entry.manifest?.settingsSchema ?? [];
   const senseSources = entry.manifest?.senseSources ?? [];

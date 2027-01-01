@@ -31,7 +31,7 @@ import {
   X,
 } from "lucide-react";
 import type React from "react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { BundleService } from "./PluginBundleTools.js";
@@ -112,6 +112,7 @@ export function PluginsWorkbenchDetail({
 }: PluginsWorkbenchDetailProps) {
   const { t } = useT();
   const [expandedSkillsKey, setExpandedSkillsKey] = useState<string | null>(null);
+  const configSectionRef = useRef<HTMLDivElement | null>(null);
   const showAllSkills = expandedSkillsKey === detailKey;
 
   if (!activeDetail) {
@@ -229,6 +230,39 @@ export function PluginsWorkbenchDetail({
     const effectiveState: PluginAuthState = !entry.enabled ? "disabled" : (probe?.state ?? entry.authState);
     const isChecking = checkingAuth.has(entry.key) && checkingAuth.get(entry.key) === (probe ?? null);
     const isLogging = Boolean(loggingInKeys?.has(entry.key) || loggingInKey === entry.key);
+    const entryHasConfigCard = Boolean(
+      entry.mcpServer ||
+        entry.manifest?.id === BUILTIN_MAIL_PLUGIN_ID ||
+        entry.manifest?.id === BUILTIN_CALENDAR_PLUGIN_ID ||
+        entry.manifest?.cli
+    );
+    const entryConfigForcedOpen = Boolean(
+      probe?.requiresOAuthClientConfig ||
+        probe?.missingConfigKeys?.length ||
+        entry.manifest?.id === BUILTIN_MAIL_PLUGIN_ID ||
+        entry.manifest?.id === BUILTIN_CALENDAR_PLUGIN_ID
+    );
+    const scrollToConfigCard = () => {
+      requestAnimationFrame(() => {
+        const container = configSectionRef.current;
+        if (!container) return;
+        container.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        const focusable = container.querySelector<HTMLElement>(
+          "input:not([disabled]):not([readonly]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])"
+        );
+        focusable?.focus({ preventScroll: true });
+      });
+    };
+    const handleConfigurePrimaryClick = () => {
+      if (!entryHasConfigCard) {
+        void onRunAuthProbe(entry);
+        return;
+      }
+      if (!configOpen && !entryConfigForcedOpen) {
+        onToggleConfigOpen();
+      }
+      scrollToConfigCard();
+    };
 
     if (!entry.enabled) {
       if (!entry.manifest && !entry.mcpServer && entry.sourceKind !== "antigravity") {
@@ -269,9 +303,9 @@ export function PluginsWorkbenchDetail({
         entry.sourceKind === "antigravity";
       if (!supportsBrowserLogin) {
         return (
-          <button type="button" className="vl-mp-primary-btn" onClick={onToggleConfigOpen}>
+          <button type="button" className="vl-mp-primary-btn" onClick={handleConfigurePrimaryClick}>
             <SlidersHorizontal size={14} />
-            <span>{t("pc.detail.configureAuth")}</span>
+            <span>{entryHasConfigCard ? t("pc.detail.configureAuth") : t("pc.detail.checkStatus")}</span>
           </button>
         );
       }
@@ -292,9 +326,21 @@ export function PluginsWorkbenchDetail({
     if (effectiveState === "needs_config" || effectiveState === "error") {
       const needsOAuthSetup = Boolean(probe?.requiresOAuthClientConfig);
       return (
-        <button type="button" className="vl-mp-primary-btn" onClick={onToggleConfigOpen}>
-          {needsOAuthSetup ? <LogIn size={14} /> : <SlidersHorizontal size={14} />}
-          <span>{needsOAuthSetup ? t("pc.detail.configureLogin") : t("pc.detail.configure")}</span>
+        <button type="button" className="vl-mp-primary-btn" onClick={handleConfigurePrimaryClick}>
+          {!entryHasConfigCard ? (
+            <RefreshCw size={14} />
+          ) : needsOAuthSetup ? (
+            <LogIn size={14} />
+          ) : (
+            <SlidersHorizontal size={14} />
+          )}
+          <span>
+            {!entryHasConfigCard
+              ? t("pc.detail.checkStatus")
+              : needsOAuthSetup
+                ? t("pc.detail.configureLogin")
+                : t("pc.detail.configure")}
+          </span>
         </button>
       );
     }
@@ -613,22 +659,24 @@ export function PluginsWorkbenchDetail({
 
         {/* Inline Configuration Panel (MCP / Mail / Calendar / Generic CLI) */}
         {isInstalled && entry && (
-          <PluginsWorkbenchDetailConfig
-            open={configOpen || configForcedOpen}
-            entry={entry}
-            authProbe={activeProbe}
-            checkingAuth={checkingAuth.has(entry.key)}
-            loggingIn={Boolean(loggingInKeys?.has(entry.key) || loggingInKey === entry.key)}
-            busyKeys={busyKeys}
-            latestViewRef={latestViewRef}
-            onRunAuthProbe={() => void onRunAuthProbe(entry)}
-            onOpenLogin={(openExternal) => onOpenLogin(entry, openExternal)}
-            invalidateAuth={invalidateAuth}
-            recheckWithSavedConfig={recheckWithSavedConfig}
-            runAction={runAction}
-            showNotice={showNotice}
-            onReloadExtensions={onReloadExtensions}
-          />
+          <div ref={configSectionRef}>
+            <PluginsWorkbenchDetailConfig
+              open={configOpen || configForcedOpen}
+              entry={entry}
+              authProbe={activeProbe}
+              checkingAuth={checkingAuth.has(entry.key)}
+              loggingIn={Boolean(loggingInKeys?.has(entry.key) || loggingInKey === entry.key)}
+              busyKeys={busyKeys}
+              latestViewRef={latestViewRef}
+              onRunAuthProbe={() => void onRunAuthProbe(entry)}
+              onOpenLogin={(openExternal) => onOpenLogin(entry, openExternal)}
+              invalidateAuth={invalidateAuth}
+              recheckWithSavedConfig={recheckWithSavedConfig}
+              runAction={runAction}
+              showNotice={showNotice}
+              onReloadExtensions={onReloadExtensions}
+            />
+          </div>
         )}
 
         {/* Suggested Prompt Preview Card (exact Screenshot 1 subtle gradient pill!) */}

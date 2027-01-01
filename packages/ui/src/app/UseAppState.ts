@@ -238,6 +238,7 @@ export function useAppState() {
     activeProjectId,
     setActiveProjectId,
     setSearchQuery,
+    sessions,
     activeSessionId,
     setActiveSessionId,
     setMessages,
@@ -456,6 +457,7 @@ export function useAppState() {
     hasDraftAttachments,
     clearDraftAttachments,
     streamingSessionIds: stream.streamingSessionIds,
+    sendingKey: actions.sendingKey,
   });
 
   const discardUnsentDraft = useCallback(() => {

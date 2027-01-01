@@ -35,6 +35,7 @@ export {
   prunePreviewCache,
   resetSofficeBinaryCache,
   setCustomSofficeBinaryPath,
+  setSofficePluginEnabled,
 } from "./OfficePreviewSoffice.js";
 export { parseMammothHtmlToBlocks } from "./OfficePreviewWord.js";
 export { decodeXmlEntities };

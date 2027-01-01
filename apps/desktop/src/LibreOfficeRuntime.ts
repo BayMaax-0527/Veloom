@@ -12,7 +12,12 @@ import { promisify } from "node:util";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type { PluginManifest } from "@veloom/shared/Types.js";
 import { getDshSearchDirs } from "./ComputerUseRuntime.js";
-import { findSofficeBinary, resetSofficeBinaryCache, setCustomSofficeBinaryPath } from "./OfficePreview.js";
+import {
+  findSofficeBinary,
+  resetSofficeBinaryCache,
+  setCustomSofficeBinaryPath,
+  setSofficePluginEnabled,
+} from "./OfficePreview.js";
 import { isPrivateOrReservedIp, publicWebHostname } from "./PublicWebDns.js";
 import { assertSafeArchiveDownloadUrl } from "./SafeArchiveExtract.js";
 import {
@@ -200,6 +205,7 @@ export function getLibreOfficeInstallPreview(): string {
 }
 
 export function syncLibreOfficePluginPreference(plugin: PluginManifest | undefined): void {
+  setSofficePluginEnabled(plugin ? Boolean(plugin.enabled) : true);
   const custom = plugin?.enabled ? plugin.settings?.cliCommand?.trim() : "";
   setCustomSofficeBinaryPath(custom && custom !== "soffice" ? custom : null);
   resetSofficeBinaryCache();

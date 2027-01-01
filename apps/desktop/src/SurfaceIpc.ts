@@ -69,23 +69,26 @@ async function verifySurfaceOwnerAccess(
   rt: MainRuntime,
   event: Electron.IpcMainInvokeEvent,
   source: SurfaceRequest,
-  popupReply: WeakMap<Electron.WebContents, string>
+  popupReply: WeakMap<Electron.WebContents, string>,
+  requireExternalShare = false
 ): Promise<SurfaceRecord> {
   const { owner } = source;
   const isMain = isTrustedIpcEvent(rt, event, "main-only");
-  const isWorkbenchChat = owner.kind === "chat" && isTrustedIpcEvent(rt, event, "workbench-only");
+  const isWorkbench = isTrustedIpcEvent(rt, event, "workbench-only");
   const isPopupOwnReply =
     owner.kind === "loomi" &&
     isTrustedIpcEvent(rt, event, "loomi-only") &&
     popupReply.get(event.sender) === owner.turnId;
-  if (!isMain && !isWorkbenchChat && !isPopupOwnReply) {
+  if (!isMain && !isWorkbench && !isPopupOwnReply) {
     throw Error("仅可从当前受信任窗口确认执行");
   }
   if (owner.kind === "chat") {
     assertDetachedWindowSessionScope(rt, event, owner.sessionId);
   }
   const record = owner.kind === "chat" ? rt.db.surface(source) : await rt.loomCore.surface(source);
-  if (!record.canShare) throw Error("当前交互卡片已失效，请重新生成");
+  if (requireExternalShare && !record.canShare) {
+    throw Error("该交互卡片引用了仅本机内容，已阻止对外发送");
+  }
   return record;
 }
 
@@ -105,20 +108,21 @@ export function registerSurfaceIpc(rt: MainRuntime) {
     async (event, request) => {
       const owner = request.owner;
       const isMain = isTrustedIpcEvent(rt, event, "main-only");
-      const isWorkbenchChat = owner.kind === "chat" && isTrustedIpcEvent(rt, event, "workbench-only");
+      const isWorkbench = isTrustedIpcEvent(rt, event, "workbench-only");
       const isPopupOwnReply =
         owner.kind === "loomi" &&
         isTrustedIpcEvent(rt, event, "loomi-only") &&
         popupReply.get(event.sender) === owner.turnId;
-      if (!isMain && !isWorkbenchChat && !isPopupOwnReply) {
+      if (!isMain && !isWorkbench && !isPopupOwnReply) {
         throw Error("仅可访问本窗口当前回复");
       }
-      if (isWorkbenchChat && owner.kind === "chat") {
+      if (isWorkbench && owner.kind === "chat") {
         assertDetachedWindowSessionScope(rt, event, owner.sessionId);
       }
       const record = owner.kind === "chat" ? rt.db.surface(request) : await rt.loomCore.surface(request);
-      if (!request.targets || !record.canShare) return record;
-      return { ...record, targets: await targets(rt, request, record) };
+      if (!request.targets) return record;
+      const effectiveRecord = record.canShare ? record : { ...record, outboundBlocked: true };
+      return { ...record, targets: await targets(rt, request, effectiveRecord) };
     },
     { scope: "all-windows" }
   );
@@ -158,8 +162,9 @@ export function registerSurfaceIpc(rt: MainRuntime) {
       else await rt.loomCore.surface(source, receipt);
     };
     const check = async () => {
-      const record = await verifySurfaceOwnerAccess(rt, event, source, popupReply);
-      if (key.startsWith("mail:") && record.outboundBlocked) throw Error("已禁止 Loomi 对外发送消息和邮件");
+      const isExternalMail = key.startsWith("mail:");
+      const record = await verifySurfaceOwnerAccess(rt, event, source, popupReply, isExternalMail);
+      if (isExternalMail && record.outboundBlocked) throw Error("已禁止对外发送消息和邮件");
       return record;
     };
     let reserved = false;

@@ -1,0 +1,179 @@
+import { extractApiProfileId, isApiProviderId } from "@veloom/acp-gateway";
+import { requireItem } from "@veloom/context-loom/core/Contracts";
+import type { Preparation } from "@veloom/context-loom/lite/ConversationProducts";
+import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
+import { original, permitted } from "@veloom/context-loom/lite/LoomWork";
+import type { LiteFacets } from "@veloom/shared/LoomLite.js";
+import { evaluatePrivacySignals, isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
+import type { ApiProviderProfile, ProviderInfo } from "@veloom/shared/Types.js";
+import type { Access } from "./CoreAccess.js";
+import { isLocalOnlyModelEndpoint } from "./LoomiSessionPool.js";
+import { type Project, turnProject } from "./LoomiFiles.js";
+import type { ChatInput } from "./LoomiRuns.js";
+import type { MainRuntime } from "./MainRuntime.js";
+import {
+  collectAttachmentTexts,
+  collectMatchedProtectedPaths,
+  extractAttachmentPrivacySnippets,
+  resolveConfiguredPrivacyTarget,
+} from "./TurnPrivacyRouter.js";
+import { hasLocalOnlyTurnMaterial } from "./WebSearchTurnRuntime.js";
+
+export interface LoomiTurnModelChoice {
+  providerId: string;
+  modelId: string | null;
+  thoughtLevel: string | null;
+}
+
+export async function resolveLoomiAuthorizedProject(params: {
+  rt: MainRuntime;
+  r: ChatInput;
+  focus?: LiteFacets;
+  access: Access;
+  domain: "work" | "personal";
+  popup: boolean;
+}): Promise<{
+  explicitProjectId?: string;
+  explicitProject?: Project;
+  isLocalOnlyProject: boolean;
+}> {
+  const { rt, r, focus, access, domain, popup } = params;
+  const candidateProjectId =
+    focus?.execution?.projectId ?? (focus?.execution?.workspace ? undefined : r.projectId);
+  const hasExplicitProjectAttachment = Boolean(
+    candidateProjectId &&
+      r.attachments?.some((a) => {
+        if (a.kind !== "file" || !a.path) return false;
+        const proj = rt.db.listProjects().find((p) => p.id === candidateProjectId);
+        if (!proj?.path) return false;
+        const normRoot = proj.path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+        const normPath = a.path.replace(/\\/g, "/").toLowerCase();
+        return normPath.startsWith(`${normRoot}/`);
+      })
+  );
+  const projectAuthorizedInDomain = Boolean(
+    candidateProjectId &&
+      access.auth.bindings.some(
+        (b) => b.category === "workspace" && b.account === candidateProjectId && b.domain === domain
+      )
+  );
+  // Prevent Loomi sidebar/popup from silently mounting Chat's active project across excluded scopes or domains.
+  const explicitProjectId =
+    focus?.execution?.projectId ??
+    (candidateProjectId && (projectAuthorizedInDomain || hasExplicitProjectAttachment)
+      ? candidateProjectId
+      : undefined);
+  const explicitProject = explicitProjectId
+    ? await turnProject(rt, { ...r, projectId: explicitProjectId }, focus, popup)
+    : undefined;
+  const isLocalOnlyProject =
+    Boolean(explicitProject) &&
+    access.auth.bindings.some(
+      (b) => b.category === "workspace" && b.account === explicitProject!.id && b.localOnly
+    );
+  return { explicitProjectId, explicitProject, isLocalOnlyProject };
+}
+
+export async function resolveLoomiTurnPrivacyRoute<TModel extends LoomiTurnModelChoice>(params: {
+  rt: MainRuntime;
+  store: LoomLiteDb;
+  r: ChatInput;
+  input: Preparation;
+  explicitProject?: Project;
+  isLocalOnlyProject: boolean;
+  model: TModel;
+  extraTexts?: readonly string[];
+}): Promise<{
+  allProfiles: ApiProviderProfile[];
+  acpProviders: ProviderInfo[];
+  privacyModeEnabled: boolean;
+  loomiNeedsPrivacy: boolean;
+  effectiveModel: TModel;
+  selectedProfile?: ApiProviderProfile;
+  profileId?: string;
+  isCloudModel: boolean;
+  loomiPrivacyShieldEnabled: boolean;
+}> {
+  const { rt, store, r, input, explicitProject, isLocalOnlyProject, model, extraTexts } = params;
+  const { ctx } = input;
+  const allProfiles = await rt.configStore.listApiProfiles();
+  const acpProviders = await import("./MainIpcCliAgents.js")
+    .then((m) => m.detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true }))
+    .catch(() => []);
+  const privacyModeEnabled = isPrivacyModeEnabled(rt.cachedPreferences);
+  const initialAttachments = r.attachments ?? [];
+  const initialProtectedPatterns =
+    privacyModeEnabled && initialAttachments.length && rt.configStore.getPermissionPolicy
+      ? (await rt.configStore.getPermissionPolicy().catch(() => null))?.protectedFilePatterns
+      : undefined;
+  const initialAttachPaths = initialAttachments.map((a) => a.path ?? "").filter(Boolean);
+  const initialHasLocalOnly =
+    isLocalOnlyProject ||
+    input.selected.some((c) => !permitted(store.db, c, true)) ||
+    ctx.facts.some((f) => !permitted(store.db, f, true)) ||
+    ctx.os.some((o, idx) => idx > 0 && !original(store.db, o.original_id, ctx.domain, true)) ||
+    (privacyModeEnabled &&
+      initialAttachments.length > 0 &&
+      (await hasLocalOnlyTurnMaterial(rt, explicitProject?.id ?? "", initialAttachments)));
+  const attachmentFileSnippets = privacyModeEnabled
+    ? await extractAttachmentPrivacySnippets(initialAttachments)
+    : [];
+  const loomiNeedsPrivacy =
+    privacyModeEnabled &&
+    evaluatePrivacySignals({
+      texts: [
+        r.text,
+        ...collectAttachmentTexts(initialAttachments),
+        ...attachmentFileSnippets,
+        ...(extraTexts ?? []),
+      ],
+      hasLocalOnlyMaterial: initialHasLocalOnly,
+      matchedProtectedPaths: collectMatchedProtectedPaths(initialAttachPaths, initialProtectedPatterns),
+      explicitMarked: Boolean((r as { privacyProtected?: boolean }).privacyProtected),
+    }).isPrivate;
+  let effectiveModel = model;
+  let loomiPrivacyShieldEnabled = false;
+  if (loomiNeedsPrivacy) {
+    const resolvedPrivacy = resolveConfiguredPrivacyTarget({
+      prefs: rt.cachedPreferences,
+      scope: "loomi",
+      profiles: allProfiles,
+      acpProviders,
+    });
+    if (resolvedPrivacy.configured && !resolvedPrivacy.target) {
+      throw new Error(resolvedPrivacy.unavailableError || "隐私信息模型不可用，请核对模型设置");
+    }
+    if (resolvedPrivacy.target) {
+      effectiveModel = {
+        ...model,
+        providerId: resolvedPrivacy.target.providerId,
+        modelId: resolvedPrivacy.target.modelId,
+        thoughtLevel: resolvedPrivacy.target.thoughtLevel,
+      };
+    }
+  }
+  const profileId = isApiProviderId(effectiveModel.providerId)
+    ? extractApiProfileId(effectiveModel.providerId)
+    : undefined;
+  const selectedProfile = profileId
+    ? requireItem(
+        allProfiles.find((p) => p.id === profileId && p.enabled),
+        "前台模型不可用"
+      )
+    : undefined;
+  const isCloudModel = selectedProfile ? !isLocalOnlyModelEndpoint(selectedProfile.baseUrl) : true;
+  if (loomiNeedsPrivacy && isCloudModel) {
+    loomiPrivacyShieldEnabled = true;
+  }
+  return {
+    allProfiles,
+    acpProviders,
+    privacyModeEnabled,
+    loomiNeedsPrivacy,
+    effectiveModel,
+    selectedProfile,
+    profileId,
+    isCloudModel,
+    loomiPrivacyShieldEnabled,
+  };
+}

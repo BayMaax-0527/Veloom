@@ -182,6 +182,14 @@ export async function ingestMarkdownRecordToLoomi(
       return { ok: true, ingestMode: "workspace" };
     }
 
+    if ((selection as { captures?: boolean } | undefined)?.captures === false) {
+      return {
+        ok: false,
+        error:
+          "当前项目未加入 Loomi 工作区范围，且「速记与归档收集」已关闭。请在 Loomi 范围设置中启用速记收集或添加该项目。",
+      };
+    }
+
     const content = await readFile(safePath, "utf8");
     const relPath = normalizePosixRel(verifiedRoot, safePath);
     const domain: "work" | "personal" =

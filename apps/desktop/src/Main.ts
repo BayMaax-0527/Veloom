@@ -17,6 +17,7 @@ import {
   type VeloomDeepLinkAction,
 } from "./DeepLinkAndLocalCli.js";
 import { warmLoginShellEnvSnapshot } from "./LoginShellEnv.js";
+import { LIBREOFFICE_PLUGIN_ID, syncLibreOfficePluginPreference } from "./LibreOfficeRuntime.js";
 import { applySqliteWalHygiene } from "./StorageHygiene.js";
 import { registerCliAgentIpc } from "./MainIpcCliAgents.js";
 import { registerCoreIpc } from "./MainIpcCore.js";
@@ -282,6 +283,12 @@ async function openInteractive(loomStartPromise?: Promise<unknown>) {
     toggleLoomiPopup(rt);
   });
   await applyPreferencesSideEffects(rt.cachedPreferences, false);
+  await rt.configStore
+    .listPlugins()
+    .then((plugins) => {
+      syncLibreOfficePluginPreference(plugins.find((p) => p.id === LIBREOFFICE_PLUGIN_ID));
+    })
+    .catch(() => {});
   nativeTheme.on("updated", () => {
     syncSystemIconsForCurrentAppearance(rt);
     sendEvent(rt, {
@@ -533,9 +540,11 @@ app.on("before-quit", (event) => {
   if (!primaryInstance || rt.shutdownComplete) return;
   event.preventDefault();
   if (rt.shutdown) return;
-  rt.isQuitting = true;
   rt.shutdown = saveBeforeQuit().then((saved) => {
-    if (saved) return shutDown();
+    if (saved) {
+      rt.isQuitting = true;
+      return shutDown();
+    }
     rt.isQuitting = false;
     rt.shutdown = null;
   });

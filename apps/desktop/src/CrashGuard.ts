@@ -251,12 +251,12 @@ export function attachWindowResilience(
         rt.terminalManager?.disposeAll?.();
       }
       for (const [reqId, pending] of Array.from(rt.pendingPermissions?.entries() ?? [])) {
-        if (pending.sessionId.startsWith("loomi:") || pending.sessionId.startsWith("loomi-scope:")) continue;
+        if (rt.loomCore?.isPopupLoomiSession?.(pending.sessionId)) continue;
         rt.pendingPermissions.delete(reqId);
         pending.resolve(null);
       }
       for (const [reqId, pending] of Array.from(rt.pendingElicitations?.entries() ?? [])) {
-        if (pending.sessionId.startsWith("loomi:") || pending.sessionId.startsWith("loomi-scope:")) continue;
+        if (rt.loomCore?.isPopupLoomiSession?.(pending.sessionId)) continue;
         rt.pendingElicitations.delete(reqId);
         pending.resolve({ action: "cancel" });
       }

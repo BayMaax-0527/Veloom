@@ -18,7 +18,7 @@ import { usePersonalSkillReview } from "../app/UsePersonalSkillReview.js";
 import { tryGetVeloomClient, useVeloomClient } from "../services/VeloomClient.js";
 import { ElicitationCard } from "./ElicitationCard.js";
 import { ExternalSelectionCard } from "./ExternalSelectionCard.js";
-import { FloatingToastViewport } from "./FloatingToast.js";
+import { FloatingToastViewport, pushFloatingToast } from "./FloatingToast.js";
 import { LoomiAvatar } from "./LoomiAvatar.js";
 import { LoomiComposer } from "./LoomiComposer.js";
 import { attachDroppedFiles } from "./LoomiComposerAttachments.js";
@@ -358,28 +358,32 @@ export function LoomiDialog() {
       }
     }
   }
-  const agent = {
-    ...drafts,
-    pending: pending ?? (execution ? ("chat" as const) : undefined),
-    setError,
-    create: async (title: string, domain: LiteDomain, paths: string[]) => {
-      if (pending) return false;
-      const origin = visit.current;
-      const key = JSON.stringify([title, domain, paths]);
-      if (todoRequest.current?.key !== key) {
-        todoRequest.current = { key, id: crypto.randomUUID() };
-      }
-      setPending("create");
-      setError("");
-      try {
-        const created = await loomiPopup.createTodo({
-          requestId: todoRequest.current.id,
-          title,
-          domain,
-          paths: paths.length ? paths : undefined,
-        });
-        todoRequest.current = null;
-        if (mountedRef.current && visit.current === origin) {
+  async function createTodoEntry(
+    title: string,
+    domain: LiteDomain,
+    paths: string[],
+    options?: { preserveReply?: boolean }
+  ) {
+    if (pending) return false;
+    const origin = visit.current;
+    const key = JSON.stringify([title, domain, paths]);
+    if (todoRequest.current?.key !== key) {
+      todoRequest.current = { key, id: crypto.randomUUID() };
+    }
+    setPending("create");
+    setError("");
+    try {
+      const created = await loomiPopup.createTodo({
+        requestId: todoRequest.current.id,
+        title,
+        domain,
+        paths: paths.length ? paths : undefined,
+      });
+      todoRequest.current = null;
+      if (mountedRef.current && visit.current === origin) {
+        if (options?.preserveReply && reply) {
+          pushFloatingToast(translate("loomi.popup.todoSaved", { title: created.title }));
+        } else {
           setQuestion("");
           setReply({
             text: translate("loomi.popup.todoSaved", { title: created.title }),
@@ -391,15 +395,21 @@ export function LoomiDialog() {
               : undefined,
           });
         }
-        return true;
-      } catch (e) {
-        if (mountedRef.current && visit.current === origin)
-          setError(formatIpcError(e, translate("loomi.popup.todoFailed")));
-        return false;
-      } finally {
-        setPending(undefined);
       }
-    },
+      return true;
+    } catch (e) {
+      if (mountedRef.current && visit.current === origin)
+        setError(formatIpcError(e, translate("loomi.popup.todoFailed")));
+      return false;
+    } finally {
+      setPending(undefined);
+    }
+  }
+  const agent = {
+    ...drafts,
+    pending: pending ?? (execution ? ("chat" as const) : undefined),
+    setError,
+    create: (title: string, domain: LiteDomain, paths: string[]) => createTodoEntry(title, domain, paths),
     run: async (request: LiteRequest) => {
       if (request.op !== "chat" || pending || execution) return false;
       const { op: _, text, domain, ...options } = request;
@@ -640,7 +650,17 @@ export function LoomiDialog() {
             {reply?.text &&
               (() => {
                 const surface =
-                  reply.turnId && reply.domain ? loomiSurface(agent, reply.turnId, reply.domain) : undefined;
+                  reply.turnId && reply.domain
+                    ? loomiSurface(
+                        {
+                          ...agent,
+                          create: (title, domain, paths) =>
+                            createTodoEntry(title, domain, paths, { preserveReply: true }),
+                        },
+                        reply.turnId,
+                        reply.domain
+                      )
+                    : undefined;
                 const splitRichCards = Boolean(
                   surface &&
                     /(?:^|\n)[ \t]*(?:`{3,}|~{3,})[ \t]*(?:veloom-ui|veloom-app|veloom-chart|evercalc-chart)\b/i.test(
