@@ -212,16 +212,28 @@ test("T7 real, hidden, backup and legacy roots, symlinks, hard links, unsupporte
   await file("oversize.txt", "x".repeat(256001));
   await file("binary.md", "binary\0body");
   await file(".hidden.md", "private");
-  await symlink(join(path, "looms"), join(path, "redirect"));
-  await symlink(join(path, "looms/summary.md"), join(path, "misleading.md"));
+  let symlinkCreated = false;
+  try {
+    await symlink(join(path, "looms"), join(path, "redirect"));
+    await symlink(join(path, "looms/summary.md"), join(path, "misleading.md"));
+    symlinkCreated = true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES")) throw err;
+  }
   await link(join(path, "looms/summary.md"), join(path, "hard.md"));
-  await assert.rejects(() => projectBinding({ ...item, path: join(path, "redirect") }));
+  if (symlinkCreated) {
+    await assert.rejects(() => projectBinding({ ...item, path: join(path, "redirect") }));
+  }
   const r = await list(readProject(binding, item, noon, live()));
   assert.deepEqual(
     r.items.map((f) => f.text),
     ["ok", "edge"]
   );
-  for (const gap of ["oversize.txt", "binary.md", "hard.md", "misleading.md", "ignored.pdf", "redirect"]) {
+  const expectedGaps = symlinkCreated
+    ? ["oversize.txt", "binary.md", "hard.md", "misleading.md", "ignored.pdf", "redirect"]
+    : ["oversize.txt", "binary.md", "hard.md", "ignored.pdf"];
+  for (const gap of expectedGaps) {
     assert.ok(
       r.gaps.some((g) => g.includes(gap)),
       gap

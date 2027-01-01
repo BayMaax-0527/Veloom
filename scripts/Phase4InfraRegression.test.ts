@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
@@ -338,13 +338,23 @@ test("B-9: AppAutoUpdater checks semver, rejects HTTP feed, and verifies SHA-256
       },
     },
   };
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const manifestBody = JSON.stringify(manifest);
+  const manifestSig = sign(null, Buffer.from(manifestBody, "utf8"), privateKey).toString("base64");
+  const publicKeyPem = publicKey.export({ type: "spki", format: "pem" }).toString();
   const updater = new AppAutoUpdater({
     currentVersion: "0.2.0-alpha.2",
     dataDir,
     feedUrl: "https://updates.example.invalid/latest.json",
+    publicKey: publicKeyPem,
     platformKey: "darwin-arm64",
     fetchImpl: async (url) => {
-      if (String(url).endsWith("latest.json")) return Response.json(manifest);
+      if (String(url).endsWith("latest.json")) {
+        return new Response(manifestBody, {
+          status: 200,
+          headers: { "content-type": "application/json", "x-veloom-signature": manifestSig },
+        });
+      }
       return new Response(goodPayload, { status: 200 });
     },
   });
@@ -360,9 +370,15 @@ test("B-9: AppAutoUpdater checks semver, rejects HTTP feed, and verifies SHA-256
     currentVersion: "0.2.0-alpha.2",
     dataDir,
     feedUrl: "https://updates.example.invalid/latest.json",
+    publicKey: publicKeyPem,
     platformKey: "darwin-arm64",
     fetchImpl: async (url) => {
-      if (String(url).endsWith("latest.json")) return Response.json(manifest);
+      if (String(url).endsWith("latest.json")) {
+        return new Response(manifestBody, {
+          status: 200,
+          headers: { "content-type": "application/json", "x-veloom-signature": manifestSig },
+        });
+      }
       return new Response(Buffer.from("tampered"), { status: 200 });
     },
   });

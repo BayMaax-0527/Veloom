@@ -182,7 +182,14 @@ test("Audit R1/R2: TurnCheckpointService blocks ancestor symlink escape & replac
   const outsideSecret = join(outsideDir, "secret.txt");
   await writeFile(outsideSecret, "DO_NOT_TOUCH", "utf8");
   const linkedSub = join(projectRoot, "linksub");
-  await symlink(outsideDir, linkedSub);
+  let symlinkCreated = false;
+  try {
+    await symlink(outsideDir, linkedSub);
+    symlinkCreated = true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES")) throw err;
+  }
 
   const inProjFile = join(projectRoot, "report.md");
   await writeFile(inProjFile, "v1", "utf8");
@@ -234,5 +241,7 @@ test("Audit R1/R2: TurnCheckpointService blocks ancestor symlink escape & replac
   assert.equal(await readFile(inProjFile, "utf8"), "v1");
   assert.equal(existsSync(outsideSecret), true);
   assert.equal(await readFile(outsideSecret, "utf8"), "DO_NOT_TOUCH");
-  assert.ok(rolled.skipped.some((s) => s.filePath.includes("linksub")));
+  if (symlinkCreated) {
+    assert.ok(rolled.skipped.some((s) => s.filePath.includes("linksub")));
+  }
 });

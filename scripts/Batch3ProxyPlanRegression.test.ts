@@ -784,7 +784,14 @@ test("R1-P1-03 & R5-P2-04: Plan Mode blocks cross-session send, action_card, pre
   await writeFile(join(personalWs, "report.md"), "# Quarterly Report\n", "utf8");
   await writeFile(join(personalWs, ".env"), "KEY=val\n", "utf8");
   await writeFile(join(internalCfgDir, "api-providers.json"), "{}", "utf8");
-  await symlink(join(internalCfgDir, "api-providers.json"), join(personalWs, "leak.json"));
+  let symlinkCreated = false;
+  try {
+    await symlink(join(internalCfgDir, "api-providers.json"), join(personalWs, "leak.json"));
+    symlinkCreated = true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES")) throw err;
+  }
 
   const okPersonal = await resolvePresentableFile(personalWs, "report.md", [], fakeDataDir);
   assert.equal(okPersonal.relativePath, "report.md");
@@ -792,7 +799,9 @@ test("R1-P1-03 & R5-P2-04: Plan Mode blocks cross-session send, action_card, pre
     () => resolvePresentableFile(personalWs, ".env", [], fakeDataDir),
     /protected sensitive/i
   );
-  await assert.rejects(() => resolvePresentableFile(personalWs, "leak.json", [], fakeDataDir), /escapes/i);
+  if (symlinkCreated) {
+    await assert.rejects(() => resolvePresentableFile(personalWs, "leak.json", [], fakeDataDir), /escapes/i);
+  }
 
   // R1-P1-03: readOnly / noCommands TaskAccess also hides & rejects veloom_session_send_message
   manager.setPlanMode(sessA.id, false);

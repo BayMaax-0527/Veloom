@@ -486,7 +486,16 @@ test("local directory aliases resolve within the configured repository, and only
   await mkdir(pack, { recursive: true });
   const other = join(dir, "separate");
   await mkdir(other);
-  await symlink(other, join(repo, "unrelated"), "dir");
+  try {
+    await symlink(other, join(repo, "unrelated"), "dir");
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (process.platform === "win32" && (code === "EPERM" || code === "EACCES")) {
+      t.skip("symlink requires elevation on Windows");
+      return;
+    }
+    throw err;
+  }
   await writeFile(
     join(repo, "marketplace.json"),
     JSON.stringify({

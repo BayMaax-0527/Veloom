@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, type Stats, statSync } from "node:fs";
-import { lstat, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { renameWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
@@ -10,7 +10,9 @@ export const MAX_SNAPSHOT_STORE_BYTES = 256 * 1024 * 1024; // 256 MiB
 const MAX_REVISION_HASH_BYTES = 128 * 1024 * 1024; // 128 MiB
 const PRUNE_WRITE_INTERVAL = 20;
 const PRUNE_BYTE_INTERVAL = 32 * 1024 * 1024;
+const PRUNE_MIN_AGE_MS = 60_000;
 const snapshotPruneState = new Map<string, { writes: number; addedBytes: number; running: boolean }>();
+const snapshotPruneLocks = new Map<string, Promise<{ removed: number; freedBytes: number }>>();
 
 export interface PreEditSnapshotResult {
   sha256: string | null;
@@ -96,24 +98,40 @@ async function listAllSnapshotBlobs(
 
 export async function pruneSnapshotBlobs(
   dataDir: string,
-  maxTotalBytes = MAX_SNAPSHOT_STORE_BYTES
+  maxTotalBytes = MAX_SNAPSHOT_STORE_BYTES,
+  options?: { minAgeMs?: number }
 ): Promise<{ removed: number; freedBytes: number }> {
-  const blobs = await listAllSnapshotBlobs(getSnapshotBlobsDir(dataDir));
-  let totalBytes = blobs.reduce((acc, b) => acc + b.size, 0);
-  if (totalBytes <= maxTotalBytes) {
-    return { removed: 0, freedBytes: 0 };
+  const prev = snapshotPruneLocks.get(dataDir) ?? Promise.resolve({ removed: 0, freedBytes: 0 });
+  const run = prev
+    .catch(() => ({ removed: 0, freedBytes: 0 }))
+    .then(async () => {
+      const blobs = await listAllSnapshotBlobs(getSnapshotBlobsDir(dataDir));
+      let totalBytes = blobs.reduce((acc, b) => acc + b.size, 0);
+      if (totalBytes <= maxTotalBytes) {
+        return { removed: 0, freedBytes: 0 };
+      }
+      const cutoff = Date.now() - Math.max(0, options?.minAgeMs ?? 0);
+      blobs.sort((a, b) => a.mtimeMs - b.mtimeMs);
+      let removed = 0;
+      let freedBytes = 0;
+      for (const blob of blobs) {
+        if (totalBytes <= maxTotalBytes) break;
+        if (blob.mtimeMs > cutoff) continue;
+        await moveToSystemTrash(blob.path).catch(() => {});
+        totalBytes -= blob.size;
+        freedBytes += blob.size;
+        removed += 1;
+      }
+      return { removed, freedBytes };
+    });
+  snapshotPruneLocks.set(dataDir, run);
+  try {
+    return await run;
+  } finally {
+    if (snapshotPruneLocks.get(dataDir) === run) {
+      snapshotPruneLocks.delete(dataDir);
+    }
   }
-  blobs.sort((a, b) => a.mtimeMs - b.mtimeMs);
-  let removed = 0;
-  let freedBytes = 0;
-  for (const blob of blobs) {
-    if (totalBytes <= maxTotalBytes) break;
-    await moveToSystemTrash(blob.path).catch(() => {});
-    totalBytes -= blob.size;
-    freedBytes += blob.size;
-    removed += 1;
-  }
-  return { removed, freedBytes };
 }
 
 /**
@@ -151,7 +169,10 @@ export async function capturePreEditSnapshot(
   const sha256 = computeBufferSha256(bytes);
   const blobPath = getBlobPath(dataDir, sha256);
   const existingBlob = await stat(blobPath).catch(() => null);
-  if (!existingBlob) {
+  if (existingBlob) {
+    const now = new Date();
+    await utimes(blobPath, now, now).catch(() => {});
+  } else {
     await mkdir(dirname(blobPath), { recursive: true });
     const tempPath = `${blobPath}.${randomUUID()}.tmp`;
     await writeFile(tempPath, bytes, { mode: 0o600 });
@@ -172,7 +193,7 @@ export async function capturePreEditSnapshot(
       st.writes = 0;
       st.addedBytes = 0;
       st.running = true;
-      void pruneSnapshotBlobs(dataDir)
+      void pruneSnapshotBlobs(dataDir, MAX_SNAPSHOT_STORE_BYTES, { minAgeMs: PRUNE_MIN_AGE_MS })
         .catch(() => {})
         .finally(() => {
           const cur = snapshotPruneState.get(dataDir);

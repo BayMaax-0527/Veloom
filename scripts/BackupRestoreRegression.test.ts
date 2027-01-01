@@ -333,19 +333,37 @@ test("invalid archives, path conflicts and existing links preserve every target 
   await rename(targetSkills, join(root, "placeholder"));
   const outside = join(root, "outside");
   await mkdir(outside);
-  await symlink(outside, targetSkills, "dir");
-  assert.equal((await restore(buffer, dst)).ok, false);
-  assert.deepEqual(await readFile(targetFile), before);
-  assert.deepEqual(await readdir(outside), []);
-  await rename(targetSkills, join(root, "linked-directory"));
+  let dirLinkCreated = false;
+  try {
+    await symlink(outside, targetSkills, "dir");
+    dirLinkCreated = true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES")) throw err;
+  }
+  if (dirLinkCreated) {
+    assert.equal((await restore(buffer, dst)).ok, false);
+    assert.deepEqual(await readFile(targetFile), before);
+    assert.deepEqual(await readdir(outside), []);
+    await rename(targetSkills, join(root, "linked-directory"));
+  }
   await mkdir(join(targetSkills, "sample"), { recursive: true });
   const local = join(root, "local-file");
   await writeFile(local, "本机内容");
   const link = join(targetSkills, "sample", "SKILL.md");
-  await symlink(local, link, "file");
-  assert.equal((await restore(buffer, dst)).ok, false);
-  assert.equal(await readFile(local, "utf8"), "本机内容");
-  await rename(link, join(root, "linked-file"));
+  let fileLinkCreated = false;
+  try {
+    await symlink(local, link, "file");
+    fileLinkCreated = true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES")) throw err;
+  }
+  if (fileLinkCreated) {
+    assert.equal((await restore(buffer, dst)).ok, false);
+    assert.equal(await readFile(local, "utf8"), "本机内容");
+    await rename(link, join(root, "linked-file"));
+  }
   const zip = await JSZip.loadAsync(buffer);
   zip.file("config/unlisted.json", "{}");
   const valid = await restore(await zip.generateAsync({ type: "nodebuffer" }), dst);

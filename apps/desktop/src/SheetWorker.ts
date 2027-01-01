@@ -1,7 +1,7 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { generateXlsxBuffer } from "@veloom/shared/OfficeDeliverables.js";
 import type { FileJob } from "./FileJob.js";
-import { readPdfPagesFromBytes } from "./OfficePreview.js";
+import { readPdfPagesFromBytes } from "./PdfPageTextExtractor.js";
 import { previewSpreadsheetBytes, spreadsheetCellsFromBytes } from "./Spreadsheet.js";
 
 const job: FileJob = workerData.job;

@@ -456,25 +456,23 @@ test("F05 Present Deliverables: accepts shell/script-created files, integrates w
     // Block `..` path traversal.
     const outsideSecret = join(h.outsideDir, "secret.txt");
     writeFileSync(outsideSecret, "top-secret");
-    const traversalRes = await executeAgentWorkflowTool(
-      PRESENT_FILES_TOOL_NAME,
-      { files: [{ path: "../outside/secret.txt" }] },
-      binding,
-      ctx
-    );
-    assert.equal(traversalRes.isError, true);
-
+    const present = (p: string) =>
+      executeAgentWorkflowTool(PRESENT_FILES_TOOL_NAME, { files: [{ path: p }] }, binding, ctx);
+    assert.equal((await present("../outside/secret.txt")).isError, true);
     // Block symlink escaping workspace root.
-    const escapeLink = join(h.projectDir, "escape-link.txt");
-    symlinkSync(outsideSecret, escapeLink);
-    const symlinkRes = await executeAgentWorkflowTool(
-      PRESENT_FILES_TOOL_NAME,
-      { files: [{ path: "escape-link.txt" }] },
-      binding,
-      ctx
-    );
-    assert.equal(symlinkRes.isError, true);
-    assert.match(symlinkRes.outputText, /symlink|escapes/i);
+    let symlinkCreated = false;
+    try {
+      symlinkSync(outsideSecret, join(h.projectDir, "escape-link.txt"));
+      symlinkCreated = true;
+    } catch (err) {
+      if (process.platform !== "win32" || !/^(EPERM|EACCES)$/.test(`${(err as { code?: string }).code}`))
+        throw err;
+    }
+    if (symlinkCreated) {
+      const symlinkRes = await present("escape-link.txt");
+      assert.equal(symlinkRes.isError, true);
+      assert.match(symlinkRes.outputText, /symlink|escapes/i);
+    }
 
     // Block directory presentation.
     const dirRes = await executeAgentWorkflowTool(

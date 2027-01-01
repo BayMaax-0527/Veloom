@@ -92,9 +92,10 @@ const COLD_START_PUSH_CHANNELS = new Set<string>([
   "veloom:workbench:forwardedToMainChat",
 ]);
 const coldStartPushBuffers = new Map<string, unknown[]>();
+const coldStartListeners = new Map<string, (_event: Electron.IpcRendererEvent, payload: unknown) => void>();
 if (typeof ipcRenderer?.on === "function") {
   for (const ch of COLD_START_PUSH_CHANNELS) {
-    ipcRenderer.on(ch, (_event, payload: unknown) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => {
       let q = coldStartPushBuffers.get(ch);
       if (!q) {
         q = [];
@@ -102,7 +103,9 @@ if (typeof ipcRenderer?.on === "function") {
       }
       if (q.length >= 16) q.shift();
       q.push(payload);
-    });
+    };
+    coldStartListeners.set(ch, handler);
+    ipcRenderer.on(ch, handler);
   }
 }
 function subscribePushEvent<C extends VeloomPushChannel>(
@@ -114,6 +117,11 @@ function subscribePushEvent<C extends VeloomPushChannel>(
     const buffered = coldStartPushBuffers.get(channel);
     COLD_START_PUSH_CHANNELS.delete(channel);
     coldStartPushBuffers.delete(channel);
+    const coldListener = coldStartListeners.get(channel);
+    if (coldListener) {
+      coldStartListeners.delete(channel);
+      ipcRenderer.removeListener(channel, coldListener);
+    }
     if (buffered?.length) {
       queueMicrotask(() => {
         for (const item of buffered) listener(item as VeloomPushEventMap[C]);

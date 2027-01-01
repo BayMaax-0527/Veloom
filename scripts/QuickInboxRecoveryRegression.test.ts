@@ -430,7 +430,16 @@ test("inbox restore rejects linked assets and only publishes listed managed file
   assert.equal((await restoreSanitizedBackupBuffer({ dataDir: dest, zipBuffer: invalid })).ok, false);
   const dir = join(dest, "inbox", globalId);
   await mkdir(dir, { recursive: true });
-  await symlink(target, join(dir, "assets"));
+  try {
+    await symlink(target, join(dir, "assets"));
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (process.platform === "win32" && (code === "EPERM" || code === "EACCES")) {
+      t.skip("symlink requires elevation on Windows");
+      return;
+    }
+    throw err;
+  }
   assert.equal((await restoreSanitizedBackupBuffer({ dataDir: dest, zipBuffer: buffer })).ok, false);
   assert.deepEqual(await readdir(target), []);
   await noQueue(dest);

@@ -425,7 +425,9 @@ test("R4-P2-05 [ApiOpenAiResponses]: SSE streaming, wire serialization, citation
 });
 
 // 2. apps/desktop/src/ProjectTerminalManager.ts
-test("R4-P2-05 [ProjectTerminalManager]: findExecutable and TerminalSessionManager PTY lifecycle", async (t) => {
+test("R4-P2-05 [ProjectTerminalManager]: findExecutable and TerminalSessionManager PTY lifecycle", {
+  skip: process.platform === "win32",
+}, async (t) => {
   const workDir = await realpath(await mkdtemp(join(tmpdir(), "vl-b5-term-")));
   const [projA, projB, binDir] = [join(workDir, "projA"), join(workDir, "projB"), join(workDir, "bin")];
   await Promise.all([projA, projB, binDir].map((d) => mkdir(d, { recursive: true })));

@@ -1,18 +1,18 @@
 import { randomUUID } from "node:crypto";
 import {
-  check,
-  hash,
-  matchesReportedModel,
-  PIPELINE_MAX_CALLS,
-  requireItem,
   type Authorization,
   type Binding,
+  check,
+  hash,
   type LookbackReply,
   type LookbackTarget,
   type ModelResponse,
+  matchesReportedModel,
+  PIPELINE_MAX_CALLS,
   type ReadIndex,
   type ReadPage,
   type Request,
+  requireItem,
 } from "@veloom/context-loom/core/Contracts.js";
 import type { CoreCall, CoreSelection } from "@veloom/shared/LoomCoreTypes.js";
 import { modelSupportsVision } from "@veloom/shared/ModelRegistry.js";
@@ -26,8 +26,8 @@ import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js
 import type { Access } from "./CoreAccess.js";
 import { runCoreAcpCompletion } from "./CoreAcpModel.js";
 import { readCalendar } from "./CoreCalendar.js";
-import { visionRequest, visionText } from "./CoreCaptureVision.js";
 import { type CaptureIndex, type CaptureReads, readCaptures } from "./CoreCaptures.js";
+import { visionRequest, visionText } from "./CoreCaptureVision.js";
 import { readChat } from "./CoreChatSource.js";
 import { sourceFor } from "./CoreConnectorSession.js";
 import { grantForBinding, readConnector } from "./CoreConnectors.js";
@@ -46,6 +46,7 @@ export type HostQuery =
   | { kind: "release"; source: string };
 export type HostResult = ReadPage | LookbackReply | ModelResponse | null | void;
 export type HostJob = { type: "request"; id: number; token: string; query: HostQuery };
+
 import { electronFetch, type MainRuntime } from "./MainRuntime.js";
 import { computeBudgetStatus } from "./SettingsSystemIpc.js";
 

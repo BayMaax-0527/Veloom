@@ -311,12 +311,21 @@ test("R3-P1-06: BrowserBridge blocks symlink inbox escapes, sensitive target fil
   assert.equal(sanitizeBrowserDownloadFilename("LPT9.pdf"), "_LPT9.pdf");
   assert.equal(sanitizeBrowserDownloadFilename("report.xlsx.  "), "report.xlsx");
 
-  const projRoot = makeTempDir(t, "veloom-b1-dl-proj-");
-  const outsideDir = makeTempDir(t, "veloom-b1-dl-outside-");
-  const cleanProj = makeTempDir(t, "veloom-b1-dl-clean-");
-  symlinkSync(outsideDir, join(projRoot, "待整理文件"));
+  const [projRoot, outsideDir, cleanProj] = ["proj", "outside", "clean"].map((k) =>
+    makeTempDir(t, `veloom-b1-dl-${k}-`)
+  );
+  const symlinkCreated = (() => {
+    try {
+      symlinkSync(outsideDir, join(projRoot, "待整理文件"));
+      return true;
+    } catch (err) {
+      if (process.platform === "win32" && /^(EPERM|EACCES)$/.test(`${(err as { code?: string }).code}`))
+        return false;
+      throw err;
+    }
+  })();
   mkdirSync(join(cleanProj, "待整理文件"), { recursive: true });
-
+  const noop = () => {};
   const mockGuest = Object.assign(new EventEmitter(), {
     id: 901,
     isDestroyed: () => false,
@@ -324,12 +333,12 @@ test("R3-P1-06: BrowserBridge blocks symlink inbox escapes, sensitive target fil
     getTitle: () => "ERP",
     debugger: Object.assign(new EventEmitter(), {
       isAttached: () => false,
-      attach: () => {},
-      detach: () => {},
+      attach: noop,
+      detach: noop,
       sendCommand: async () => ({}),
     }),
   });
-  const bridge = new BrowserBridge({ openBrowserTab: () => {}, emitState: () => {} });
+  const bridge = new BrowserBridge({ openBrowserTab: noop, emitState: noop });
   bridge.registerGuest(mockGuest as unknown as WebContents, ALLOWED_BROWSER_BRIDGE_PARTITION);
   const internals = bridge as unknown as {
     sessionTabs: Map<string, number>;
@@ -341,16 +350,14 @@ test("R3-P1-06: BrowserBridge blocks symlink inbox escapes, sensitive target fil
   internals.tabOwners.set(901, "s-dl");
   internals.sessionProjectRoots.set("s-dl", projRoot);
   internals.state = { phase: "controlling", sessionId: "s-dl", tabWebContentsId: 901 };
-
-  let setSavePathCalled = false;
-  const item = Object.assign(new EventEmitter(), {
-    getFilename: () => "payload.txt",
-    setSavePath: () => {
-      setSavePathCalled = true;
-    },
-  });
-  assert.equal(bridge.handleManagedDownload(901, item as unknown as DownloadItem).managed, false);
-  assert.equal(setSavePathCalled, false);
+  let called = false;
+  const item = (f: string) =>
+    Object.assign(new EventEmitter(), { getFilename: () => f, setSavePath: () => (called = true) });
+  if (symlinkCreated)
+    assert.deepEqual(
+      [bridge.handleManagedDownload(901, item("payload.txt") as unknown as DownloadItem).managed, called],
+      [false, false]
+    );
 
   internals.sessionProjectRoots.set("s-dl", cleanProj);
   for (const badName of ["id_rsa", "private.pem", "server.key", "credentials.json"]) {

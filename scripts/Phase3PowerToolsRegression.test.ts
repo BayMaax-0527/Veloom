@@ -268,7 +268,14 @@ test("F09 OfficeDocumentTools: containment, symlink block, IF/VLOOKUP recalc, PN
   try {
     const outsideSecret = join(outsideDir, "secret.xlsx");
     await writeFile(outsideSecret, "secret");
-    await symlink(outsideSecret, join(projectDir, "escape.xlsx"));
+    let symlinkCreated = false;
+    try {
+      await symlink(outsideSecret, join(projectDir, "escape.xlsx"));
+      symlinkCreated = true;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES")) throw err;
+    }
 
     // Create a real .xlsx workbook with IF, VLOOKUP, INDEX/MATCH formulas (simulating any user/Python workbook)
     const xlsxBuf = await generateXlsxBuffer({
@@ -304,13 +311,15 @@ test("F09 OfficeDocumentTools: containment, symlink block, IF/VLOOKUP recalc, PN
     assert.match(traversalRes.outputText, /escapes/i);
 
     // 2. Symlink escape blocked
-    const symlinkRes = await executeOfficeDocumentTool(
-      DOCUMENT_RECALCULATE_TOOL_NAME,
-      { path: "escape.xlsx" },
-      baseCtx
-    );
-    assert.equal(symlinkRes.isError, true);
-    assert.match(symlinkRes.outputText, /symlink|escapes/i);
+    if (symlinkCreated) {
+      const symlinkRes = await executeOfficeDocumentTool(
+        DOCUMENT_RECALCULATE_TOOL_NAME,
+        { path: "escape.xlsx" },
+        baseCtx
+      );
+      assert.equal(symlinkRes.isError, true);
+      assert.match(symlinkRes.outputText, /symlink|escapes/i);
+    }
 
     // 3. Graceful degradation when LibreOffice is absent
     const noLoRender = await executeOfficeDocumentTool(

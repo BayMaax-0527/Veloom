@@ -193,7 +193,14 @@ test("QuickInbox rejects symlinks and sensitive host files (e.g. dataDir or prot
   const normalFile = join(externalDir, "safe.txt");
   await writeFile(normalFile, "safe content", "utf8");
   const linkPath = join(externalDir, "alias.txt");
-  await symlink(normalFile, linkPath);
+  let symlinkCreated = false;
+  try {
+    await symlink(normalFile, linkPath);
+    symlinkCreated = true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES")) throw err;
+  }
 
   const envFile = join(externalDir, ".env");
   await writeFile(envFile, "API_KEY=secret", "utf8");
@@ -212,19 +219,21 @@ test("QuickInbox rejects symlinks and sensitive host files (e.g. dataDir or prot
     /受保护|应用数据目录/
   );
 
-  await assert.rejects(
-    saveQuickInboxCapture({
-      dataDir,
-      projectId: "proj-sec",
-      projectRoot,
-      allowedDataSubdirs: [projectRoot],
-      input: {
+  if (symlinkCreated) {
+    await assert.rejects(
+      saveQuickInboxCapture({
+        dataDir,
         projectId: "proj-sec",
-        files: [{ path: linkPath, copyToProject: false }],
-      },
-    }),
-    /符号链接/
-  );
+        projectRoot,
+        allowedDataSubdirs: [projectRoot],
+        input: {
+          projectId: "proj-sec",
+          files: [{ path: linkPath, copyToProject: false }],
+        },
+      }),
+      /符号链接/
+    );
+  }
 
   await assert.rejects(
     saveQuickInboxCapture({

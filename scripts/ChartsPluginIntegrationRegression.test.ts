@@ -104,7 +104,9 @@ async function buildReversedAttrXlsx(destPath: string) {
   await writeFile(destPath, buf);
 }
 
-test("API workspace toolset binds chart project root, enforces approvals/paths, notifies onWrite, and exposes Office chart schemas", async (t) => {
+test("API workspace toolset binds chart project root, enforces approvals/paths, notifies onWrite, and exposes Office chart schemas", {
+  skip: process.platform === "win32",
+}, async (t) => {
   const rawTmp = await mkdtemp(join(tmpdir(), "vl-charts-int-api-"));
   t.after(() => moveToSystemTrash(rawTmp).catch(() => {}));
   const tmpRoot = await realpath(rawTmp);
@@ -357,7 +359,9 @@ test("Desktop ACP relay binds chart workspace, tracks liveness, and rejects unco
   assert.equal(relay.isAlive(), false);
 });
 
-test("ChartsMcpValidator blocks symlink writes, fixes macOS relative path, parses reversed XLSX attrs, rejects missing sheet, and aligns invariants", async (t) => {
+test("ChartsMcpValidator blocks symlink writes, fixes macOS relative path, parses reversed XLSX attrs, rejects missing sheet, and aligns invariants", {
+  skip: process.platform === "win32",
+}, async (t) => {
   const rawTmp = await mkdtemp(join(tmpdir(), "vl-charts-val-"));
   t.after(() => moveToSystemTrash(rawTmp).catch(() => {}));
   const workspace = join(rawTmp, "ws");

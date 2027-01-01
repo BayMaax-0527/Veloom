@@ -299,7 +299,14 @@ test("workspace-mcp exposes veloom_read_skill, veloom_read_pdf, veloom_edit_pdf,
   await createSamplePdf(join(projectDir, "contract.pdf"), "Veloom Agreement Clause 42");
   await writeFile(join(projectDir, ".env"), "SECRET_KEY=do-not-present\n", "utf8");
   await writeFile(join(outsideDir, "secret.txt"), "outside", "utf8");
-  await symlink(join(outsideDir, "secret.txt"), join(projectDir, "escape.txt"));
+  let hasEscapeSymlink = false;
+  try {
+    await symlink(join(outsideDir, "secret.txt"), join(projectDir, "escape.txt"));
+    hasEscapeSymlink = true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES")) throw err;
+  }
 
   const db = new VeloomDatabase(join(dataDir, "veloom.sqlite"));
   t.after(() => db.close());
@@ -477,11 +484,13 @@ test("workspace-mcp exposes veloom_read_skill, veloom_read_pdf, veloom_edit_pdf,
   });
   assert.equal(Boolean(envPresent.isError), true);
 
-  const symlinkPresent = await client.callTool({
-    name: "veloom_present_files",
-    arguments: { files: [{ path: "escape.txt" }] },
-  });
-  assert.equal(Boolean(symlinkPresent.isError), true);
+  if (hasEscapeSymlink) {
+    const symlinkPresent = await client.callTool({
+      name: "veloom_present_files",
+      arguments: { files: [{ path: "escape.txt" }] },
+    });
+    assert.equal(Boolean(symlinkPresent.isError), true);
+  }
 
   // 5. Plan Mode: allows read tools (skill, pdf read, goal read), blocks mutations (edit_pdf, present_files)
   db.setSessionPlanMode(session.id, true);

@@ -45,7 +45,7 @@ jobs:
       - run: npm run visual:baseline
       - run: npm run test:loom-eval
       - run: npm run test:audit
-      - run: node --import tsx --test packages/loomer/tests/*.test.ts
+      - run: node --import tsx scripts/RunNodeTests.ts loomer
       - run: npm run loomer:sync -- --verify
 
   package:
@@ -136,7 +136,17 @@ jobs:
                 : path.join(manifest.stageDir, "veloom");
             const profile = fs.mkdtempSync(path.join(os.tmpdir(), "veloom-release-smoke-"));
             const env = { ...process.env, VELOOM_SMOKE_TEST: "1" };
-            const args = [`--user-data-dir=${profile}`];
+            let sandboxArgs = [];
+            if (target === "linux") {
+              const sandboxPath = path.join(manifest.stageDir, "chrome-sandbox");
+              if (fs.existsSync(sandboxPath)) {
+                execFileSync("sudo", ["chown", "root:root", sandboxPath], { stdio: "inherit" });
+                execFileSync("sudo", ["chmod", "4755", sandboxPath], { stdio: "inherit" });
+              } else {
+                sandboxArgs = ["--no-sandbox"];
+              }
+            }
+            const args = [...sandboxArgs, `--user-data-dir=${profile}`];
             const cmd = target === "linux" ? "xvfb-run" : bin;
             const cmdArgs = target === "linux" ? ["-a", bin, ...args] : args;
             const out = execFileSync(cmd, cmdArgs, { env, encoding: "utf8", timeout: 60000 });

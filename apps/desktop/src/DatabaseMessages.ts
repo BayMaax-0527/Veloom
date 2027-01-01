@@ -142,7 +142,7 @@ export function listMatterChatRows(
 const SHORT_CJK_RE = /^[\u3400-\u9fff]{2}$/;
 const shortFtsStateMap = new WeakMap<
   DatabaseSync,
-  { ready: boolean; version: number; maxRowid: number; count: number }
+  { ready: boolean; version: number; triggersInstalled: boolean }
 >();
 
 function encodeCjkBigrams(text: string): string {
@@ -161,20 +161,36 @@ function matchShortCjkBigramMessageIds(db: DatabaseSync, twoCharTerm: string): n
   if (!SHORT_CJK_RE.test(twoCharTerm)) return null;
   const token = `${twoCharTerm.charCodeAt(0).toString(36)}_${twoCharTerm.charCodeAt(1).toString(36)}`;
   try {
+    let state = shortFtsStateMap.get(db);
+    if (!state?.triggersInstalled) {
+      // Avoid installing TEMP triggers inside an active transaction that may roll back.
+      if (db.isTransaction) return null;
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS temp.messages_bi_fts_meta (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          dirty INTEGER NOT NULL DEFAULT 1
+        );
+        INSERT OR IGNORE INTO temp.messages_bi_fts_meta(id, dirty) VALUES (1, 1);
+        CREATE TEMP TRIGGER IF NOT EXISTS messages_bi_fts_ins AFTER INSERT ON main.messages BEGIN
+          UPDATE temp.messages_bi_fts_meta SET dirty = 1 WHERE id = 1;
+        END;
+        CREATE TEMP TRIGGER IF NOT EXISTS messages_bi_fts_upd AFTER UPDATE ON main.messages BEGIN
+          UPDATE temp.messages_bi_fts_meta SET dirty = 1 WHERE id = 1;
+        END;
+        CREATE TEMP TRIGGER IF NOT EXISTS messages_bi_fts_del AFTER DELETE ON main.messages BEGIN
+          UPDATE temp.messages_bi_fts_meta SET dirty = 1 WHERE id = 1;
+        END;
+      `);
+      state = { ready: false, version: -1, triggersInstalled: true };
+      shortFtsStateMap.set(db, state);
+    }
     const version = Number(db.prepare("PRAGMA main.data_version").get()?.data_version ?? 0);
-    const stats = db
-      .prepare("SELECT COUNT(*) AS cnt, COALESCE(MAX(rowid), 0) AS max_id FROM messages")
-      .get() as { cnt?: number; max_id?: number } | undefined;
-    const count = Number(stats?.cnt ?? 0);
-    const maxRowid = Number(stats?.max_id ?? 0);
-    const prev = shortFtsStateMap.get(db);
-    if (
-      !prev ||
-      !prev.ready ||
-      prev.version !== version ||
-      prev.count !== count ||
-      prev.maxRowid !== maxRowid
-    ) {
+    const meta = db.prepare("SELECT dirty FROM temp.messages_bi_fts_meta WHERE id = 1").get() as
+      | { dirty?: number }
+      | undefined;
+    const isDirty = Number(meta?.dirty ?? 1) !== 0;
+    if (!state.ready || state.version !== version || isDirty) {
+      if (db.isTransaction) return null;
       db.exec("DROP TABLE IF EXISTS temp.messages_bi_fts;");
       db.exec(
         "CREATE VIRTUAL TABLE temp.messages_bi_fts USING fts5(tokens, tokenize='unicode61 tokenchars \"_\"');"
@@ -187,7 +203,9 @@ function matchShortCjkBigramMessageIds(db: DatabaseSync, twoCharTerm: string): n
         const encoded = encodeCjkBigrams(row.content ?? "");
         if (encoded) insert.run(row.rowid, encoded);
       }
-      shortFtsStateMap.set(db, { ready: true, version, maxRowid, count });
+      db.prepare("UPDATE temp.messages_bi_fts_meta SET dirty = 0 WHERE id = 1").run();
+      state.ready = true;
+      state.version = version;
     }
     const hits = db
       .prepare("SELECT rowid FROM temp.messages_bi_fts WHERE messages_bi_fts MATCH ?")

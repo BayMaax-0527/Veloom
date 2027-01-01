@@ -109,7 +109,14 @@ test("mergeWorkspaceFilesToPdf merges PDFs + PNG + JPEG + HEIC in exact order on
       ])
     );
     await writeFile(txtPath, "not a pdf", "utf8");
-    await symlink(outsidePdf, symlinkPdf);
+    let pdfSymlinkCreated = false;
+    try {
+      await symlink(outsidePdf, symlinkPdf);
+      pdfSymlinkCreated = true;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES")) throw err;
+    }
 
     const originIndex = new Set<string>();
     const res1 = await mergeWorkspaceFilesToPdf(
@@ -182,12 +189,14 @@ test("mergeWorkspaceFilesToPdf merges PDFs + PNG + JPEG + HEIC in exact order on
     assert.equal(res2.pageCount, 3);
 
     // Security & validation rejections
-    const rejSymlink = await mergeWorkspaceFilesToPdf({
-      projectRoot: root,
-      filePaths: [pdf1, symlinkPdf],
-    });
-    assert.equal(rejSymlink.ok, false);
-    assert.match(rejSymlink.error ?? "", /符号链接/);
+    if (pdfSymlinkCreated) {
+      const rejSymlink = await mergeWorkspaceFilesToPdf({
+        projectRoot: root,
+        filePaths: [pdf1, symlinkPdf],
+      });
+      assert.equal(rejSymlink.ok, false);
+      assert.match(rejSymlink.error ?? "", /符号链接/);
+    }
 
     const rejOutside = await mergeWorkspaceFilesToPdf({
       projectRoot: root,
@@ -234,7 +243,14 @@ test("packWorkspaceCleanZip streams clean zip omitting OS/VCS junk and symlinks,
     // Out-of-root symlink inside folder
     const outsideSecret = join(outside, "secret.txt");
     await writeFile(outsideSecret, "OUTSIDE_SECRET", "utf8");
-    await symlink(outsideSecret, join(folder, "escape-link.txt"));
+    let zipSymlinkCreated = false;
+    try {
+      await symlink(outsideSecret, join(folder, "escape-link.txt"));
+      zipSymlinkCreated = true;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES")) throw err;
+    }
 
     const originIndex = new Set<string>();
     const pack1 = await packWorkspaceCleanZip(
@@ -250,7 +266,9 @@ test("packWorkspaceCleanZip streams clean zip omitting OS/VCS junk and symlinks,
     assert.equal(pack1.relativePath, "deliverable.zip");
     assert.equal(pack1.entryCount, 3);
     assert.ok((pack1.skippedJunkCount ?? 0) >= 6, `Expected >=6 junk skipped, got ${pack1.skippedJunkCount}`);
-    assert.equal(pack1.skippedSymlinks?.length, 1);
+    if (zipSymlinkCreated) {
+      assert.equal(pack1.skippedSymlinks?.length, 1);
+    }
     assert.ok((pack1.totalBytes ?? 0) > 0);
     assert.equal(originIndex.size, 1);
 

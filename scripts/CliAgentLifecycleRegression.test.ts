@@ -185,7 +185,9 @@ test("fetchDynamicAcpRegistry caches live responses and falls back gracefully of
   }
 });
 
-test("detectProviders resolves custom install directories, omits uninstalled CLIs when filtered, and honors hidden flags", async () => {
+test("detectProviders resolves custom install directories, omits uninstalled CLIs when filtered, and honors hidden flags", {
+  skip: process.platform === "win32",
+}, async () => {
   const workDir = await mkdtemp(join(tmpdir(), "veloom-cli-detect-"));
   const customDir = join(workDir, "custom-cli-root");
   const npmBinDir = join(customDir, "node_modules", ".bin");
@@ -321,7 +323,9 @@ test("parseAuthSignals strips ANSI/OSC escapes, captures official OAuth URL & de
   assert.equal(isSafeExternalAuthUrl("file:///etc/passwd"), false);
 });
 
-test("probeCliAuthStatus classifies official codex login status and blocks claude by policy", async () => {
+test("probeCliAuthStatus classifies official codex login status and blocks claude by policy", {
+  skip: process.platform === "win32",
+}, async () => {
   const workDir = await mkdtemp(join(tmpdir(), "veloom-cli-auth-probe-"));
   try {
     const codexLoggedIn = await makeMockExecutable(workDir, "codex-ok", 'echo "Logged in using ChatGPT"');

@@ -345,6 +345,16 @@ export class AppAutoUpdater {
       };
       return this.getStatus();
     }
+    if (!this.publicKey && !this.allowLoopbackHttp) {
+      this.latestAsset = null;
+      this.status = {
+        state: "error",
+        currentVersion: this.currentVersion,
+        checkedAt: new Date().toISOString(),
+        error: "Update feed Ed25519 public key is not configured",
+      };
+      return this.getStatus();
+    }
     this.status = {
       state: "checking",
       currentVersion: this.currentVersion,
@@ -362,7 +372,9 @@ export class AppAutoUpdater {
         if (this.publicKey) {
           let sigB64 = res.headers.get("x-veloom-signature")?.trim() ?? "";
           if (!sigB64) {
-            const sigUrl = validateUpdateFeedUrl(`${safeUrl}.sig`, this.allowLoopbackHttp);
+            const sigUrlObj = new URL(safeUrl);
+            sigUrlObj.pathname = `${sigUrlObj.pathname}.sig`;
+            const sigUrl = validateUpdateFeedUrl(sigUrlObj.toString(), this.allowLoopbackHttp);
             await this.assertPublicUpdateHost(sigUrl);
             const sigRes = await this.fetchImpl(sigUrl, { signal: managed.signal, redirect: "error" });
             if (!sigRes.ok) {
@@ -455,6 +467,7 @@ export class AppAutoUpdater {
     const finalPath = join(updateDir, safeName);
     const managed = this.createManagedSignal(signal);
     try {
+      await this.assertPublicUpdateHost(safeAssetUrl);
       const res = await this.fetchImpl(safeAssetUrl, { signal: managed.signal, redirect: "error" });
       if (!res.ok) throw new Error(`Update download failed with HTTP ${res.status}`);
       const declaredLen = Number(res.headers.get("content-length") ?? "0");

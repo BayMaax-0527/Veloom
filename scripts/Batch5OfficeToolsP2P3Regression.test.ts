@@ -337,6 +337,7 @@ test("R1-P2-06: scanXlsxCachedFormulaErrors skips self-closing <c/> tags and rec
   await writeFile(outsideFile, await readFile(xlsxPath));
   const swapPath = join(dir, "swap.xlsx");
   await writeFile(swapPath, await readFile(xlsxPath));
+  let symlinkSwapCreated = false;
   const toctouRes = await executeOfficeDocumentTool(
     DOCUMENT_RECALCULATE_TOOL_NAME,
     { path: "swap.xlsx" },
@@ -344,16 +345,27 @@ test("R1-P2-06: scanXlsxCachedFormulaErrors skips self-closing <c/> tags and rec
       projectRoot: dir,
       permit: async () => {
         await moveToSystemTrash(swapPath);
-        await symlink(outsideFile, swapPath);
-        return true;
+        try {
+          await symlink(outsideFile, swapPath);
+          symlinkSwapCreated = true;
+          return true;
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException)?.code;
+          if (process.platform === "win32" && (code === "EPERM" || code === "EACCES")) {
+            return false;
+          }
+          throw err;
+        }
       },
       denied: () => ({ isError: true, outputText: "denied" }),
       onWrite: () => {},
       deps: { findSoffice: async () => "/fake/soffice" },
     }
   );
-  assert.equal(toctouRes.isError, true);
-  assert.match(toctouRes.outputText, /symlink|escapes/i);
+  if (symlinkSwapCreated) {
+    assert.equal(toctouRes.isError, true);
+    assert.match(toctouRes.outputText, /symlink|escapes/i);
+  }
 });
 
 test("R1-P2-07: OfficeEditPreview covers all 8 new DOCX/PPTX ops, AI schemas stay in sync, and generate_xlsx forwards creator", async (t) => {
@@ -592,29 +604,31 @@ test("R2-P2-08: OfficePreview deduplicates concurrent conversions, kills timed-o
   assert.equal(b2, b1);
 
   // 2. Process-group timeout termination (no orphan grandchild process)
-  const sleeperScript = join(dir, "hang-soffice.sh");
-  const childPidFile = join(dir, "grandchild.pid");
-  await writeFile(sleeperScript, `#!/bin/sh\nsleep 30 &\necho $! > "${childPidFile}"\nwait\n`, {
-    mode: 0o755,
-  });
-  const timeoutDoc = join(dir, "hang.docx");
-  await writeFile(timeoutDoc, "hang");
-  const timedOut = await OfficePreviewMod.tryConvertOfficeToPdfBase64(timeoutDoc, cacheDir, {
-    sofficeOverride: sleeperScript,
-    timeoutMs: 250,
-  });
-  assert.equal(timedOut, null);
-  await new Promise((r) => setTimeout(r, 200));
-  const rawPid = await readFile(childPidFile, "utf8").catch(() => "");
-  const gpid = Number(rawPid.trim());
-  if (Number.isInteger(gpid) && gpid > 0) {
-    let alive = true;
-    try {
-      process.kill(gpid, 0);
-    } catch {
-      alive = false;
+  if (process.platform !== "win32") {
+    const sleeperScript = join(dir, "hang-soffice.sh");
+    const childPidFile = join(dir, "grandchild.pid");
+    await writeFile(sleeperScript, `#!/bin/sh\nsleep 30 &\necho $! > "${childPidFile}"\nwait\n`, {
+      mode: 0o755,
+    });
+    const timeoutDoc = join(dir, "hang.docx");
+    await writeFile(timeoutDoc, "hang");
+    const timedOut = await OfficePreviewMod.tryConvertOfficeToPdfBase64(timeoutDoc, cacheDir, {
+      sofficeOverride: sleeperScript,
+      timeoutMs: 250,
+    });
+    assert.equal(timedOut, null);
+    await new Promise((r) => setTimeout(r, 200));
+    const rawPid = await readFile(childPidFile, "utf8").catch(() => "");
+    const gpid = Number(rawPid.trim());
+    if (Number.isInteger(gpid) && gpid > 0) {
+      let alive = true;
+      try {
+        process.kill(gpid, 0);
+      } catch {
+        alive = false;
+      }
+      assert.equal(alive, false, `grandchild pid ${gpid} must be terminated on timeout`);
     }
-    assert.equal(alive, false, `grandchild pid ${gpid} must be terminated on timeout`);
   }
 
   // 3. prunePreviewCache respects protectedFileNames

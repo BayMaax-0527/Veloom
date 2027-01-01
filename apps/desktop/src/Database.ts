@@ -172,7 +172,7 @@ export class VeloomDatabase {
   }
 
   listSessions(projectId: string, query?: string): SessionRecord[] {
-    return listSessionsRows(this.db, projectId, query);
+    return listSessionsRows(this.db, projectId, query, this.fts);
   }
 
   searchSessionTitles(projectId: string, query: string, seen: readonly string[] = []) {

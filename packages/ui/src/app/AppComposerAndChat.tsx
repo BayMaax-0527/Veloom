@@ -402,11 +402,27 @@ function AppChatComposerSeat({
               privacyModeEnabled && (sessionPrivacyLocked || turnPrivacyOverride !== undefined)
                 ? { privacyProtected: sessionPrivacyLocked ? true : turnPrivacyOverride }
                 : undefined;
-            if (activeSessionId && turnPrivacyOverride === true) {
-              setLockedPrivacySessions((prev) => new Set(prev).add(activeSessionId));
+            const targetSessionId = activeSessionId;
+            const submitScope = `${activeProjectId ?? ""}::${activeSessionId ?? ""}`;
+            const shouldLockPrivacy = Boolean(privacyModeEnabled && turnPrivacyOverride === true);
+            const hadTurnPrivacyOverride = turnPrivacyOverride !== undefined;
+            const sendFlags = replay ? { ...flags, replay } : flags;
+            if (!shouldLockPrivacy && !hadTurnPrivacyOverride) {
+              void actions.handleSend(inline, sendFlags);
+              return;
             }
-            if (turnPrivacyOverride !== undefined) setTurnPrivacyOverride(undefined);
-            void actions.handleSend(inline, replay ? { ...flags, replay } : flags);
+            let confirmed = false;
+            const confirmSent = () => {
+              if (confirmed) return;
+              confirmed = true;
+              if (shouldLockPrivacy && targetSessionId) {
+                setLockedPrivacySessions((prev) => new Set(prev).add(targetSessionId));
+              }
+              if (hadTurnPrivacyOverride && prevPrivacyScopeRef.current === submitScope) {
+                setTurnPrivacyOverride(undefined);
+              }
+            };
+            void actions.handleSend(inline, sendFlags, confirmSent);
           }}
           onQueueSend={!inline ? handleBusySubmit : undefined}
           onCancel={() => activeSessionId && void getVeloomClient().chat.cancel(activeSessionId)}

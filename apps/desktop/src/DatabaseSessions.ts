@@ -44,7 +44,12 @@ export function mapSessionRow(r: Record<string, unknown>): SessionRecord {
   };
 }
 
-export function listSessionsRows(db: DatabaseSync, projectId: string, query?: string): SessionRecord[] {
+export function listSessionsRows(
+  db: DatabaseSync,
+  projectId: string,
+  query?: string,
+  fts?: FtsState
+): SessionRecord[] {
   const trimmed = (query ?? "").trim();
   if (!trimmed) {
     const rows = db
@@ -65,7 +70,7 @@ export function listSessionsRows(db: DatabaseSync, projectId: string, query?: st
   }
 
   const pattern = `%${escapeLikePattern(trimmed)}%`;
-  if ([...trimmed].length >= 3) {
+  if (fts?.available && fts.usesTrigram && [...trimmed].length >= 3) {
     try {
       const ftsTerm = `"${trimmed.replace(/"/g, '""')}"`;
       const rows = db

@@ -60,14 +60,23 @@ test("SSRF & elicitation URL validation blocks IPv4-mapped IPv6 targets and allo
   assert.equal(validateElicitationUrl("https://fdic.gov/login"), "https://fdic.gov/login");
 });
 
-test("resolveTrustedExternalPath canonicalizes intermediate directory symlinks for protected-file checks", async () => {
+test("resolveTrustedExternalPath canonicalizes intermediate directory symlinks for protected-file checks", async (t) => {
   const root = await makeTempDir("veloom-ext-symlink-");
   try {
     const shared = join(root, "shared");
     const secrets = join(shared, "secrets");
     await mkdir(secrets, { recursive: true });
     await writeFile(join(secrets, "config.txt"), "top-secret", "utf8");
-    await symlink(secrets, join(shared, "public"));
+    try {
+      await symlink(secrets, join(shared, "public"));
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (process.platform === "win32" && (code === "EPERM" || code === "EACCES")) {
+        t.skip("symlink requires elevation on Windows");
+        return;
+      }
+      throw err;
+    }
 
     const rawAttempt = join(shared, "public", "config.txt");
     assert.equal(
