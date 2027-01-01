@@ -43,6 +43,7 @@ import {
   RUNTIME_VERIFICATION_MODULES,
   readValidatedElectronRuntimeVersion,
   requireFile,
+  verifyPackagedAsarRuntime,
   verifyRuntimeModuleResolution,
 } from "./PackageDesktopAssets.js";
 import {
@@ -198,21 +199,15 @@ export function shouldUnpackFromAsar(relPath: string): boolean {
   const norm = relPath.replaceAll("\\", "/");
   if (/\.(?:node|dylib|dll|so)$/i.test(norm)) return true;
   if (norm.startsWith("node_modules/.bin/")) return true;
-  if (norm.startsWith("node_modules/@agentclientprotocol/codex-acp/")) return true;
   if (norm.startsWith("node_modules/pdfjs-dist/cmaps/")) return true;
   if (norm.startsWith("node_modules/pdfjs-dist/standard_fonts/")) return true;
-  if (norm.startsWith("dist/workspace-mcp/")) return true;
   if (norm.startsWith("plugins/")) return true;
   if (norm.startsWith("examples/showcase/")) return true;
   if (norm.startsWith("apps/desktop/assets/icons/")) return true;
   if (
-    norm === "dist/desktop/CoreOfficeWorker.js" ||
-    norm === "dist/desktop/BackupWorker.js" ||
-    norm === "dist/desktop/SheetWorker.js" ||
     norm === "dist/desktop/speech-worker.cjs" ||
     norm === "dist/desktop/cua-proxy.js" ||
-    norm === "dist/desktop/cua-observer.mjs" ||
-    norm === "dist/desktop/CodexEphemeral.mjs"
+    norm === "dist/desktop/cua-observer.mjs"
   ) {
     return true;
   }
@@ -330,6 +325,12 @@ export function createAsarArchive(
 
   mkdirSync(dirname(asarPath), { recursive: true });
   writeFileSync(asarPath, Buffer.concat([prefix, ...payloadChunks]));
+  if (unpackedFiles > 0 && existsSync(unpackedRoot)) {
+    const unpackedPkgJson = join(unpackedRoot, "package.json");
+    if (!existsSync(unpackedPkgJson)) {
+      writeFileSync(unpackedPkgJson, '{"private":true,"type":"module"}\n', "utf8");
+    }
+  }
 
   return { headerHash, packedFiles, unpackedFiles, totalPackedBytes: payloadOffset };
 }
@@ -459,16 +460,23 @@ export function buildPosixCodexAcpShim(): string {
     "#!/bin/sh",
     "set -eu",
     'SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"',
-    'ADAPTER="$SCRIPT_DIR/../../@agentclientprotocol/codex-acp/dist/index.js"',
+    'if [ -f "$SCRIPT_DIR/../@agentclientprotocol/codex-acp/dist/index.js" ]; then',
+    '  ADAPTER="$SCRIPT_DIR/../@agentclientprotocol/codex-acp/dist/index.js"',
+    "else",
+    '  ADAPTER="$SCRIPT_DIR/../../../app.asar/node_modules/@agentclientprotocol/codex-acp/dist/index.js"',
+    "fi",
     'CANDIDATE_1="$SCRIPT_DIR/../../../../Frameworks/Electron Helper (Plugin).app/Contents/MacOS/Electron Helper (Plugin)"',
     'CANDIDATE_2="$SCRIPT_DIR/../../../../MacOS/Veloom"',
     'CANDIDATE_3="$SCRIPT_DIR/../../../../veloom"',
+    'CANDIDATE_4="$SCRIPT_DIR/../../../../electron"',
     'if [ -x "$CANDIDATE_1" ]; then',
     '  exec env ELECTRON_RUN_AS_NODE=1 "$CANDIDATE_1" "$ADAPTER" "$@"',
     'elif [ -x "$CANDIDATE_2" ]; then',
     '  exec env ELECTRON_RUN_AS_NODE=1 "$CANDIDATE_2" "$ADAPTER" "$@"',
     'elif [ -x "$CANDIDATE_3" ]; then',
     '  exec env ELECTRON_RUN_AS_NODE=1 "$CANDIDATE_3" "$ADAPTER" "$@"',
+    'elif [ -x "$CANDIDATE_4" ]; then',
+    '  exec env ELECTRON_RUN_AS_NODE=1 "$CANDIDATE_4" "$ADAPTER" "$@"',
     "else",
     '  echo "Veloom bundled runtime not found relative to $SCRIPT_DIR" >&2',
     "  exit 127",
@@ -521,17 +529,21 @@ function writeAppPayload(
   const targetAdapter = join(appDir, adapterEntry);
   if (target === "windows") {
     const relAdapter = relative(binDir, targetAdapter).replaceAll("/", "\\");
+    const packedRelAdapter =
+      "..\\..\\..\\app.asar\\node_modules\\@agentclientprotocol\\codex-acp\\dist\\index.js";
     // Prefer bundled Veloom.exe (or electron.exe fallback) with ELECTRON_RUN_AS_NODE=1 (no global node.exe needed).
     const cmdScript = [
       "@ECHO off",
       "SETLOCAL",
       'SET "ELECTRON_RUN_AS_NODE=1"',
+      `SET "ADAPTER=%~dp0${relAdapter}"`,
+      `IF NOT EXIST "%ADAPTER%" SET "ADAPTER=%~dp0${packedRelAdapter}"`,
       `IF EXIST "%~dp0..\\..\\..\\..\\${WINDOWS_RELEASE_EXECUTABLE}" (`,
-      `  "%~dp0..\\..\\..\\..\\${WINDOWS_RELEASE_EXECUTABLE}" "%~dp0\\${relAdapter}" %*`,
+      `  "%~dp0..\\..\\..\\..\\${WINDOWS_RELEASE_EXECUTABLE}" "%ADAPTER%" %*`,
       ') ELSE IF EXIST "%~dp0..\\..\\..\\..\\electron.exe" (',
-      `  "%~dp0..\\..\\..\\..\\electron.exe" "%~dp0\\${relAdapter}" %*`,
+      '  "%~dp0..\\..\\..\\..\\electron.exe" "%ADAPTER%" %*',
       ") ELSE (",
-      `  node "%~dp0\\${relAdapter}" %*`,
+      '  node "%ADAPTER%" %*',
       ")",
       "",
     ].join("\r\n");
@@ -770,6 +782,9 @@ export async function packageRelease(opts: PackageReleaseOptions) {
       const asarPath = join(resourcesDir, "app.asar");
       const asarResult = createAsarArchive(tempPayloadDir, asarPath);
       asarHeaderHash = asarResult.headerHash;
+      if (targetMatchesHost && opts.arch === process.arch) {
+        verifyPackagedAsarRuntime(asarPath, veloomMacExec);
+      }
       customizeMacosBundleMetadata(appBundle, version, asarHeaderHash);
       // Flip Electron binary fuses BEFORE code signing.
       const fuseBinary = resolveElectronFuseBinaryPath("macos", appBundle);
@@ -800,14 +815,17 @@ export async function packageRelease(opts: PackageReleaseOptions) {
       }
     } else {
       cpSync(electronDist, stageDir, { recursive: true, verbatimSymlinks: true });
+      let hostVerifyBinary = "";
       if (opts.target === "windows") {
         const stockWinExe = join(stageDir, "electron.exe");
         const veloomWinExe = join(stageDir, WINDOWS_RELEASE_EXECUTABLE);
         if (existsSync(stockWinExe)) renameSync(stockWinExe, veloomWinExe);
+        hostVerifyBinary = veloomWinExe;
       } else {
         const stockLinuxBin = join(stageDir, "electron");
         const veloomLinuxBin = join(stageDir, LINUX_RELEASE_EXECUTABLE);
         if (existsSync(stockLinuxBin)) renameSync(stockLinuxBin, veloomLinuxBin);
+        hostVerifyBinary = veloomLinuxBin;
       }
       const resourcesDir = join(stageDir, "resources");
       const defaultAsar = join(resourcesDir, "default_app.asar");
@@ -815,6 +833,9 @@ export async function packageRelease(opts: PackageReleaseOptions) {
       const asarPath = join(resourcesDir, "app.asar");
       const asarResult = createAsarArchive(tempPayloadDir, asarPath);
       asarHeaderHash = asarResult.headerHash;
+      if (targetMatchesHost && opts.arch === process.arch && existsSync(hostVerifyBinary)) {
+        verifyPackagedAsarRuntime(asarPath, hostVerifyBinary);
+      }
       // Flip Electron binary fuses BEFORE signing/checksum generation.
       const fuseBinary = resolveElectronFuseBinaryPath(opts.target, stageDir);
       fuseWire = applyElectronFusesToFile(fuseBinary, fuseConfig).after;

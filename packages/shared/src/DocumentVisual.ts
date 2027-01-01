@@ -4,6 +4,7 @@ import { open } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { toUnpackedAsarPath } from "./AsarPath.js";
 import {
   selectPages,
   type DocumentReadOptions,
@@ -205,7 +206,10 @@ export async function readPdf<T>(
   consume: (content: DocumentContent) => Promise<T>
 ): Promise<T> {
   const pdf = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const assets = dirname(pdfPackage());
+  const rawAssets = dirname(pdfPackage());
+  const assets = toUnpackedAsarPath(join(rawAssets, "cmaps")).endsWith("cmaps")
+    ? dirname(toUnpackedAsarPath(join(rawAssets, "cmaps")))
+    : rawAssets;
   const job = pdf.getDocument({
     url: pathToFileURL(opts.filePath).href,
     cMapUrl: join(assets, "cmaps") + "/",
