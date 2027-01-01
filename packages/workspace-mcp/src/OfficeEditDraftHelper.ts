@@ -49,12 +49,8 @@ export async function runWorkspaceOfficeEdit<
         content: [{ type: "text", text: staged.outputText }],
       };
     }
-  }
-  if (mode !== "apply") {
-    return {
-      isError: true,
-      content: [{ type: "text", text: "当前目录未关联工作台，无法暂存修订。原文件未修改。" }],
-    };
+    // Managed workspaces (e.g. Loomi `loomi:*`) have no workbench drafts directory;
+    // cleanly fall through to approval-gated in-place apply instead of deterministically failing.
   }
   const { absPath, recheck, record } = await approveEdit(path, ops);
   const res = await applyInPlace(absPath, ops, recheck);

@@ -175,7 +175,9 @@ export function ArtifactPreviewTab({
                 embedded
                 bridge={{
                   location: workbenchLocation,
-                  allowChatTodo: allowChatTodo && workbenchLocation?.owner.kind === "chat",
+                  allowChatTodo:
+                    allowChatTodo &&
+                    (workbenchLocation?.owner.kind === "chat" || workbenchLocation?.owner.kind === "loomi"),
                   prefill: onSendToChat ? async (draft) => (await onSendToChat(draft)) !== false : undefined,
                 }}
                 active={active}

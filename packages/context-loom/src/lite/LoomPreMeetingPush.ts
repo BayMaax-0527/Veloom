@@ -602,6 +602,7 @@ export function buildPreMeetingSurfaceSpec(
         title: clampLabel(`${prefix}${scope}`, 150, prefix),
         body: clampText(c.text, 800),
         source: c.ownerCorrection ? "本人设定" : "脉络记忆",
+        verified: Boolean(c.ownerCorrection),
       },
     };
     refChildren.push(id);
@@ -615,6 +616,7 @@ export function buildPreMeetingSurfaceSpec(
         title: clampLabel(o.title || "关联原件", 150, "关联原件"),
         body: clampText(o.text || o.locator || "已关联近期沟通原件。", 800),
         ...(src ? { source: clampLabel(src, 150, "原件") } : {}),
+        verified: true,
       },
     };
     refChildren.push(id);

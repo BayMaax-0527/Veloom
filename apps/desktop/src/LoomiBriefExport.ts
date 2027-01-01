@@ -214,7 +214,7 @@ export function resolveBriefExportBundle(
 
     if (rawBody) {
       const owner =
-        turn.role === "assistant_reply"
+        turn.role === "assistant_reply" || turn.role === "assistant_proactive"
           ? { kind: "loomi" as const, turnId: turn.turn_id, domain: turn.domain }
           : undefined;
       const extracted = extractBriefContent(db, rawBody, `turn:${turn.turn_id}`, content, owner);

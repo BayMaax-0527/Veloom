@@ -154,6 +154,14 @@ export async function prunePreviewCache(
 
 let cachedSofficePath: string | null | undefined;
 let customSofficePath: string | null = null;
+let sofficePluginEnabled = true;
+
+export function setSofficePluginEnabled(enabled: boolean): void {
+  if (sofficePluginEnabled !== enabled) {
+    sofficePluginEnabled = enabled;
+    cachedSofficePath = undefined;
+  }
+}
 
 export function setCustomSofficeBinaryPath(binaryPath: string | null): void {
   const cleaned = binaryPath?.trim() || null;
@@ -168,6 +176,7 @@ export function resetSofficeBinaryCache(): void {
 }
 
 export async function findSofficeBinary(forceRefresh = false): Promise<string | null> {
+  if (!sofficePluginEnabled) return null;
   if (forceRefresh) cachedSofficePath = undefined;
   if (cachedSofficePath !== undefined) return cachedSofficePath;
   if (customSofficePath) {

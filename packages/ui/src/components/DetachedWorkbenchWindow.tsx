@@ -776,7 +776,7 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
             onRefreshDrafts={refreshDrafts}
             onOpenInlineAiReply={handleOpenInlineAiReply}
             onAskAiForSelection={handleAskAiForSelection}
-            allowChatTodo={false}
+            allowChatTodo={true}
             detachedSendTarget={detachedSendTarget}
             onAttachFileToChat={handleAttachToMainChat}
             onAttachImageToChat={handleAttachToMainChat}

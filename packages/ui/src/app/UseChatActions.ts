@@ -484,9 +484,9 @@ export function useChatActions(params: UseChatActionsParams) {
       }
       return;
     }
-    const controlCmd = !inline && sentAttachments.length === 0 ? parseControlSlashCommand(text) : null;
+    const controlCmd = sentAttachments.length === 0 ? parseControlSlashCommand(text) : null;
     if (controlCmd && (activeSessionId || controlCmd.kind !== "goal_create")) {
-      if (!activeSessionId) {
+      if (!activeSessionId || inline) {
         flashSessionToast(
           t(controlCmd.kind === "plan_set" ? "aw.plan.noSessionToast" : "ac.goal.noSessionToast")
         );

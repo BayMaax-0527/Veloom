@@ -117,9 +117,14 @@ export function allowsScheduledTool(task: ScheduledTaskRecord, name: string, ext
     case "veloom_loom_search":
     case "veloom_loom_work":
     case "veloom_read_skill":
-      return true;
     case "veloom_document_render":
     case "veloom_read_pdf":
+    case "veloom_mail_list_accounts":
+    case "veloom_mail_search":
+    case "veloom_mail_read":
+    case "veloom_calendar_list_sources":
+    case "veloom_calendar_list_events":
+      return true;
     case "veloom_ask_user":
     case "veloom_present_files":
       return Boolean(task.selectedSkillId);
@@ -129,9 +134,8 @@ export function allowsScheduledTool(task: ScheduledTaskRecord, name: string, ext
     case "veloom_job_kill":
       return Boolean(task.selectedSkillId && task.permissions.projectWrites);
     case "web_search":
-      return task.permissions.webSearch === true;
     case "web_fetch":
-      return task.permissions.externalMcp;
+      return task.permissions.webSearch === true;
     case "read_external_reference":
       return task.externalPaths.length > 0;
     case "write_project_file":

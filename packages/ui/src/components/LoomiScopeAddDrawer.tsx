@@ -69,12 +69,9 @@ export function describeInstalledPluginScope(
   const isBuiltinSource =
     entry.manifest?.id === BUILTIN_MAIL_PLUGIN_ID || entry.manifest?.id === BUILTIN_CALENDAR_PLUGIN_ID;
   const hasDeclarativeSense = (entry.manifest?.senseSources?.length ?? 0) > 0;
-  const hasCliSkills =
-    Boolean(entry.manifest?.cli) &&
-    !hasDeclarativeSense &&
-    (inspectedCli ||
-      (entry.manifest?.category !== "workspace" &&
-        ((entry.manifest?.skillsCount ?? 0) > 0 || entry.skills.length > 0)));
+  // Only advertise CLI plugins that actually have declarative senseSources or verified connector read
+  // inspection — never advertise unsupported Volcengine / custom CLI plugins as Loomi-readable.
+  const hasCliSkills = Boolean(entry.manifest?.cli && !hasDeclarativeSense && inspectedCli);
   const isWorkspaceUtilityOnly = entry.manifest?.category === "workspace" && !hasDeclarativeSense;
   const hasMcp = !isWorkspaceUtilityOnly && (Boolean(entry.mcpServer) || entry.capabilities.includes("mcp"));
   const hasLoomiReadMechanism =

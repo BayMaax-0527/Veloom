@@ -18,7 +18,7 @@ import { usePersonalSkillReview } from "../app/UsePersonalSkillReview.js";
 import { tryGetVeloomClient, useVeloomClient } from "../services/VeloomClient.js";
 import { ElicitationCard } from "./ElicitationCard.js";
 import { ExternalSelectionCard } from "./ExternalSelectionCard.js";
-import { FloatingToastViewport } from "./FloatingToast.js";
+import { FloatingToastViewport, pushFloatingToast } from "./FloatingToast.js";
 import { LoomiAvatar } from "./LoomiAvatar.js";
 import { LoomiComposer } from "./LoomiComposer.js";
 import { attachDroppedFiles } from "./LoomiComposerAttachments.js";
@@ -381,15 +381,19 @@ export function LoomiDialog() {
         todoRequest.current = null;
         if (mountedRef.current && visit.current === origin) {
           setQuestion("");
-          setReply({
-            text: translate("loomi.popup.todoSaved", { title: created.title }),
-            target: created.workId
-              ? {
-                  workId: created.workId,
-                  label: translate("loomi.popup.viewTodoInMain"),
-                }
-              : undefined,
-          });
+          if (!reply) {
+            setReply({
+              text: translate("loomi.popup.todoSaved", { title: created.title }),
+              target: created.workId
+                ? {
+                    workId: created.workId,
+                    label: translate("loomi.popup.viewTodoInMain"),
+                  }
+                : undefined,
+            });
+          } else {
+            pushFloatingToast(translate("loomi.popup.todoSaved", { title: created.title }));
+          }
         }
         return true;
       } catch (e) {

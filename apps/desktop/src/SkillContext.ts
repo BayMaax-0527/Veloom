@@ -129,8 +129,25 @@ export async function loadSkillContext(
     return { skills, cli, prompt: null, catalogPrompt: null, selectedSkillPrompt: null };
   }
   const lines = ["<veloom_active_skills>"];
-  for (const plugin of cli)
-    lines.push(`CLI · ${plugin.name} (${plugin.cli!.command}) · ${plugin.description}`);
+  for (const plugin of cli) {
+    const cfg = (plugin as { settings?: Record<string, unknown> }).settings;
+    const summaryParts: string[] = [];
+    if (plugin.senseSources?.length) {
+      summaryParts.push(`可读源: ${plugin.senseSources.map((s) => s.label || s.senseId).join("、")}`);
+    }
+    if (plugin.dispatchActions?.length) {
+      summaryParts.push(`动作: ${plugin.dispatchActions.map((a) => a.label || a.actionName).join("、")}`);
+    }
+    if (cfg && typeof cfg.defaultProfile === "string" && cfg.defaultProfile.trim()) {
+      summaryParts.push(`默认配置: ${cfg.defaultProfile.trim()}`);
+    }
+    if (cfg && Array.isArray(cfg.selectedGroups) && cfg.selectedGroups.length > 0) {
+      summaryParts.push(`已选群组: ${cfg.selectedGroups.slice(0, 6).join(", ")}`);
+    }
+    lines.push(
+      `CLI · ${plugin.name} (${plugin.cli!.command}) · ${plugin.description}${summaryParts.length ? ` [${summaryParts.join("；")}]` : ""}`
+    );
+  }
   let selectedSkillPrompt: string | null = null;
   const ordinary = skills.filter((skill) => skill.kind !== "replication");
   if (ordinary.length) {

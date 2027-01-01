@@ -73,10 +73,12 @@ async function confirmScheduledExternal(
   return approveScheduledExternal(rt.db, task.id, request, signal, async () => {
     const parent = rt.mainWindow;
     if (!parent || parent.isDestroyed() || !parent.isVisible() || parent.isMinimized()) {
-      showDesktopNotification(
-        "定时任务已跳过外部操作",
-        `任务「${task.name}」在后台请求调用 ${request.title}，因主窗口未在前台已自动拒绝`
-      );
+      if (rt.cachedPreferences.notifications?.chatCompletedInBackground !== false) {
+        showDesktopNotification(
+          "定时任务已跳过外部操作",
+          `任务「${task.name}」在后台请求调用 ${request.title}，因主窗口未在前台已自动拒绝`
+        );
+      }
       return "deny";
     }
     const buttons = ["取消", "授权本次执行"];
@@ -414,6 +416,9 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
             profile: candidate.profile,
             modelId: candidate.modelId,
             thoughtLevel: task.thoughtLevel,
+            toolDispatchBudget: rt.cachedPreferences.agent?.maxToolRounds ?? 12,
+            maxParallelToolCalls: rt.cachedPreferences.agentRuntime?.maxParallelToolCalls ?? 6,
+            locale: rt.cachedPreferences.locale,
             signal,
             // The API gateway can retry or continue with tools. Revalidate before every transmission.
             fetchImpl: async (input, init) => {

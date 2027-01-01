@@ -93,9 +93,17 @@ export function foregroundModels(access: Access): LiteView["models"] {
 }
 export function foregroundModel(rt: MainRuntime, r: ChatInput, access: Access): TurnModel | null {
   const p = rt.cachedPreferences;
-  const providerId = r.providerId || p.defaultProviderId || access.options.provider;
+  const useLoomPref = !r.providerId && Boolean(p.loomBackgroundProviderId);
+  const providerId =
+    r.providerId || p.loomBackgroundProviderId || p.defaultProviderId || access.options.provider;
   const model =
-    (r.providerId ? r.modelId : p.defaultProviderId ? p.defaultModelId : access.options.model) || null;
+    (r.providerId
+      ? r.modelId
+      : useLoomPref
+        ? p.loomBackgroundModelId
+        : p.defaultProviderId
+          ? p.defaultModelId
+          : access.options.model) || null;
   if (!providerId) return null;
   const engine = access.options.engines?.find((e) => e.id === providerId);
   if (!engine && !r.providerId) return null;
@@ -107,14 +115,16 @@ export function foregroundModel(rt: MainRuntime, r: ChatInput, access: Access): 
       !isApiProviderId(providerId) && engine.modes?.some((m) => m.value === r.modeId),
       "官方模式已变化，请重新选择"
     );
+  const thoughtLevel = useLoomPref
+    ? (p.loomBackgroundThoughtLevel ?? p.defaultThoughtLevel ?? null)
+    : providerId === p.defaultProviderId && (!p.defaultModelId || modelId === p.defaultModelId)
+      ? (p.defaultThoughtLevel ?? null)
+      : null;
   return {
     providerId,
     modelId,
     ...(r.modeId ? { modeId: r.modeId } : {}),
-    thoughtLevel:
-      providerId === p.defaultProviderId && modelId === (p.defaultModelId ?? null)
-        ? (p.defaultThoughtLevel ?? null)
-        : null,
+    thoughtLevel,
   };
 }
 export { computeLoomiExecutionScopes };

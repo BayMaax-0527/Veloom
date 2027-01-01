@@ -416,6 +416,21 @@ export async function saveVerifiedSelectionQuote(
   const now = Date.now();
 
   if (input.target === "todo") {
+    const todoExternalVerdict = verifySelectionQuote(
+      {
+        chatDb: rt.db,
+        loomDb: store.db,
+        activeDomain: input.domain,
+        externalModel: true,
+      },
+      input.quote
+    );
+    const todoChatSessId =
+      input.quote.sourceKind === "chat_message" ? input.quote.sessionId?.trim() : undefined;
+    const todoChatSess = todoChatSessId ? rt.db.getSession(todoChatSessId) : null;
+    const todoLocalOnly =
+      !todoExternalVerdict.ok ||
+      Boolean(todoChatSess && inspectChatQuoteSources(store.db, todoChatSess).localOnly);
     const workId = createManual(
       store,
       {
@@ -428,7 +443,7 @@ export async function saveVerifiedSelectionQuote(
       {
         note: excerpt,
         projectId: input.projectId,
-        local: true,
+        local: todoLocalOnly,
       }
     );
     return {

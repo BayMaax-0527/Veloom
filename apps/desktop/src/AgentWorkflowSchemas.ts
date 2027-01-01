@@ -103,13 +103,21 @@ export function buildWorkflowToolsPrompt(): string {
   ].join(" ");
 }
 
-export function buildPlanModeSystemPrompt(planMode: boolean): string {
+export function buildPlanModeSystemPrompt(
+  planMode: boolean,
+  options?: { hasExitPlanTool?: boolean }
+): string {
   if (!planMode) return "";
+  const hasExitTool = options?.hasExitPlanTool !== false;
   return [
     "<plan:policy>",
     "Plan mode is active. Stay strictly read-only while researching: inspect files, search code, and ask clarifying questions as needed, but do NOT edit files or execute mutating commands.",
-    `When your implementation plan is ready, write a clear Markdown plan starting with a \`#\` heading (goals, affected files, concrete steps, risks/verification) and call \`${EXIT_PLAN_MODE_TOOL_NAME}\` with \`plan\` and a concise \`summary\`.`,
-    "If the user approves the plan, plan mode exits immediately and you may proceed with execution. If the user requests revisions, refine the plan and call the exit tool again.",
+    hasExitTool
+      ? `When your implementation plan is ready, write a clear Markdown plan starting with a \`#\` heading (goals, affected files, concrete steps, risks/verification) and call \`${EXIT_PLAN_MODE_TOOL_NAME}\` with \`plan\` and a concise \`summary\`.`
+      : "When your implementation plan is ready, present a clear Markdown plan directly in your reply starting with a `#` heading (goals, affected files, concrete steps, risks/verification) and wait for the user to approve before exiting plan mode.",
+    hasExitTool
+      ? "If the user approves the plan, plan mode exits immediately and you may proceed with execution. If the user requests revisions, refine the plan and call the exit tool again."
+      : "Do not invoke mutating tools or exit tools until the user approves the plan.",
     "</plan:policy>",
     "<plan:status>Plan mode is active. Follow the plan:policy instructions until plan review is approved.</plan:status>",
   ].join("\n");

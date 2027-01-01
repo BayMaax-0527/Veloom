@@ -76,6 +76,24 @@ export function nextAlarm(db: DatabaseSync) {
     when = Math.min(when, at);
     if (w.next_check_at != null && w.next_check_at >= when) break;
   }
+  // Also wake for `awaiting_other` follow-up deadlines (`checkAt`) and upcoming calendar events (30 min pre-meeting brief).
+  const now = Date.now();
+  const followUpRow = db
+    .prepare(
+      "SELECT MIN(CAST(json_extract(next_steps_json,'$.checkAt') AS INTEGER)) AS due FROM work_items WHERE progress_state IN ('open','acknowledged','in_progress') AND muted=0 AND work_kind='awaiting_other' AND json_extract(next_steps_json,'$.checkAt') IS NOT NULL"
+    )
+    .get() as { due?: number | null } | undefined;
+  if (typeof followUpRow?.due === "number" && Number.isFinite(followUpRow.due)) {
+    when = Math.min(when, Math.max(now, followUpRow.due));
+  }
+  const calRow = db
+    .prepare(
+      "SELECT MIN(occurred_at) AS next_start FROM originals o JOIN sources_cursor s USING(source_id) WHERE o.active=1 AND s.category='calendar' AND s.collection_state='active' AND o.occurred_at BETWEEN ? AND ?"
+    )
+    .get(now, now + 24 * 60 * minute) as { next_start?: number | null } | undefined;
+  if (typeof calRow?.next_start === "number" && Number.isFinite(calRow.next_start)) {
+    when = Math.min(when, Math.max(now, calRow.next_start - 30 * minute));
+  }
   return when;
 }
 

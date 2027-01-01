@@ -89,17 +89,25 @@ export async function connectWorkspaceMcpServers(params: ConnectWorkspaceMcpPara
   };
 
   const noNetwork = Boolean(access?.noNetwork || params.webSearch?.localOnly);
-  const skipMcp = Boolean(noNetwork || access?.readOnly || access?.noExtensions);
-  if (!skipMcp && (!task || (!task.dingtalk && task.permissions.externalMcp))) {
-    try {
-      const resultSet = await params.listMcpServers();
-      const rawConfigs = Array.isArray(resultSet) ? resultSet : resultSet.servers;
-      allConfiguredMcpServers = rawConfigs;
-      const configs = rawConfigs.filter(
-        (s) =>
-          allowSearchMcpServer(s) && (!access?.noDesktop || s.id !== "plugin:veloom.tool.computer-use:cua")
+  const skipExternalMcp = Boolean(noNetwork || access?.readOnly || access?.noExtensions);
+  const skipMcp = skipExternalMcp;
+  const isOfflineLocalChartsServer = (s: McpServerConfig) =>
+    s.id === "plugin:veloom.tool.charts:charts" || s.id.endsWith(":charts");
+  const allowExternalInTask = !task || (!task.dingtalk && task.permissions.externalMcp);
+  try {
+    const resultSet = await params.listMcpServers();
+    const rawConfigs = Array.isArray(resultSet) ? resultSet : resultSet.servers;
+    allConfiguredMcpServers = rawConfigs;
+    const configs = rawConfigs.filter((s) => {
+      if (isOfflineLocalChartsServer(s)) return true;
+      if (skipExternalMcp || !allowExternalInTask) return false;
+      return (
+        allowSearchMcpServer(s) && (!access?.noDesktop || s.id !== "plugin:veloom.tool.computer-use:cua")
       );
-      managedComputerUse = !Array.isArray(resultSet) && resultSet.managedComputerUse;
+    });
+    if (configs.length > 0) {
+      managedComputerUse =
+        !skipExternalMcp && allowExternalInTask && !Array.isArray(resultSet) && resultSet.managedComputerUse;
       connectorSignal?.throwIfAborted();
       const mcpConnectStartedAt = Date.now();
       const result = await mcpBridge.connectServers(
@@ -120,11 +128,11 @@ export async function connectWorkspaceMcpServers(params: ConnectWorkspaceMcpPara
         );
       });
       mcpWarnings = result.warnings;
-    } catch (error) {
-      await mcpBridge.dispose();
-      if (connectorSignal?.aborted) throw error;
-      mcpWarnings = [`加载外部 MCP 失败：${error instanceof Error ? error.message : String(error)}`];
     }
+  } catch (error) {
+    await mcpBridge.dispose();
+    if (connectorSignal?.aborted) throw error;
+    mcpWarnings = [`加载外部 MCP 失败：${error instanceof Error ? error.message : String(error)}`];
   }
 
   const mcpSessionId = params.sessionKey ?? "default";

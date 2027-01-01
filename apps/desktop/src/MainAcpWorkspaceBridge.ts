@@ -56,22 +56,12 @@ export function resolveAcpWorkspaceHostTools(isLoomiAcp: boolean): {
   if (isLoomiAcp) {
     return {
       hostTools:
-        "skill,pdf_read,loomi_present,loomi_settings,skill_save,python,jobs,document_render,ask_user,goal,project_glob",
+        "skill,pdf_read,pdf_edit,loomi_present,loomi_settings,skill_save,python,jobs,document_render,office_convert,git_inspect,audio_transcribe,mail_calendar,ask_user,goal,project_glob",
       boundWorkspaceTools: [
         ...OFFICE_TOOL_NAMES,
         ...loomTools.map((tool) => tool.name),
-        "glob_project_files",
-        "veloom_read_skill",
-        "veloom_save_personal_skill",
-        "veloom_run_python",
-        "veloom_job_list",
-        "veloom_job_output",
-        "veloom_job_kill",
-        "veloom_read_pdf",
-        "veloom_document_render",
-        "veloom_ask_user",
-        "veloom_get_goal",
-        "veloom_update_goal",
+        ...HOST_WORKSPACE_READ_TOOL_NAMES,
+        ...HOST_WORKSPACE_WRITE_TOOL_NAMES,
         ...HOST_WORKSPACE_LOOMI_TOOL_NAMES,
       ],
     };
@@ -80,6 +70,7 @@ export function resolveAcpWorkspaceHostTools(isLoomiAcp: boolean): {
     hostTools: INTERACTIVE_ACP_HOST_TOOLS,
     boundWorkspaceTools: [
       ...OFFICE_TOOL_NAMES,
+      ...loomTools.map((tool) => tool.name),
       ...HOST_WORKSPACE_READ_TOOL_NAMES,
       ...HOST_WORKSPACE_WRITE_TOOL_NAMES,
     ],

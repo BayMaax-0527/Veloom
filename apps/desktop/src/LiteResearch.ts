@@ -12,6 +12,7 @@ import {
 import { findRedactions } from "@veloom/shared/LoomRedaction.js";
 import type { WebSearchProviderId, WebSearchStoredConfig } from "@veloom/shared/WebSearchTypes.js";
 import type { ReadSession } from "./CoreAccess.js";
+import { resolveSystemProxyActive } from "./MainRuntimeSystem.js";
 import { listHostWebSearchDescriptors } from "./WebSearchPolicy.js";
 import { fetchPublicWebPage, hasProxyEnvVars, type LookupAddressesFn } from "./WorkspaceToolsExtra.js";
 import {
@@ -297,7 +298,9 @@ export function createPublicResearch(
       interrupt.throwIfAborted();
       if (!available()) throw new Error("求证已过期或权限已变化");
 
-      const proxyActive = options?.proxyActive ?? hasProxyEnvVars();
+      const proxyActive =
+        options?.proxyActive ??
+        (hasProxyEnvVars() || (await resolveSystemProxyActive("https://www.google.com").catch(() => false)));
       if (!storedConfig) return makePageReader([], true);
       const config = storedConfig;
       const ready = listHostWebSearchDescriptors(config, proxyActive).filter(
