@@ -69,6 +69,8 @@ export interface BaseCapabilityBindings {
 
 export interface BaseCapabilityExecContext {
   projectRoot: string;
+  dataDir?: string | null;
+  isCuaKillSwitchTripped?: () => boolean;
   localOnly?: boolean;
   offlineSpeech?: boolean;
   authorizedLocalPaths?: ReadonlySet<string>;
@@ -146,6 +148,8 @@ export async function executeBaseCapabilityTool(
   if (name === PORTABLE_PYTHON_TOOL_NAME) {
     return executePortablePythonTool(args, {
       projectRoot: ctx.projectRoot,
+      dataDir: ctx.dataDir,
+      isCuaKillSwitchTripped: ctx.isCuaKillSwitchTripped,
       sessionId: ctx.bindings?.sessionId,
       jobRegistry: ctx.bindings?.jobRegistry,
       runtimeService: ctx.bindings?.portableRuntime,

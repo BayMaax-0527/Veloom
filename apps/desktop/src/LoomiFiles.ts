@@ -14,6 +14,7 @@ import type {
 } from "@veloom/shared/LoomLite.js";
 import { parseMindMapJson, serializeMindMapToPlaybook } from "@veloom/shared/Mindmap.js";
 import { projectFileIdentity, readEditableText, resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
+import { sanitizeWindowsSafeFilename } from "@veloom/shared/WinFsHelpers.js";
 import { dialog, shell } from "electron";
 import { inspectHostPathsForChat } from "./ChatAttachments.js";
 import { bindDocumentScopes, restoreChatImageAttachments } from "./ChatImageHistory.js";
@@ -418,12 +419,11 @@ export async function handleProduct(
   const { p, f } = load();
   const { filePath: file, digest } = p;
   if (r.op === "saveProduct" && !file && p.kind === "document" && p.content) {
-    const name =
-      basename(p.title)
-        .replace(/[\\/:*?"<>|\r\n]/g, "_")
-        .replace(/\.md$/i, "")
-        .trim()
-        .slice(0, 60) || "文档";
+    const name = sanitizeWindowsSafeFilename(basename(p.title).replace(/\.md$/i, ""), {
+      fallback: "文档",
+      replacement: "_",
+      maxLength: 60,
+    });
     await saveProductCopy(
       name + ".md",
       async () => {

@@ -3,8 +3,8 @@ import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { resolveSafeSpawnCommand } from "@veloom/shared/WinFsHelpers.js";
 import { resolveExecutable } from "@veloom/acp-gateway";
+import { mergeProcessEnv, resolveSafeSpawnCommand } from "@veloom/shared/WinFsHelpers.js";
 import {
   DEFAULT_SYSTEM_BIN_DIRS,
   extractJsonArrayFromCliOutput,
@@ -54,13 +54,10 @@ export function cleanSpawnEnv(
   baseEnv: Record<string, string | undefined>,
   overrides?: Record<string, string | undefined>
 ): Record<string, string> {
+  const merged = mergeProcessEnv(mergeProcessEnv(process.env, baseEnv), overrides ?? {});
   const out: Record<string, string> = {};
-  for (const source of [process.env, baseEnv, overrides]) {
-    if (!source) continue;
-    for (const [k, v] of Object.entries(source)) {
-      if (v === undefined) delete out[k];
-      else out[k] = v;
-    }
+  for (const [k, v] of Object.entries(merged)) {
+    if (v !== undefined) out[k] = v;
   }
   return out;
 }

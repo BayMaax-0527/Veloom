@@ -2,7 +2,11 @@ import { type ChildProcess, type ChildProcessWithoutNullStreams, spawn } from "n
 import { randomUUID } from "node:crypto";
 import { createConnection, type Socket } from "node:net";
 import { StringDecoder } from "node:string_decoder";
-import { VELOOM_SELF_BUNDLE_IDS } from "@veloom/shared/AsarPath.js";
+import {
+  getVeloomSelfBundleIds,
+  isVeloomDevSelfProtectEnabled,
+  VELOOM_SELF_BUNDLE_IDS,
+} from "@veloom/shared/AsarPath.js";
 
 /**
  * Thin protocol-level MCP stdio proxy for Veloom Computer Use:
@@ -38,9 +42,10 @@ const bridgeToken = process.env.VELOOM_CUA_BRIDGE_TOKEN || "";
 const sessionId = process.env.VELOOM_CUA_SESSION_ID || "cua";
 const visionEnabled = process.env.VELOOM_CUA_VISION_ENABLED !== "0";
 const selfPid = process.env.VELOOM_SELF_PID || "";
+const isDevSelfProtect = isVeloomDevSelfProtectEnabled();
 const selfBundleId = (process.env.VELOOM_SELF_BUNDLE_ID || VELOOM_SELF_BUNDLE_IDS[0]).toLowerCase();
 const selfBundleTokens = Array.from(
-  new Set([...VELOOM_SELF_BUNDLE_IDS, selfBundleId].map((id) => id.toLowerCase()))
+  new Set([...getVeloomSelfBundleIds(isDevSelfProtect), selfBundleId].map((id) => id.toLowerCase()))
 );
 
 const VISION_GATE_NOTICE =
@@ -139,12 +144,21 @@ function writeDownstream(msg: JsonRpcMessage): void {
 }
 
 export function referencesVeloomSelf(code: string): boolean {
-  const lower = code.toLowerCase();
+  // Collapse trivial literal concatenations (e.g. "vel" + "oom") before token checks.
+  let folded = code;
+  for (let i = 0; i < 4; i += 1) {
+    const next = folded.replace(/(['"`])\s*\+\s*\1/g, "");
+    if (next === folded) break;
+    folded = next;
+  }
+  const lower = folded.toLowerCase();
   if (
     selfBundleTokens.some((bundleId) => lower.includes(bundleId)) ||
     lower.includes('"veloom"') ||
     lower.includes("'veloom'") ||
-    lower.includes("`veloom`")
+    lower.includes("`veloom`") ||
+    (isDevSelfProtect &&
+      (lower.includes('"electron"') || lower.includes("'electron'") || lower.includes("`electron`")))
   ) {
     return true;
   }
@@ -153,7 +167,7 @@ export function referencesVeloomSelf(code: string): boolean {
       `(?:\\b(?:pid|processid|process_id|procid)\\s*[:=]\\s*|\\bpid:|\\bkill\\s*\\(\\s*)${selfPid}\\b`,
       "i"
     );
-    if (pidContextRe.test(code)) {
+    if (pidContextRe.test(folded)) {
       return true;
     }
   }
@@ -737,6 +751,10 @@ function main(): void {
           .catch(() => null);
         // After an emergency stop, discard upstream session approvals before
         // running code. The next DSH app elicitation is the user's resume action.
+        if (activity?.resetBeforeRun) {
+          fallbackSessionConfirmed = false;
+          upstreamSeenElicit = false;
+        }
         const ready =
           activity?.ok &&
           !killing &&

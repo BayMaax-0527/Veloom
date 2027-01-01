@@ -260,8 +260,12 @@ export function evaluateInteractiveAcpPermission(input: {
   const cmdText =
     toolKind === "execute" ? extractShellCommandText(params.toolCall.rawInput, params.toolCall.title) : "";
 
+  const hasRawInput =
+    params.toolCall.rawInput !== undefined &&
+    params.toolCall.rawInput !== null &&
+    (typeof params.toolCall.rawInput !== "object" || Object.keys(params.toolCall.rawInput).length > 0);
   const rawInputText =
-    resolvedChangedPaths === "unknown"
+    resolvedChangedPaths === "unknown" || hasRawInput
       ? (() => {
           try {
             return JSON.stringify([params.toolCall.title ?? "", params.toolCall.rawInput ?? null]);

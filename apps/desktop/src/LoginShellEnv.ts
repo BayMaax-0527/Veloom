@@ -89,7 +89,7 @@ export function collectToolchainBinDirs(
 }
 
 function isSafeSnapshotVarName(name: string): boolean {
-  if (!name || isBlockedRuntimeEnvVarName(name)) return false;
+  if (!name || isBlockedRuntimeEnvVarName(name, { allowHome: true })) return false;
   if (/^(?:VELOOM|ELECTRON)_/i.test(name)) return false;
   if (/(?:_API_KEY|_SECRET|_TOKEN|_PASSWORD|_PRIVATE_KEY)$/i.test(name)) return false;
   return /^(?:PATH|LANG|LC_.*|HOME|USER|SHELL|TERM|TMPDIR|HTTP_PROXY|HTTPS_PROXY|NO_PROXY|ALL_PROXY|http_proxy|https_proxy|no_proxy|all_proxy|NVM_DIR|FNM_DIR|VOLTA_HOME|PYENV_ROOT|CARGO_HOME|RUSTUP_HOME|GOPATH|GOROOT|BUN_INSTALL|PNPM_HOME|MISE_DATA_DIR|ASDF_DATA_DIR|CONDA_PREFIX|HOMEBREW_PREFIX)$/i.test(

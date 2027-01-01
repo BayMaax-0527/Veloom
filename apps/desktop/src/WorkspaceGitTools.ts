@@ -1,11 +1,121 @@
 import { execFile } from "node:child_process";
+import { resolve } from "node:path";
 import { promisify } from "node:util";
 import type { ApiToolDefinition, ApiToolExecResult } from "@veloom/acp-gateway";
 import { windowCommandOutput } from "@veloom/shared/OutputWindowing.js";
+import { isBlockedSensitiveHostPath } from "@veloom/shared/SensitivePathRules.js";
+import { mergeProcessEnv, setSingleEnvPath } from "@veloom/shared/WinFsHelpers.js";
+import { getLoginShellPathDirs } from "./LoginShellEnv.js";
 import { getGitDiff, getGitStatus } from "./ProjectDevtools.js";
-import { isProtectedSensitiveFile } from "./SecurityRules.js";
 
 const execFileAsync = promisify(execFile);
+
+function buildGitInspectEnv(): NodeJS.ProcessEnv {
+  const pathSep = process.platform === "win32" ? ";" : ":";
+  const pathDirs = [
+    ...(process.env.PATH ?? process.env.Path ?? "").split(pathSep).filter(Boolean),
+    ...getLoginShellPathDirs(),
+  ];
+  const env = mergeProcessEnv(process.env, {
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_LITERAL_PATHSPECS: "1",
+    LC_ALL: "C",
+  });
+  setSingleEnvPath(env, Array.from(new Set(pathDirs)).join(pathSep));
+  return env;
+}
+
+function unquoteGitPath(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('"') || !trimmed.endsWith('"')) return trimmed;
+  const inner = trimmed.slice(1, -1);
+  const bytes: number[] = [];
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i]!;
+    if (ch !== "\\" || i + 1 >= inner.length) {
+      bytes.push(...Buffer.from(ch, "utf8"));
+      continue;
+    }
+    const next = inner[i + 1]!;
+    if (/^[0-7]{3}$/.test(inner.slice(i + 1, i + 4))) {
+      bytes.push(Number.parseInt(inner.slice(i + 1, i + 4), 8));
+      i += 3;
+      continue;
+    }
+    i += 1;
+    switch (next) {
+      case "n":
+        bytes.push(0x0a);
+        break;
+      case "r":
+        bytes.push(0x0d);
+        break;
+      case "t":
+        bytes.push(0x09);
+        break;
+      case "b":
+        bytes.push(0x08);
+        break;
+      case "f":
+        bytes.push(0x0c);
+        break;
+      case "v":
+        bytes.push(0x0b);
+        break;
+      case "\\":
+        bytes.push(0x5c);
+        break;
+      case '"':
+        bytes.push(0x22);
+        break;
+      default:
+        bytes.push(...Buffer.from(next, "utf8"));
+        break;
+    }
+  }
+  return Buffer.from(bytes).toString("utf8");
+}
+
+function parseDiffGitHeaderPaths(section: string): [string, string] | null {
+  const firstLineEnd = section.search(/\r?\n/);
+  const firstLine = firstLineEnd >= 0 ? section.slice(0, firstLineEnd) : section;
+  const quoted = /^diff --git "a\/((?:\\.|[^"\\])+)" "b\/((?:\\.|[^"\\])+)"$/.exec(firstLine);
+  if (quoted) {
+    return [unquoteGitPath(`"${quoted[1]!}"`), unquoteGitPath(`"${quoted[2]!}"`)];
+  }
+  const mixedQuotedA = /^diff --git "a\/((?:\\.|[^"\\])+)" b\/(.+)$/.exec(firstLine);
+  if (mixedQuotedA) {
+    return [unquoteGitPath(`"${mixedQuotedA[1]!}"`), mixedQuotedA[2]!];
+  }
+  const mixedQuotedB = /^diff --git a\/(.+?) "b\/((?:\\.|[^"\\])+)"$/.exec(firstLine);
+  if (mixedQuotedB) {
+    return [mixedQuotedB[1]!, unquoteGitPath(`"${mixedQuotedB[2]!}"`)];
+  }
+  const unquoted = /^diff --git a\/(.+?) b\/(.+)$/.exec(firstLine);
+  if (unquoted) {
+    return [unquoted[1]!, unquoted[2]!];
+  }
+  return null;
+}
+
+function isSensitiveGitPath(
+  projectRoot: string,
+  relPath: string,
+  options?: { protectedFilePatterns?: string[]; dataDir?: string | null }
+): { blocked: boolean; reason?: string } {
+  const fullPath = resolve(projectRoot, relPath);
+  const byFull = isBlockedSensitiveHostPath({
+    realTargetPath: fullPath,
+    dataDir: options?.dataDir ?? undefined,
+    allowedDataSubdirs: [projectRoot],
+    protectedFilePatterns: options?.protectedFilePatterns,
+  });
+  if (byFull.blocked) return byFull;
+  return isBlockedSensitiveHostPath({
+    realTargetPath: relPath,
+    protectedFilePatterns: options?.protectedFilePatterns,
+  });
+}
 
 export const VELOOM_GIT_INSPECT_TOOL: ApiToolDefinition = {
   name: "veloom_git_inspect",
@@ -41,15 +151,14 @@ export const VELOOM_GIT_INSPECT_TOOL: ApiToolDefinition = {
 export async function executeGitInspectTool(
   projectRoot: string,
   args: Record<string, unknown>,
-  options?: { protectedFilePatterns?: string[]; signal?: AbortSignal }
+  options?: { protectedFilePatterns?: string[]; dataDir?: string | null; signal?: AbortSignal }
 ): Promise<ApiToolExecResult> {
   const action = String(args.action ?? "").trim();
+  const gitEnv = buildGitInspectEnv();
   try {
     if (action === "status") {
       const status = await getGitStatus(projectRoot);
-      const safeFiles = status.files.filter(
-        (f) => !isProtectedSensitiveFile(f.path, options?.protectedFilePatterns).protected
-      );
+      const safeFiles = status.files.filter((f) => !isSensitiveGitPath(projectRoot, f.path, options).blocked);
       return {
         outputText: JSON.stringify({ ...status, files: safeFiles }, null, 2),
       };
@@ -59,33 +168,36 @@ export async function executeGitInspectTool(
       const relPath = typeof args.path === "string" ? args.path.trim() : "";
       const staged = Boolean(args.staged);
       if (!relPath) {
-        const diffArgs = staged ? ["diff", "--cached", "--no-color"] : ["diff", "--no-color"];
+        const diffArgs = staged
+          ? ["-c", "core.quotePath=false", "diff", "--cached", "--no-color"]
+          : ["-c", "core.quotePath=false", "diff", "--no-color"];
         const { stdout } = await execFileAsync("git", diffArgs, {
           cwd: projectRoot,
           timeout: 8_000,
           maxBuffer: 2 * 1024 * 1024,
           windowsHide: true,
           signal: options?.signal,
-          env: { ...process.env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },
+          env: gitEnv,
         });
-        // Omit diff sections belonging to protected sensitive files.
+        // Omit diff sections belonging to protected sensitive files, failing closed on unparseable headers.
         const filtered = stdout
           .split(/(?=^diff --git )/m)
           .filter((section) => {
-            const header = /^diff --git a\/(.+?) b\/(.+?)\r?\n/.exec(section);
-            if (!header) return true;
+            if (!section.trim()) return false;
+            const parsed = parseDiffGitHeaderPaths(section);
+            if (!parsed) return false;
             return (
-              !isProtectedSensitiveFile(header[1]!, options?.protectedFilePatterns).protected &&
-              !isProtectedSensitiveFile(header[2]!, options?.protectedFilePatterns).protected
+              !isSensitiveGitPath(projectRoot, parsed[0], options).blocked &&
+              !isSensitiveGitPath(projectRoot, parsed[1], options).blocked
             );
           })
           .join("");
         const windowed = windowCommandOutput(filtered.trim() || "(no diff)", { maxChars: 24_000 });
         return { outputText: windowed.text };
       }
-      const prot = isProtectedSensitiveFile(relPath, options?.protectedFilePatterns);
-      if (prot.protected) {
-        return { isError: true, outputText: `Protected sensitive file blocked (${prot.matchedRule}).` };
+      const sensitive = isSensitiveGitPath(projectRoot, relPath, options);
+      if (sensitive.blocked) {
+        return { isError: true, outputText: `Protected sensitive file blocked (${sensitive.reason}).` };
       }
       options?.signal?.throwIfAborted();
       const diff = await getGitDiff(projectRoot, relPath, staged);
@@ -107,6 +219,7 @@ export async function executeGitInspectTool(
           maxBuffer: 256 * 1024,
           windowsHide: true,
           signal: options?.signal,
+          env: gitEnv,
         }
       );
       const windowed = windowCommandOutput(stdout.trim() || "(no commits)", { maxChars: 16_000 });

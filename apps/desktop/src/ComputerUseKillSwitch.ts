@@ -6,7 +6,34 @@ import type {
 import type { BrowserWindow } from "electron";
 import { veloomLogger } from "./VeloomLogger.js";
 
-const KILL_SHORTCUT = "CommandOrControl+Shift+Escape";
+export interface KillShortcutCandidate {
+  accelerator: string;
+  display: string;
+}
+
+export function getKillShortcutCandidates(
+  platform: NodeJS.Platform = process.platform
+): readonly KillShortcutCandidate[] {
+  if (platform === "darwin") {
+    return [{ accelerator: "CommandOrControl+Shift+Escape", display: "⌘⇧Esc" }];
+  }
+  // On Windows Ctrl+Shift+Esc is OS-reserved for Task Manager; on KDE Plasma it collides with
+  // System Activity. Use non-reserved accelerators with deterministic fallbacks.
+  return [
+    { accelerator: "CommandOrControl+Alt+Escape", display: "Ctrl+Alt+Esc" },
+    { accelerator: "Control+Shift+Pause", display: "Ctrl+Shift+Pause" },
+    { accelerator: "Alt+Shift+Escape", display: "Alt+Shift+Esc" },
+  ];
+}
+
+export function getDefaultKillShortcutInfo(platform: NodeJS.Platform = process.platform): {
+  shortcut: string;
+  displayShortcut: string;
+} {
+  const first = getKillShortcutCandidates(platform)[0]!;
+  return { shortcut: first.accelerator, displayShortcut: first.display };
+}
+
 const TOP_BAR_WIDTH = 660;
 const TOP_BAR_HEIGHT_COLLAPSED = 46;
 const TOP_BAR_HEIGHT_EXPANDED = 220;
@@ -43,6 +70,8 @@ export interface KillSwitchBarState {
   sessionGrants: ComputerUseSessionGrant[];
   pendingAuth: ComputerUsePendingAuthSummary | null;
   foregroundActive: boolean;
+  killShortcutDisplay?: string;
+  killShortcutRegistered?: boolean;
 }
 
 export interface KillSwitchCallbacks {
@@ -52,7 +81,7 @@ export interface KillSwitchCallbacks {
 }
 
 function buildTopBarHtml(): string {
-  const shortcutText = process.platform === "darwin" ? "⌘⇧Esc" : "Ctrl+Shift+Esc";
+  const shortcutText = getDefaultKillShortcutInfo(process.platform).displayShortcut;
   const html = `<!doctype html><meta charset="utf-8"><title>Veloom CUA Bar</title><style>
 *{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Segoe UI",sans-serif}
 html,body{background:transparent;overflow:hidden;user-select:none}
@@ -96,7 +125,7 @@ html,body{background:transparent;overflow:hidden;user-select:none}
     <span class="sep"></span>
     <span class="txt" id="actTxt">正在操控桌面</span>
     <button class="btn-go" id="goBtn" type="button" style="display:none" onclick="document.title='VELOOM_CUA_FOCUS_'+Date.now()">去审批</button>
-    <button class="stop" type="button" onclick="document.title='VELOOM_CUA_KILL_'+Date.now()"><span class="sq"></span><span>紧急停止</span><kbd>${shortcutText}</kbd></button>
+    <button class="stop" type="button" onclick="document.title='VELOOM_CUA_KILL_'+Date.now()"><span class="sq"></span><span>紧急停止</span><kbd id="killKbd">${shortcutText}</kbd></button>
   </div>
   <div class="pop" id="pop">
     <div class="pop-head"><span>本会话运行授权（点击可撤销）</span><span id="cntTxt">0</span></div>
@@ -132,8 +161,15 @@ window.__veloomCuaBarUpdate = function(s){
   const authTxt = document.getElementById("authTxt");
   const actTxt = document.getElementById("actTxt");
   const goBtn = document.getElementById("goBtn");
+  const killKbd = document.getElementById("killKbd");
   const list = document.getElementById("list");
   const cntTxt = document.getElementById("cntTxt");
+
+  if (killKbd) {
+    killKbd.textContent = s.killShortcutRegistered === false
+      ? "热键不可用"
+      : (s.killShortcutDisplay || "${shortcutText}");
+  }
 
   const isPending = Boolean(s.pendingAuth) || s.phase === "pending_auth";
   bar.className = "bar" + (isPending ? " pending" : s.phase === "stopped" ? " stopped" : "");
@@ -197,6 +233,9 @@ export class ComputerUseKillSwitch {
   private pendingHideOnPopoverClose = false;
   private inAppOverlayVisible = false;
   private shortcutRegistered = false;
+  private shortcutAttempted = false;
+  private activeShortcut: string | null = null;
+  private activeShortcutDisplay = getDefaultKillShortcutInfo(process.platform).displayShortcut;
   private idleGraceTimer: ReturnType<typeof setTimeout> | null = null;
   private doneHoldTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
@@ -208,6 +247,8 @@ export class ComputerUseKillSwitch {
     sessionGrants: [],
     pendingAuth: null,
     foregroundActive: false,
+    killShortcutDisplay: getDefaultKillShortcutInfo(process.platform).displayShortcut,
+    killShortcutRegistered: true,
   };
 
   constructor(options?: ComputerUseKillSwitchOptions) {
@@ -229,6 +270,16 @@ export class ComputerUseKillSwitch {
 
   getBarState(): Readonly<KillSwitchBarState> {
     return this.barState;
+  }
+
+  getShortcutStatus(): { shortcut: string; displayShortcut: string; registered: boolean } {
+    const def = getDefaultKillShortcutInfo(process.platform);
+    return {
+      shortcut: this.activeShortcut ?? def.shortcut,
+      displayShortcut: this.activeShortcutDisplay || def.displayShortcut,
+      // Report true before first registration attempt so idle UI doesn't falsely warn.
+      registered: this.shortcutAttempted ? this.shortcutRegistered : true,
+    };
   }
 
   onKill(listener: (reason: string) => void): () => void {
@@ -543,21 +594,64 @@ export class ComputerUseKillSwitch {
     void import("electron")
       .then(({ globalShortcut }) => {
         if (this.disposed || this.active.size === 0 || this.shortcutRegistered) return;
-        this.shortcutRegistered = globalShortcut.register(KILL_SHORTCUT, () => {
-          void this.trigger("hotkey");
+        this.shortcutAttempted = true;
+        const candidates = getKillShortcutCandidates(process.platform);
+        for (const candidate of candidates) {
+          try {
+            const ok = globalShortcut.register(candidate.accelerator, () => {
+              void this.trigger("hotkey");
+            });
+            if (ok) {
+              this.shortcutRegistered = true;
+              this.activeShortcut = candidate.accelerator;
+              this.activeShortcutDisplay = candidate.display;
+              this.barState = {
+                ...this.barState,
+                killShortcutDisplay: candidate.display,
+                killShortcutRegistered: true,
+              };
+              this.pushBarState();
+              return;
+            }
+          } catch {
+            // Try next fallback accelerator.
+          }
+        }
+        this.shortcutRegistered = false;
+        this.activeShortcut = null;
+        this.activeShortcutDisplay = candidates[0]!.display;
+        this.barState = {
+          ...this.barState,
+          killShortcutDisplay: this.activeShortcutDisplay,
+          killShortcutRegistered: false,
+        };
+        this.pushBarState();
+        veloomLogger.warn("computer-use-kill-switch", "全局紧急停止热键注册失败，请使用界面停止按钮", {
+          platform: process.platform,
+          tried: candidates.map((c) => c.accelerator),
         });
       })
       .catch(() => {
+        this.shortcutAttempted = true;
         this.shortcutRegistered = false;
+        this.activeShortcut = null;
+        this.barState = {
+          ...this.barState,
+          killShortcutRegistered: false,
+        };
+        this.pushBarState();
       });
   }
 
   private releaseShortcut(): void {
-    if (!this.shortcutRegistered) return;
+    const accelerator = this.activeShortcut;
+    if (!this.shortcutRegistered && !accelerator) return;
     this.shortcutRegistered = false;
+    this.activeShortcut = null;
+    if (!accelerator) return;
     void import("electron")
       .then(({ globalShortcut }) => {
-        globalShortcut.unregister(KILL_SHORTCUT);
+        globalShortcut.unregister(accelerator);
       })
       .catch(() => {
         // ignore during shutdown

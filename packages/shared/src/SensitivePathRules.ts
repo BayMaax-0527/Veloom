@@ -2,9 +2,12 @@ import { realpathSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { stripWinExtendedPrefix } from "./WinFsHelpers.js";
 
 export const DEFAULT_SENSITIVE_PATTERNS =
-  ".env .env.* *.pem *.key id_rsa id_ed25519 id_ecdsa credentials.json .netrc .npmrc .pypirc".split(" ");
+  ".env .env.* *.pem *.key id_rsa id_ed25519 id_ecdsa credentials.json .netrc .npmrc .pypirc .pgpass .git-credentials".split(
+    " "
+  );
 
 /**
  * Linear-time glob matcher supporting `*` and `?` without regex ReDoS risk.
@@ -40,16 +43,18 @@ export function matchGlobPattern(input: string, pattern: string, caseInsensitive
 
 export function isContainedPath(target: string, root: string): boolean {
   const caseInsensitive = process.platform === "darwin" || process.platform === "win32";
-  const normTarget = caseInsensitive ? target.toLowerCase() : target;
-  const normRoot = caseInsensitive ? root.toLowerCase() : root;
+  const cleanTarget = stripWinExtendedPrefix(target);
+  const cleanRoot = stripWinExtendedPrefix(root);
+  const normTarget = caseInsensitive ? cleanTarget.toLowerCase() : cleanTarget;
+  const normRoot = caseInsensitive ? cleanRoot.toLowerCase() : cleanRoot;
   const rel = relative(normRoot, normTarget);
   return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
 }
 
 export function canonicalizeHostPath(rawPath: string): string {
-  const resolved = resolve(rawPath);
+  const resolved = stripWinExtendedPrefix(resolve(stripWinExtendedPrefix(rawPath)));
   try {
-    return realpathSync(resolved);
+    return stripWinExtendedPrefix(realpathSync(resolved));
   } catch {
     const tail: string[] = [];
     let current = resolved;
@@ -59,7 +64,7 @@ export function canonicalizeHostPath(rawPath: string): string {
       tail.unshift(basename(current));
       current = parent;
       try {
-        const realAncestor = realpathSync(current);
+        const realAncestor = stripWinExtendedPrefix(realpathSync(current));
         return join(realAncestor, ...tail);
       } catch {
         // continue walking upward
@@ -69,9 +74,9 @@ export function canonicalizeHostPath(rawPath: string): string {
 }
 
 async function canonicalizeHostPathAsync(rawPath: string): Promise<string> {
-  const resolved = resolve(rawPath);
+  const resolved = stripWinExtendedPrefix(resolve(stripWinExtendedPrefix(rawPath)));
   try {
-    return await realpath(resolved);
+    return stripWinExtendedPrefix(await realpath(resolved));
   } catch {
     const tail: string[] = [];
     let current = resolved;
@@ -81,7 +86,7 @@ async function canonicalizeHostPathAsync(rawPath: string): Promise<string> {
       tail.unshift(basename(current));
       current = parent;
       try {
-        const realAncestor = await realpath(current);
+        const realAncestor = stripWinExtendedPrefix(await realpath(current));
         return join(realAncestor, ...tail);
       } catch {
         // continue walking upward
@@ -164,7 +169,25 @@ export function isBlockedSensitiveHostPath(params: {
     join(home, ".kube"),
     join(home, ".config", "gh"),
     join(home, "Library", "Keychains"),
+    join(home, ".local", "share", "keyrings"),
+    join(home, ".local", "share", "kwalletd"),
+    join(home, ".password-store"),
   ];
+  const winAppData =
+    process.env.APPDATA?.trim() || (process.platform === "win32" ? join(home, "AppData", "Roaming") : "");
+  const winLocalAppData =
+    process.env.LOCALAPPDATA?.trim() || (process.platform === "win32" ? join(home, "AppData", "Local") : "");
+  if (winAppData) {
+    sensitiveDirs.push(
+      join(winAppData, "Microsoft", "Credentials"),
+      join(winAppData, "Microsoft", "Protect"),
+      join(winAppData, "GitHub CLI"),
+      join(winAppData, "gnupg")
+    );
+  }
+  if (winLocalAppData) {
+    sensitiveDirs.push(join(winLocalAppData, "Microsoft", "Credentials"));
+  }
   for (const dir of sensitiveDirs) {
     if (isContainedPath(target, canonicalizeHostPath(dir))) {
       return { blocked: true, reason: `受保护凭据目录（${basename(dir)}）` };

@@ -120,7 +120,9 @@ test("Batch 1: circuit breaker reset, Windows attrib placeholders, sandbox proxy
   assert.equal(noNetPrepared.env.OPENAI_API_KEY, undefined);
 
   const psScript = buildWindowsJobWrapperScript("node", ["-e", 'console.log("hi")']);
-  assert.match(psScript, /\$psi\.Arguments\s*=/);
+  assert.match(psScript, /CreateProcessW/);
+  assert.match(psScript, /0x00000004/);
+  assert.match(psScript, /AssignProcessToJobObject/);
   assert.doesNotMatch(psScript, /ArgumentList\.Add/);
 
   const preserved = buildInterruptedErrorBlocks(

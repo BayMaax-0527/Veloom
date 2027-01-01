@@ -23,7 +23,7 @@ import { sendEvent } from "./MainRuntimeWorkspace.js";
 import { managedCliBinDirs, managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
 import { systemCliProxy } from "./MarketplaceActions.js";
 import { platformAdapter } from "./PlatformAdapter.js";
-import { applyProviderScopeLaunchPolicy } from "./ProviderScopeAdapter.js";
+import { applyProviderScopeLaunchPolicy, sanitizeCodexConfigEnv } from "./ProviderScopeAdapter.js";
 import { sanitizeRuntimeEnvVars, validateElectronFetchUrl } from "./SecurityRules.js";
 
 export const execFileAsync = promisify(execFile);
@@ -600,7 +600,12 @@ export async function prepareScopedAcpProviderLaunch(
   projectPath: string,
   background = false
 ) {
-  const baseSpawnEnv = await engineSpawnEnv(rt, provider);
+  const rawBaseSpawnEnv = await engineSpawnEnv(rt, provider);
+  const providerId = provider.id.trim().toLowerCase();
+  const baseSpawnEnv =
+    (providerId === "codex" || providerId.startsWith("codex-")) && rawBaseSpawnEnv.CODEX_CONFIG
+      ? { ...rawBaseSpawnEnv, CODEX_CONFIG: sanitizeCodexConfigEnv(rawBaseSpawnEnv.CODEX_CONFIG) }
+      : rawBaseSpawnEnv;
   const preparedRaw = await prepareInteractiveProviderLaunch({
     provider,
     baseEnv: baseSpawnEnv,

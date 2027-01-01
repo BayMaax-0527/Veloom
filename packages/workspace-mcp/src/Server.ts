@@ -1,5 +1,5 @@
 import { lstat, readFile } from "node:fs/promises";
-import { basename, dirname, extname, join, relative } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { CanvasDraftRecord } from "@veloom/shared";
@@ -28,7 +28,11 @@ import {
 import { editDocxInPlace, editPptxInPlace, editXlsxInPlace } from "@veloom/shared/OfficeInPlaceEditor.js";
 import type { OfficeWrite } from "@veloom/shared/OfficeXmlHelpers.js";
 import { createUniqueProjectFile, resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
-import { isProtectedSensitiveFile } from "@veloom/shared/SecurityRules.js";
+import {
+  isBlockedSensitiveHostPath,
+  isContainedPath,
+  isProtectedSensitiveFile,
+} from "@veloom/shared/SecurityRules.js";
 import { resolveGeneratedDeliverableRelPath } from "@veloom/shared/SpaceInbox.js";
 import { writeStateJson } from "@veloom/shared/StateFiles.js";
 import { z } from "zod";
@@ -123,6 +127,17 @@ const protectedPatterns: string[] = (() => {
 })();
 
 function assertNotProtectedMcpTarget(targetPath: string): void {
+  const abs = projectRoot && !isAbsolute(targetPath) ? resolve(projectRoot, targetPath) : targetPath;
+  const rRoot = projectRoot ? resolve(projectRoot) : "";
+  const rData = dataDir ? resolve(dataDir) : "";
+  const allowed = rRoot && rData && rRoot !== rData && isContainedPath(rRoot, rData) ? [rRoot] : [];
+  const host = isBlockedSensitiveHostPath({
+    realTargetPath: abs,
+    dataDir,
+    allowedDataSubdirs: allowed,
+    protectedFilePatterns: protectedPatterns,
+  });
+  if (host.blocked) throw new Error(`拒绝访问或修改受保护敏感文件（${host.reason}）`);
   const check = isProtectedSensitiveFile(targetPath, protectedPatterns);
   if (check.protected) {
     throw new Error(`拒绝访问或修改受保护敏感文件（命中规则「${check.matchedRule}」）`);

@@ -33,7 +33,7 @@ const BLOCKED_RUNTIME_ENV_EXACT = new Set(
     "GIT_SSH_COMMAND GIT_SSH GIT_EXEC_PATH GIT_EXTERNAL_DIFF GIT_PAGER " +
     "GIT_EDITOR GIT_TEMPLATE_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT " +
     "PERL5OPT PERL5LIB RUBYOPT RUBYLIB JAVA_TOOL_OPTIONS _JAVA_OPTIONS " +
-    "GCONV_PATH HOSTALIASES LOCALDOMAIN MALLOC_CONF COMSPEC PATHEXT " +
+    "GCONV_PATH HOSTALIASES LOCALDOMAIN MALLOC_CONF COMSPEC PATHEXT HOME USERPROFILE " +
     "VELOOM_DEV_URL VELOOM_INTERACTIVE_SMOKE VELOOM_HEADLESS VELOOM_TRASH_DIR " +
     "VELOOM_TRASH_TARGET VELOOM_LOCK_DIR VELOOM_DATA_DIR VELOOM_DRAFTS_DIR " +
     "VELOOM_WORKSPACE_NAME VELOOM_PROJECT_ROOT"
@@ -42,11 +42,12 @@ const BLOCKED_RUNTIME_ENV_EXACT = new Set(
 
 export function isBlockedRuntimeEnvVarName(
   name: string,
-  options?: { blockPath?: boolean; allowNonControlVeloom?: boolean }
+  options?: { blockPath?: boolean; allowNonControlVeloom?: boolean; allowHome?: boolean }
 ): boolean {
   const upper = name.trim().toUpperCase();
   if (!upper) return true;
   if (options?.blockPath && upper === "PATH") return true;
+  if (options?.allowHome && (upper === "HOME" || upper === "USERPROFILE")) return false;
   if (BLOCKED_RUNTIME_ENV_EXACT.has(upper)) return true;
   if (BLOCKED_RUNTIME_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix))) return true;
   if (!options?.allowNonControlVeloom && upper.startsWith("VELOOM_")) return true;

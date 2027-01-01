@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { createConnection, type Socket } from "node:net";
-import { VELOOM_SELF_BUNDLE_IDS } from "@veloom/shared/AsarPath.js";
+import {
+  getVeloomSelfBundleIds,
+  isHardBlockedSensitiveApp,
+  isVeloomDevSelfProtectEnabled,
+} from "@veloom/shared/AsarPath.js";
 
 /**
  * Lightweight Cordis observer plugin injected into `dsh --profile cua-mcp` via `--patch`.
@@ -161,12 +165,25 @@ class ObserverBridgeEmitter {
   }
 }
 
-const SELF_PROTECTED_TARGET_TOKENS = ["veloom", "veloom helper", ...VELOOM_SELF_BUNDLE_IDS];
+const isDevSelfProtect = isVeloomDevSelfProtectEnabled();
+const SELF_PROTECTED_TARGET_TOKENS = ["veloom", "veloom helper", ...getVeloomSelfBundleIds(isDevSelfProtect)];
+const DEV_SELF_EXACT_NAMES = new Set(["electron", "electron.app"]);
+
+function normalizeTargetKey(target?: { appId?: string; appName?: string }): string {
+  return `${target?.appId ?? ""} ${target?.appName ?? ""}`.trim().toLowerCase().replace(/\s+/g, " ");
+}
 
 function isSelfProtectedTarget(target?: { appId?: string; appName?: string; windowId?: string }): boolean {
   if (!target) return false;
-  const hay = `${target.appId ?? ""} ${target.appName ?? ""}`.toLowerCase();
-  return Boolean(hay.trim()) && SELF_PROTECTED_TARGET_TOKENS.some((tok) => hay.includes(tok));
+  const hay = normalizeTargetKey(target);
+  if (!hay) return false;
+  if (SELF_PROTECTED_TARGET_TOKENS.some((tok) => hay.includes(tok))) return true;
+  if (isDevSelfProtect) {
+    const appNameNorm = (target.appName ?? "").trim().toLowerCase();
+    const appIdNorm = (target.appId ?? "").trim().toLowerCase();
+    if (DEV_SELF_EXACT_NAMES.has(appNameNorm) || DEV_SELF_EXACT_NAMES.has(appIdNorm)) return true;
+  }
+  return false;
 }
 
 export function apply(ctx: CordisContextLike): void {
@@ -178,6 +195,7 @@ export function apply(ctx: CordisContextLike): void {
 
   const emitter = new ObserverBridgeEmitter(endpoint, token, sessionId);
   const disposers: Array<() => void> = [];
+  const blockedTargetKeys = new Set<string>();
 
   const offSubmit = ctx.on("cua/operation-submit", (raw) => {
     const ev = (raw ?? {}) as CuaOperationSubmitEventLike;
@@ -193,6 +211,7 @@ export function apply(ctx: CordisContextLike): void {
               : {}),
           }
         : undefined;
+    const targetKey = normalizeTargetKey(target);
 
     emitter.emit({
       type: "cua_submit",
@@ -203,8 +222,18 @@ export function apply(ctx: CordisContextLike): void {
       at: Date.now(),
     });
 
+    if (targetKey && blockedTargetKeys.has(targetKey)) {
+      throw new Error("安全护栏：目标应用已被当前会话锁定拦截。");
+    }
+
     if (isSelfProtectedTarget(target)) {
+      if (targetKey) blockedTargetKeys.add(targetKey);
       throw new Error("安全护栏：禁止通过 Computer Use 操控 Veloom 自身进程或窗口。");
+    }
+
+    if (target && isHardBlockedSensitiveApp(target.appName || target.appId || "", target.appId)) {
+      if (targetKey) blockedTargetKeys.add(targetKey);
+      throw new Error(`安全护栏：已默认拦截对高敏凭据应用「${target.appName || target.appId}」的自动操控。`);
     }
 
     if (ev.finished && typeof ev.finished.then === "function") {

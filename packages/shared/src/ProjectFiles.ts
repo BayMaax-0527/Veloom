@@ -20,6 +20,7 @@ import { basename, dirname, extname, isAbsolute, join, resolve, sep } from "node
 import { parseMindMapJson } from "./Mindmap.js";
 import { moveToQuarantineTrashDirSync, moveToSystemTrash } from "./SafeTrash.js";
 import {
+  assertValidFilenameSegment,
   isDirectCanonicalMatchAsync,
   pathsEqual,
   renameSyncWithWinRetry,
@@ -282,8 +283,7 @@ export async function renameProjectItem(
 ): Promise<string> {
   const source = await resolveProjectPath(rootPath, sourcePath);
   if (pathsEqual(source, resolve(rootPath))) throw new Error("不能重命名项目根目录");
-  const cleaned = newName.trim().replace(/[\\/:*?"<>|]/g, "-");
-  if (!cleaned || cleaned === "." || cleaned === "..") throw new Error("名称不合法");
+  const cleaned = assertValidFilenameSegment(newName);
   const parent = dirname(source);
   const destination = join(parent, cleaned);
   if (source === destination) return source;
@@ -383,7 +383,8 @@ export function moveProjectEntryExclusive(source: string, destination: string): 
           }
         } catch (syncErr) {
           try {
-            unlinkSync(destination); // iron-rule-3-allow: hardlink-move
+            const quarantinedDest = moveToQuarantineTrashDirSync(destination);
+            void moveToSystemTrash(quarantinedDest).catch(() => {});
           } catch {
             // ignore rollback error
           }
@@ -392,14 +393,16 @@ export function moveProjectEntryExclusive(source: string, destination: string): 
           if (fd !== null) closeSync(fd);
         }
         try {
-          unlinkSync(source); // iron-rule-3-allow: hardlink-move
-        } catch (unlinkErr) {
+          const quarantined = moveToQuarantineTrashDirSync(source);
+          void moveToSystemTrash(quarantined).catch(() => {});
+        } catch (trashErr) {
           try {
-            unlinkSync(destination); // iron-rule-3-allow: hardlink-move
+            const quarantinedDest = moveToQuarantineTrashDirSync(destination);
+            void moveToSystemTrash(quarantinedDest).catch(() => {});
           } catch {
             // ignore rollback error
           }
-          throw unlinkErr;
+          throw trashErr;
         }
       } else {
         renameSyncWithWinRetry(source, destination);

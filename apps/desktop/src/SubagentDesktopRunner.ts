@@ -10,19 +10,20 @@ import {
 import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 import type { TaskAccess } from "@veloom/shared/TaskAccess.js";
 import { isContainedPathForPlatform } from "@veloom/shared/WinFsHelpers.js";
+import { registerActiveTurnTaintGuard } from "./ActiveTaintRegistry.js";
 import { buildPlanModeSystemPrompt } from "./AgentWorkflowSchemas.js";
 import { buildCollabSystemPrompts, type WorkspaceCollabBindings } from "./CollabToolsRegistry.js";
 import { requestDirectPermission } from "./DirectPermission.js";
 import { DirectUsageCounter } from "./DirectUsageCounter.js";
+import { unmaskToolArgsDeep } from "./EgressLedgerService.js";
 import { electronFetch, type MainRuntime, markAppWritten, syncNewDraftsFromDisk } from "./MainRuntime.js";
 import { resolveSystemProxyActive } from "./MainRuntimeSystem.js";
 import { systemCliProxy } from "./MarketplaceActions.js";
 import { loadSkillContext } from "./SkillContext.js";
 import type { SubagentDirectRunParams } from "./SubagentService.js";
 import { taskAuthorization } from "./TaskAuthorization.js";
-import { unmaskToolArgsDeep } from "./EgressLedgerService.js";
-import { hasSessionPrivacyTainted } from "./TurnPrivacyRouter.js";
 import { createTurnCheckpointRecorder } from "./TurnCheckpointService.js";
+import { hasSessionPrivacyTainted } from "./TurnPrivacyRouter.js";
 import {
   applyTaintGateToPermission,
   getActiveTaintGuard,
@@ -170,6 +171,7 @@ export async function runDesktopDirectSubagent(
     ...((params as { taintedSources?: readonly string[] }).taintedSources ?? []),
   ];
   const taintGuard = new TurnTaintGuard(inheritedTaintedSources);
+  const releaseActiveTaintGuard = registerActiveTurnTaintGuard(rt, [params.agentId], taintGuard);
   const toolExecContext = new AsyncLocalStorage<{ toolName: string; isOutsideProject: boolean }>();
   const resolvedProjectRoot = resolve(params.projectRoot);
   const revision = rt.liveSessionRevision;
@@ -412,6 +414,7 @@ export async function runDesktopDirectSubagent(
         // ignore usage ledger write failure
       }
     }
+    releaseActiveTaintGuard();
     await toolset.dispose().catch(() => {});
   }
 }

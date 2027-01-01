@@ -14,6 +14,7 @@ import {
 import { writeFile } from "node:fs/promises";
 import {
   isDirectCanonicalMatch,
+  isWindowsReservedDeviceName,
   renameSyncWithWinRetry,
   safeRelativeInsideRoot,
 } from "@veloom/shared/WinFsHelpers.js";
@@ -21,7 +22,14 @@ import { trashBackupPath } from "./BackupTrash.js";
 import { basename, dirname, join, resolve, sep } from "node:path";
 
 export function safeSegment(part: string): boolean {
-  return !!part && part !== "." && part !== ".." && !/[\\/\x00-\x1f:]/.test(part);
+  return (
+    !!part &&
+    part !== "." &&
+    part !== ".." &&
+    !/[<>:"/\\|?*\x00-\x1f]/.test(part) &&
+    !/[. ]$/.test(part) &&
+    !isWindowsReservedDeviceName(part)
+  );
 }
 
 const inspect = (path: string) => lstatSync(path, { throwIfNoEntry: false });

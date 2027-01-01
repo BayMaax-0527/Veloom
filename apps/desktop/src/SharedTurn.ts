@@ -18,6 +18,7 @@ import type { MessageRecord, ProjectRecord, PromptAttachment, SessionRecord } fr
 import { isContainedPathForPlatform } from "@veloom/shared/WinFsHelpers.js";
 import { writeAcpTurnAccess } from "./AcpTurnAccess.js";
 import type { ConcurrentPromptTracker } from "./AcpTurnSteer.js";
+import { registerActiveTurnTaintGuard } from "./ActiveTaintRegistry.js";
 import type { BuiltinToolSuiteId } from "./BuiltinToolCatalog.js";
 import type { ChatMatterReferences } from "./ChatMatterReferences.js";
 import { createTurnScreenshotBudget } from "./CliToolMediaStore.js";
@@ -223,6 +224,11 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
   // Propagate parent turn's TaskAccess / localOnly restrictions and taint state into SubagentService
   // for the duration of this turn so no subagent launched under this session can escalate privileges.
   const taintGuard = new TurnTaintGuard();
+  const activeTaintKeys = [
+    sessionId,
+    ...(approvalCacheKey && approvalCacheKey !== sessionId ? [approvalCacheKey] : []),
+  ];
+  const releaseActiveTaintGuard = registerActiveTurnTaintGuard(rt, activeTaintKeys, taintGuard);
   const releaseSubagentConstraints = rt.subagents?.bindTurnConstraints?.(
     sessionId,
     access || localOnlyTurn ? { access, localOnly: localOnlyTurn } : null
@@ -233,6 +239,7 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
   };
   const releaseBindings = () => {
     signal.removeEventListener("abort", onTurnAbortReleaseConstraints);
+    releaseActiveTaintGuard();
     releaseSubagentConstraints?.();
     releaseSubagentTaint?.();
   };
@@ -692,6 +699,12 @@ export async function executeNative({
 }) {
   entry.inTurn = false;
   entry.turnTaintGuard = new TurnTaintGuard(initialTaintSources);
+  const nativeTaintKeys = [
+    sessionId,
+    ...(liveSessionKey && liveSessionKey !== sessionId ? [liveSessionKey] : []),
+    ...(entry.activeEventSessionId ? [entry.activeEventSessionId] : []),
+  ];
+  const releaseActiveTaintGuard = registerActiveTurnTaintGuard(rt, nativeTaintKeys, entry.turnTaintGuard);
   const connectorTurn = new AbortController();
   entry.currentBlocks = [];
   entry.turnWrittenFiles.clear();
@@ -871,6 +884,7 @@ export async function executeNative({
     return result;
   } finally {
     connectorTurn.abort();
+    releaseActiveTaintGuard();
     entry.connectorTurn = undefined;
     await entry.mediaWorkQueue.catch(() => {});
     entry.inTurn = false;

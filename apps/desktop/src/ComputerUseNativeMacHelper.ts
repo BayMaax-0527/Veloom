@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { access, lstat, mkdir, readFile, realpath } from "node:fs/promises";
+import { access, chmod, lstat, mkdir, readFile, realpath } from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
 import { userInfo } from "node:os";
 import { join } from "node:path";
@@ -73,6 +73,12 @@ export async function resolveNativeMacHelperBinary(helperAppPath: string | null)
 }
 
 async function openSharedNativeSocket(nativeBinaryPath: string): Promise<Socket> {
+  // Security note: the signed upstream `dsh-cua-native` helper wire protocol requires
+  // `runtimeKey = sha256(nativeBinaryPath)` in both the socket name and `hello` frame.
+  // Because we cannot alter the signed binary's handshake, defense-in-depth combines strict
+  // 0o700 dir + 0o600 socket + UID/non-symlink verification here with unconditional macOS
+  // Seatbelt file/AF_UNIX denies on `/tmp/dsh-cua-*` and `/private/tmp/dsh-cua-*` in
+  // `OsSandboxRunner.ts`. Veloom's own bridge sockets use random per-session 256-bit tokens.
   const runtimeKey = createHash("sha256")
     .update(await readFile(nativeBinaryPath))
     .digest("hex");
@@ -84,7 +90,7 @@ async function openSharedNativeSocket(nativeBinaryPath: string): Promise<Socket>
     if (!(err instanceof Error && "code" in err && err.code === "EEXIST")) throw err;
   }
   const st = await lstat(runtimeDir);
-  if (!st.isDirectory() || st.uid !== uid || (st.mode & 0o777) !== 0o700) {
+  if (st.isSymbolicLink() || !st.isDirectory() || st.uid !== uid || (st.mode & 0o777) !== 0o700) {
     throw new Error("Native CUA runtime directory has unexpected permissions");
   }
 
@@ -103,6 +109,13 @@ async function openSharedNativeSocket(nativeBinaryPath: string): Promise<Socket>
   );
 
   const socketPath = join(runtimeDir, `${runtimeKey}.sock`);
+  const sockStat = await lstat(socketPath);
+  if (sockStat.isSymbolicLink() || !sockStat.isSocket() || sockStat.uid !== uid) {
+    throw new Error("Native CUA helper socket failed ownership or type verification");
+  }
+  if ((sockStat.mode & 0o777) !== 0o600) {
+    await chmod(socketPath, 0o600);
+  }
   return await new Promise<Socket>((resolve, reject) => {
     const socket = createConnection(socketPath);
     let buffer = "";

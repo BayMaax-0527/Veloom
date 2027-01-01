@@ -1,13 +1,13 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import type { ModelDriver, ModelDriverCallOptions } from "./FetchSseModelDriver.js";
 import type { CompiledOutputContract } from "./JsonSchemaTargets.js";
 import {
   assertModelAllowed,
   isContextOverflowError,
   LoomError,
-  matchesReportedModel,
   type ModelPolicyHook,
   type ModelResponse,
+  matchesReportedModel,
   type Request,
 } from "./Primitives.js";
 import { normalizeStructuredReplyText } from "./StructuredModelNegotiator.js";
@@ -95,12 +95,126 @@ export function buildCliInferencePrompt(request: Request, thoughtLevel?: string 
   ].join("\n");
 }
 
+const WIN_CMD_META_RE = /[\r\n\0&|<>^%!"]/;
+
+function mergeCliEnv(
+  baseEnv: Record<string, string | undefined>,
+  overrides: Record<string, string | undefined> | undefined,
+  platform: NodeJS.Platform = process.platform
+): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = { ...baseEnv };
+  if (platform !== "win32") {
+    if (overrides) {
+      for (const [k, v] of Object.entries(overrides)) {
+        if (v === undefined) delete out[k];
+        else out[k] = v;
+      }
+    }
+    return out;
+  }
+  const keyByLower = new Map<string, string>();
+  for (const k of Object.keys(out)) {
+    const lower = k.toLowerCase();
+    const existing = keyByLower.get(lower);
+    if (existing && existing !== k) {
+      if (out[k] !== undefined && out[k] !== "") out[existing] = out[k];
+      delete out[k];
+    } else {
+      keyByLower.set(lower, k);
+    }
+  }
+  if (overrides) {
+    for (const [k, v] of Object.entries(overrides)) {
+      const lower = k.toLowerCase();
+      const existing = keyByLower.get(lower);
+      if (v === undefined) {
+        if (existing) {
+          delete out[existing];
+          keyByLower.delete(lower);
+        }
+        delete out[k];
+      } else {
+        const targetKey = existing ?? k;
+        if (existing && existing !== k) delete out[k];
+        out[targetKey] = v;
+        keyByLower.set(lower, targetKey);
+      }
+    }
+  }
+  return out;
+}
+
+function resolveSafeCliSpawn(
+  command: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform
+): { command: string; args: string[] } {
+  if (platform === "win32" && /\.(?:cmd|bat)$/i.test(command.trim())) {
+    if (WIN_CMD_META_RE.test(command) || args.some((arg) => WIN_CMD_META_RE.test(arg))) {
+      throw new LoomError(
+        "CLI_ERROR",
+        "Refusing to invoke Windows batch CLI with unsafe cmd.exe metacharacters"
+      );
+    }
+    const comspec = env.ComSpec || env.COMSPEC || process.env.ComSpec || process.env.COMSPEC || "cmd.exe";
+    return { command: comspec, args: ["/d", "/c", command, ...args] };
+  }
+  return { command, args: [...args] };
+}
+
+function terminateCliChild(child: ChildProcess): void {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform === "win32") {
+    const pid = child.pid;
+    if (pid && pid > 0) {
+      try {
+        const killer = spawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
+          stdio: "ignore",
+          windowsHide: true,
+        });
+        killer.on("error", () => {
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            // ignore
+          }
+        });
+        killer.unref();
+        return;
+      } catch {
+        // fallback to direct kill
+      }
+    }
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // ignore
+    }
+    return;
+  }
+  try {
+    child.kill("SIGTERM");
+  } catch {
+    // ignore
+  }
+}
+
 async function defaultSpawnRunner(params: CliExecParams): Promise<CliExecResult> {
   return new Promise<CliExecResult>((resolveDone, reject) => {
-    const child = spawn(params.command, [...params.args], {
+    const mergedEnv = mergeCliEnv(process.env, params.env);
+    let launch: { command: string; args: string[] };
+    try {
+      launch = resolveSafeCliSpawn(params.command, params.args, mergedEnv);
+    } catch (err) {
+      reject(err instanceof LoomError ? err : new LoomError("CLI_ERROR", String(err), { cause: err }));
+      return;
+    }
+    const child = spawn(launch.command, launch.args, {
       cwd: params.cwd,
-      env: params.env ? { ...process.env, ...params.env } : process.env,
-      shell: process.platform === "win32" && /\.(?:cmd|bat)$/i.test(params.command),
+      env: mergedEnv,
+      shell: false,
+      windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
     });
     const stdoutChunks: Buffer[] = [];
@@ -116,7 +230,7 @@ async function defaultSpawnRunner(params: CliExecParams): Promise<CliExecResult>
       fn();
     };
     const onAbort = () => {
-      child.kill("SIGTERM");
+      terminateCliChild(child);
       finish(() =>
         reject(params.signal.reason instanceof Error ? params.signal.reason : new Error("Aborted"))
       );
@@ -126,7 +240,7 @@ async function defaultSpawnRunner(params: CliExecParams): Promise<CliExecResult>
     child.stdout?.on("data", (chunk: Buffer) => {
       stdoutBytes += chunk.byteLength;
       if (stdoutBytes > params.maxBytes) {
-        child.kill("SIGTERM");
+        terminateCliChild(child);
         finish(() => reject(new LoomError("REPLY_TOO_LARGE", "CLI model stdout exceeded maximum size")));
         return;
       }

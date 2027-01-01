@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import {
+  isVeloomDevSelfProtectEnabled,
   resolveMacPluginHelperExecutable,
   toUnpackedAsarPath,
   VELOOM_SELF_BUNDLE_IDS,
@@ -20,6 +21,7 @@ import {
 } from "@veloom/shared/ComputerUseTypes.js";
 import { writeStateJson } from "@veloom/shared/StateFiles.js";
 import type { McpLazyToolDef, McpServerConfig } from "@veloom/shared/Types.js";
+import { getDefaultKillShortcutInfo } from "./ComputerUseKillSwitch.js";
 import { probeDshNativeMacPermissions } from "./ComputerUseNativeMacHelper.js";
 import type { MainRuntime } from "./MainRuntime.js";
 
@@ -540,7 +542,8 @@ export async function probeMacOsComputerUsePermissions(helperAppPath?: string | 
 
 export async function getComputerUseStatus(
   rt: MainRuntime,
-  activeKillSwitch = false
+  activeKillSwitch = false,
+  killShortcutStatus?: { shortcut: string; displayShortcut: string; registered: boolean }
 ): Promise<ComputerUseStatusSnapshot> {
   const plugins = await rt.configStore.listPlugins().catch(() => []);
   const plugin = plugins.find((p) => p.id === COMPUTER_USE_PLUGIN_ID);
@@ -552,6 +555,7 @@ export async function getComputerUseStatus(
     readComputerUsePolicy(rt.dataDir),
   ]);
   const perms = await probeMacOsComputerUsePermissions(detected.helperAppPath);
+  const defaultShortcut = getDefaultKillShortcutInfo(process.platform);
   return {
     pluginId: COMPUTER_USE_PLUGIN_ID,
     installed: Boolean(plugin),
@@ -570,19 +574,10 @@ export async function getComputerUseStatus(
     routePolicy: policy.routePolicy,
     appRules: policy.appRules,
     activeKillSwitch,
+    killShortcut: killShortcutStatus?.displayShortcut ?? defaultShortcut.displayShortcut,
+    killShortcutRegistered: killShortcutStatus?.registered ?? true,
     officialDownloadUrl: adapter.officialDownloadUrl,
   };
-}
-
-const observerTokenByRuntime = new WeakMap<object, string>();
-
-export function setComputerUseObserverToken(rt: object, token: string | null): void {
-  if (token) observerTokenByRuntime.set(rt, token);
-  else observerTokenByRuntime.delete(rt);
-}
-
-export function getComputerUseObserverToken(rt: object): string | null {
-  return observerTokenByRuntime.get(rt) ?? null;
 }
 
 export async function buildManagedComputerUseMcpServer(params: {
@@ -592,6 +587,7 @@ export async function buildManagedComputerUseMcpServer(params: {
   bridgeEndpoint: string;
   bridgeToken: string;
   observerToken?: string;
+  requireFallbackConfirm?: boolean;
   customCliPath?: string;
 }): Promise<McpServerConfig | null> {
   const adapter = getComputerUseBackendAdapter();
@@ -617,7 +613,7 @@ export async function buildManagedComputerUseMcpServer(params: {
     }
     upstreamArgs.push("--patch", patchPath);
   }
-  const resolvedObserverToken = params.observerToken || getComputerUseObserverToken(params.rt) || "";
+  const resolvedObserverToken = params.observerToken || "";
   const proxyScript = toUnpackedAsarPath(join(params.rt.appRoot, "dist", "desktop", "cua-proxy.js"));
   return {
     id: `plugin:${COMPUTER_USE_PLUGIN_ID}:cua`,
@@ -635,6 +631,8 @@ export async function buildManagedComputerUseMcpServer(params: {
       VELOOM_CUA_OBSERVER_TOKEN: resolvedObserverToken,
       VELOOM_CUA_SESSION_ID: params.sessionId,
       VELOOM_CUA_VISION_ENABLED: params.visionEnabled ? "1" : "0",
+      ...(params.requireFallbackConfirm ? { VELOOM_CUA_REQUIRE_FALLBACK_CONFIRM: "1" } : {}),
+      ...(isVeloomDevSelfProtectEnabled() ? { VELOOM_DEV_SELF_PROTECT: "1" } : {}),
       VELOOM_SELF_PID: String(process.pid),
       VELOOM_SELF_BUNDLE_ID: VELOOM_SELF_BUNDLE_IDS[0],
     },

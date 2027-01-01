@@ -4,6 +4,7 @@ import { mkdir } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import type { MarketplaceInstallSpec, PluginManifest } from "@veloom/shared";
+import { mergeProcessEnv, resolveSafeSpawnCommand } from "@veloom/shared/WinFsHelpers.js";
 import { CURATED_OPEN_MCP_CATALOG } from "./PluginMarketplaceCuratedData.js";
 import { CURATED_DOMESTIC_OFFICIAL_CATALOG } from "./PluginMarketplaceDomesticData.js";
 import { assertSafeArchiveDownloadUrl } from "./SafeArchiveExtract.js";
@@ -88,6 +89,36 @@ function managedBinary(dataDir: string, spec: (typeof npmConnectors)[number]) {
     .find((file) => existsSync(file));
 }
 
+function resolveWindowsNpmLaunch(
+  npm: string,
+  args: string[],
+  env: NodeJS.ProcessEnv
+): { command: string; args: string[]; env: NodeJS.ProcessEnv } {
+  const normalizedEnv = mergeProcessEnv(env, {});
+  if (process.platform === "win32" && /\.(?:cmd|bat)$/i.test(npm.trim())) {
+    const npmDir = dirname(npm);
+    const npmCliCandidates = [
+      join(npmDir, "node_modules", "npm", "bin", "npm-cli.js"),
+      join(npmDir, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js"),
+      join(npmDir, "npm-cli.js"),
+    ];
+    const npmCliJs = npmCliCandidates.find((candidate) => existsSync(candidate));
+    if (npmCliJs) {
+      const siblingNode = join(npmDir, "node.exe");
+      if (existsSync(siblingNode)) {
+        return { command: siblingNode, args: [npmCliJs, ...args], env: normalizedEnv };
+      }
+      return {
+        command: process.execPath,
+        args: [npmCliJs, ...args],
+        env: mergeProcessEnv(normalizedEnv, { ELECTRON_RUN_AS_NODE: "1" }),
+      };
+    }
+  }
+  const safe = resolveSafeSpawnCommand(npm, args, normalizedEnv);
+  return { command: safe.command, args: safe.args, env: normalizedEnv };
+}
+
 export function installManagedConnectorCli(
   npmPackage: string,
   dataDir: string,
@@ -109,12 +140,13 @@ export function installManagedConnectorCli(
   if (active) return active;
   const install = (async () => {
     await mkdir(prefix, { recursive: true });
-    await execute(npm, args, {
-      env,
+    const launch = resolveWindowsNpmLaunch(npm, args, env);
+    await execute(launch.command, launch.args, {
+      env: launch.env,
       timeout: 240_000,
       maxBuffer: 8 * 1024 * 1024,
+      shell: false,
       windowsHide: true,
-      ...(process.platform === "win32" && /\.(?:cmd|bat)$/i.test(npm) ? { shell: true } : {}),
     });
   })().finally(() => pendingInstalls.delete(prefix));
   pendingInstalls.set(prefix, install);

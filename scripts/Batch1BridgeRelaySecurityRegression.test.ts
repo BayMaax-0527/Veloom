@@ -167,6 +167,7 @@ test("Desktop stop tracks only the activity owner and resumes with a fresh user 
   });
   const pending = new Map<string, (msg: Record<string, unknown>) => void>();
   readJsonLines(socket, (msg) => pending.get(String(msg.id))?.(msg));
+  let poolTokens = host.issueSessionTokens("pool");
   const ask = (type: string, props: Record<string, unknown> = {}) =>
     new Promise<Record<string, unknown>>((resolve, reject) => {
       const id = randomBytes(6).toString("hex");
@@ -176,7 +177,7 @@ test("Desktop stop tracks only the activity owner and resumes with a fresh user 
         pending.delete(id);
         resolve(msg);
       });
-      sendLine(socket, { token: host.token, id, sessionId: "pool", type, ...props });
+      sendLine(socket, { token: poolTokens.controlToken, id, sessionId: "pool", type, ...props });
     });
   await ask("activity", { state: "start" });
   assert.equal(await host.killSwitch.trigger("ipc"), 1);
@@ -184,6 +185,7 @@ test("Desktop stop tracks only the activity owner and resumes with a fresh user 
   assert.deepEqual([...tripped], [owner]);
   assert.equal(rt.activeTurns.get("text")!.signal.aborted, false);
   rt.activeTurns.set(owner, new AbortController());
+  poolTokens = host.issueSessionTokens("pool");
   await upsertComputerUseAppRule(dataDir, "Finder", "always_allow");
   assert.equal((await ask("activity", { state: "start" })).resetBeforeRun, true);
   const finder = { message: "Allow computer use to control Finder?" };
@@ -234,7 +236,8 @@ test("R5-P0-02 & R5-P1-06: CUA token split, observer denial, OS self-protection,
   assert.equal(childEnv.VELOOM_CUA_OBSERVER_TOKEN, "OBSERVER_SECRET");
 
   const host = await ensureComputerUseApprovalBridge(fakeRt);
-  assert.notEqual(host.token, host.observerToken);
+  const sessTokens = host.issueSessionTokens("sess-cua");
+  assert.notEqual(sessTokens.controlToken, sessTokens.observerToken);
 
   const controlSock = await connectSock(host.endpoint);
   t.after(() => controlSock.destroy());
@@ -242,7 +245,7 @@ test("R5-P0-02 & R5-P1-06: CUA token split, observer denial, OS self-protection,
   readJsonLines(controlSock, (m) => controlReplies.push(m));
   sendLine(controlSock, {
     id: "a1",
-    token: host.token,
+    token: sessTokens.controlToken,
     sessionId: "sess-cua",
     type: "activity",
     state: "start",
@@ -256,7 +259,7 @@ test("R5-P0-02 & R5-P1-06: CUA token split, observer denial, OS self-protection,
     const closed = new Promise<void>((res) => rogue.once("close", () => res()));
     sendLine(rogue, {
       id: `r-${type}`,
-      token: host.observerToken,
+      token: sessTokens.observerToken,
       sessionId: "sess-cua",
       type,
       state: "end",
@@ -269,7 +272,7 @@ test("R5-P0-02 & R5-P1-06: CUA token split, observer denial, OS self-protection,
   t.after(() => obsSock.destroy());
   sendLine(obsSock, {
     id: "o-self",
-    token: host.observerToken,
+    token: sessTokens.observerToken,
     sessionId: "sess-cua",
     type: "cua_submit",
     opId: "op-self",
@@ -286,7 +289,7 @@ test("R5-P0-02 & R5-P1-06: CUA token split, observer denial, OS self-protection,
   ] as const;
   const saved = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
   process.env.VELOOM_CUA_BRIDGE_ENDPOINT = host.endpoint;
-  process.env.VELOOM_CUA_OBSERVER_TOKEN = host.observerToken;
+  process.env.VELOOM_CUA_OBSERVER_TOKEN = sessTokens.observerToken;
   delete process.env.VELOOM_CUA_BRIDGE_TOKEN;
   t.after(() => {
     for (const k of envKeys) {

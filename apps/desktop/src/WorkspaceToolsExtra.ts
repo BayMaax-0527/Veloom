@@ -27,13 +27,13 @@ import type { CanvasDraftRecord, PermissionPolicy } from "@veloom/shared/Types.j
 import type { WebSearchProviderId, WebSearchStoredConfig } from "@veloom/shared/WebSearchTypes.js";
 import { z } from "zod";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
-import { searchProjectContent } from "./ProjectDevtools.js";
-import { isProtectedSensitiveFile } from "./SecurityRules.js";
+import { executeSearchProjectFilesTool } from "./ProjectContentSearch.js";
 import { applyMultiHunkTextEdits, applyTolerantTextEdit } from "./WorkspaceFileEdit.js";
 import {
   executeOfficeExtraWorkspaceTool,
   OFFICE_EXTRA_WORKSPACE_TOOLS,
 } from "./WorkspaceToolsOfficeExtra.js";
+import { checkBlockedProjectTarget } from "./WorkspaceToolsWriteOps.js";
 
 const WEB_FETCH_TIMEOUT_MS = 15_000;
 const WEB_FETCH_MAX_BYTES = 2 * 1024 * 1024;
@@ -796,18 +796,22 @@ export async function executeExtraWorkspaceTool(
     if (!rawPath || (!batchEdits && !oldText)) {
       return { outputText: "请提供有效的文件路径 path 以及 oldText/newText 或 edits 数组", isError: true };
     }
-    const rawProt = isProtectedSensitiveFile(rawPath, ctx.permissionPolicy?.protectedFilePatterns);
-    if (rawProt.protected) {
-      return { outputText: `拒绝修改受保护敏感文件（命中规则「${rawProt.matchedRule}」）`, isError: true };
-    }
+    const rawProt = checkBlockedProjectTarget({
+      targetPath: rawPath,
+      projectRoot: ctx.projectRoot,
+      dataDir: ctx.dataDir,
+      protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
+    });
+    if (rawProt.blocked) return { outputText: `拒绝修改受保护敏感文件（${rawProt.reason}）`, isError: true };
     const targetPath = await resolveProjectPath(ctx.projectRoot, rawPath);
-    const resolvedProt = isProtectedSensitiveFile(targetPath, ctx.permissionPolicy?.protectedFilePatterns);
-    if (resolvedProt.protected) {
-      return {
-        outputText: `拒绝修改受保护敏感文件（命中规则「${resolvedProt.matchedRule}」）`,
-        isError: true,
-      };
-    }
+    const resolvedProt = checkBlockedProjectTarget({
+      targetPath,
+      projectRoot: ctx.projectRoot,
+      dataDir: ctx.dataDir,
+      protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
+    });
+    if (resolvedProt.blocked)
+      return { outputText: `拒绝修改受保护敏感文件（${resolvedProt.reason}）`, isError: true };
     const current = await readEditableText(targetPath);
     if (
       typeof args.expectedRevision === "string" &&
@@ -866,49 +870,10 @@ export async function executeExtraWorkspaceTool(
   }
 
   if (name === "search_project_files") {
-    const query = typeof args.query === "string" ? args.query.trim() : "";
-    if (!query) return { outputText: "请提供搜索关键词 query", isError: true };
-    const maxResults = Math.max(1, Math.min(100, Number(args.maxResults) || 40));
-    const res = await searchProjectContent(ctx.projectRoot, query, {
-      regex: Boolean(args.regex),
-      caseSensitive: Boolean(args.caseSensitive),
-      ...(typeof args.glob === "string" && args.glob.trim() ? { glob: args.glob.trim() } : {}),
-      ...(typeof args.subdir === "string" && args.subdir.trim() ? { subdir: args.subdir.trim() } : {}),
-      ...(typeof args.contextLines === "number" ? { contextLines: args.contextLines } : {}),
-      ...(args.filesOnly === true ? { filesOnly: true } : {}),
-      maxMatches: maxResults + 20,
+    return executeSearchProjectFilesTool(ctx.projectRoot, args, {
+      dataDir: ctx.dataDir,
+      protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
     });
-    const safeMatches: Array<{ path: string; line: number; preview: string; location?: unknown }> = [];
-    for (const file of res.files) {
-      if (
-        isProtectedSensitiveFile(file.relativePath, ctx.permissionPolicy?.protectedFilePatterns).protected
-      ) {
-        continue;
-      }
-      for (const m of file.matches) {
-        safeMatches.push({
-          path: file.relativePath,
-          line: m.line,
-          preview: m.text,
-          location: m.location,
-        });
-        if (safeMatches.length >= maxResults) break;
-      }
-      if (safeMatches.length >= maxResults) break;
-    }
-    return {
-      outputText: JSON.stringify(
-        {
-          query,
-          engine: res.engine,
-          totalReturned: safeMatches.length,
-          truncated: res.truncated || safeMatches.length >= maxResults,
-          matches: safeMatches,
-        },
-        null,
-        2
-      ),
-    };
   }
 
   if (name === "web_fetch") {

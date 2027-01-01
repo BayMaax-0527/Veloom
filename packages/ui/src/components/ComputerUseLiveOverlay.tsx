@@ -402,7 +402,7 @@ export function ComputerUseLiveOverlay({ snapshot, rightOffset = 20 }: ComputerU
   }
 
   const shortcutHint =
-    typeof navigator !== "undefined" && /mac/i.test(navigator.platform) ? "⌘⇧Esc" : "Ctrl+Shift+Esc";
+    typeof navigator !== "undefined" && /mac/i.test(navigator.platform) ? "⌘⇧Esc" : "Ctrl+Alt+Esc";
 
   return (
     <section

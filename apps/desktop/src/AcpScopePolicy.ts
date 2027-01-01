@@ -23,16 +23,29 @@ export const RAW_INPUT_PATH_KEYS = [
   "path",
   "filePath",
   "file_path",
+  "file",
+  "filename",
   "targetPath",
   "target_path",
+  "target_file",
+  "targetFile",
   "sourcePath",
   "source_path",
+  "old_path",
+  "new_path",
+  "oldPath",
+  "newPath",
+  "from",
+  "to",
   "destination",
   "dest",
   "directory",
   "dir",
   "cwd",
 ] as const;
+
+const RAW_INPUT_NESTED_KEYS = ["arguments", "args", "params", "input"] as const;
+const MAX_RAW_INPUT_DEPTH = 4;
 
 export type EffectiveToolScope =
   | "in_workspace_read"
@@ -192,8 +205,13 @@ export function extractChangedPathsOfToolCall(toolCall: {
     complete = false;
   }
 
-  const input = unknownRecord(rawInput);
-  if (input !== undefined) {
+  const collectFromRawInput = (raw: unknown, depth: number) => {
+    if (depth > MAX_RAW_INPUT_DEPTH) {
+      complete = false;
+      return;
+    }
+    const input = unknownRecord(raw);
+    if (input === undefined) return;
     for (const key of RAW_INPUT_PATH_KEYS) {
       const val = input[key];
       if (val !== undefined && val !== null) requirePath(val);
@@ -201,7 +219,28 @@ export function extractChangedPathsOfToolCall(toolCall: {
     if (Array.isArray(input.paths)) {
       for (const p of input.paths) requirePath(p);
     }
-  }
+    if (Array.isArray(input.files)) {
+      for (const f of input.files) {
+        if (typeof f === "string") requirePath(f);
+        else if (unknownRecord(f)) collectFromRawInput(f, depth + 1);
+        else if (f !== undefined && f !== null) complete = false;
+      }
+    }
+    for (const nestedKey of RAW_INPUT_NESTED_KEYS) {
+      const nested = input[nestedKey];
+      if (nested === undefined || nested === null) continue;
+      if (unknownRecord(nested)) {
+        collectFromRawInput(nested, depth + 1);
+      } else if (typeof nested === "string" && nested.trim().startsWith("{")) {
+        try {
+          collectFromRawInput(JSON.parse(nested) as unknown, depth + 1);
+        } catch {
+          complete = false;
+        }
+      }
+    }
+  };
+  collectFromRawInput(rawInput, 0);
 
   return complete && paths.size <= MAX_SCOPE_CHANGED_PATHS ? [...paths] : "unknown";
 }
@@ -316,20 +355,23 @@ export function selectSafeAutoAllowOption(
 ): acp.PermissionOption | undefined {
   return options.find(
     (opt) =>
-      opt.kind === "allow_once" && !/plan[_-]?bypass/i.test(opt.optionId) && !/always/i.test(opt.optionId)
+      opt.kind === "allow_once" &&
+      !/plan[_-]?bypass|bypass[_-]?permissions|full[_-]?access|yolo/i.test(opt.optionId) &&
+      !/always/i.test(opt.optionId)
   );
 }
 
 /**
  * Filters permission options presented to the user, removing silent elevation
- * options (`plan_bypass`) and suppressing `allow_always` whenever remembering is disallowed.
+ * options (`plan_bypass`, `bypass_permissions`, `full_access`, `yolo`) and suppressing
+ * `allow_always` whenever remembering is disallowed.
  */
 export function filterSafeUserPermissionOptions(
   options: ReadonlyArray<acp.PermissionOption>,
   allowAlways: boolean
 ): acp.PermissionOption[] {
   return options.filter((opt) => {
-    if (/plan[_-]?bypass/i.test(opt.optionId)) return false;
+    if (/plan[_-]?bypass|bypass[_-]?permissions|full[_-]?access|yolo/i.test(opt.optionId)) return false;
     if (!allowAlways && opt.kind === "allow_always") return false;
     return (
       opt.kind === "allow_once" ||

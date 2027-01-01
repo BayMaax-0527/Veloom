@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readdir, stat } from "node:fs/promises";
+import { open, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { ApiToolDefinition, ApiToolExecResult } from "@veloom/acp-gateway";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
@@ -15,6 +15,32 @@ import { evaluateVeloomHardDeny } from "./VeloomHardDenyGuard.js";
 
 export const PORTABLE_PYTHON_TOOL_NAME = "veloom_run_python";
 const MAX_APPROVAL_INLINE_CODE_CHARS = 4_000;
+const MAX_SCRIPT_SCAN_BYTES = 256 * 1024;
+
+async function readBoundedScriptForScan(
+  resolvedScript: string,
+  cuaKillSwitchTripped: boolean
+): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
+  const fh = await open(resolvedScript, "r");
+  try {
+    const info = await fh.stat();
+    const readLen = Math.min(info.size, MAX_SCRIPT_SCAN_BYTES + 1);
+    const buf = Buffer.alloc(readLen);
+    const { bytesRead } = await fh.read(buf, 0, readLen, 0);
+    const slice = buf.subarray(0, bytesRead);
+    const oversized = info.size > MAX_SCRIPT_SCAN_BYTES || bytesRead > MAX_SCRIPT_SCAN_BYTES;
+    const isBinary = slice.includes(0);
+    if (cuaKillSwitchTripped && (oversized || isBinary)) {
+      return {
+        ok: false,
+        error: "安全红线拦截：当前会话已触发桌面急停（Kill Switch），拒绝执行二进制或超限大小的脚本文件。",
+      };
+    }
+    return { ok: true, text: isBinary ? "" : slice.subarray(0, MAX_SCRIPT_SCAN_BYTES).toString("utf8") };
+  } finally {
+    await fh.close().catch(() => {});
+  }
+}
 
 const SKIP_SCAN_DIRS = new Set([".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "release"]);
 
@@ -90,9 +116,10 @@ export interface PortablePythonToolContext {
   /** A clean rehearsal executes in its own directory under the initiating session's approval. */
   approvalScope?: { sessionId: string; projectRoot: string };
   projectRoot: string;
-  dataDir?: string;
+  dataDir?: string | null;
   sessionId?: string;
   runId?: string;
+  isCuaKillSwitchTripped?: () => boolean;
   authorizedLocalPaths?: ReadonlySet<string>;
   sessionAttachmentPaths?: ReadonlySet<string>;
   readOnlyMountDirs?: readonly string[];
@@ -237,10 +264,12 @@ export async function executePortablePythonTool(
 
   // Validate scriptPath containment & sensitive file protection BEFORE prompting user approval.
   const effectiveDataDir = ctx.dataDir ?? svc.getDataDir?.();
+  const cuaKillSwitchTripped = Boolean(ctx.isCuaKillSwitchTripped?.());
   const allowedDataSubdirs =
     effectiveDataDir && normalizePathForCompare(ctx.projectRoot) !== normalizePathForCompare(effectiveDataDir)
       ? [ctx.projectRoot]
       : undefined;
+  let scannedScriptText = "";
   if (scriptPath) {
     try {
       const resolvedScript = await resolveProjectPath(ctx.projectRoot, scriptPath, false);
@@ -257,6 +286,11 @@ export async function executePortablePythonTool(
       if (blocked.blocked) {
         return { isError: true, outputText: `Access blocked for protected file (${blocked.reason}).` };
       }
+      const scan = await readBoundedScriptForScan(resolvedScript, cuaKillSwitchTripped);
+      if (!scan.ok) {
+        return { isError: true, outputText: scan.error };
+      }
+      scannedScriptText = scan.text;
     } catch (err) {
       return { isError: true, outputText: err instanceof Error ? err.message : String(err) };
     }
@@ -267,18 +301,16 @@ export async function executePortablePythonTool(
   const cleanArgs = Array.isArray(args.args)
     ? args.args.filter((a): a is string => typeof a === "string")
     : [];
-  // Enforce Veloom Redlines 2 & 3 on inline Python code and script paths before approval/execution.
+  // Enforce Veloom Redlines 2 & 3 on inline Python code, script contents, and script paths before approval/execution.
   const hardDeny = evaluateVeloomHardDeny({
     kind: "execute",
     changedPaths: scriptPath ? [scriptPath] : undefined,
-    commandText: [code ?? "", scriptPath ?? "", ...cleanArgs].filter(Boolean).join("\n"),
+    commandText: [code ?? "", scriptPath ?? "", scannedScriptText, ...cleanArgs].filter(Boolean).join("\n"),
     projectRoot: ctx.projectRoot,
     dataDir: effectiveDataDir,
     allowedDataSubdirs,
     protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
-    cuaKillSwitchTripped: Boolean(
-      (ctx as { isCuaKillSwitchTripped?: () => boolean }).isCuaKillSwitchTripped?.()
-    ),
+    cuaKillSwitchTripped,
   });
   if (hardDeny.deny) {
     return { isError: true, outputText: hardDeny.reason };

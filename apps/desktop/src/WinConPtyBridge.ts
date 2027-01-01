@@ -1,6 +1,7 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { mergeProcessEnv, readEnvPath } from "@veloom/shared/WinFsHelpers.js";
 
 export function findPowerShellExecutable(env: NodeJS.ProcessEnv = process.env): string | null {
   const candidates = [
@@ -10,7 +11,7 @@ export function findPowerShellExecutable(env: NodeJS.ProcessEnv = process.env): 
   for (const c of candidates) {
     if (existsSync(c)) return c;
   }
-  const pathDirs = (env.PATH ?? env.Path ?? "").split(";").filter(Boolean);
+  const pathDirs = readEnvPath(env, "win32").split(";").filter(Boolean);
   for (const dir of pathDirs) {
     for (const bin of ["pwsh.exe", "powershell.exe"]) {
       const full = join(dir, bin);
@@ -21,21 +22,63 @@ export function findPowerShellExecutable(env: NodeJS.ProcessEnv = process.env): 
 }
 
 /**
+ * Quotes a single argv token according to Windows `CommandLineToArgvW` rules.
+ */
+export function quoteWin32CommandArg(arg: string): string {
+  if (arg.length > 0 && !/[\s"]/.test(arg)) return arg;
+  let out = '"';
+  let backslashes = 0;
+  for (let i = 0; i < arg.length; i += 1) {
+    const ch = arg[i]!;
+    if (ch === "\\") {
+      backslashes += 1;
+    } else if (ch === '"') {
+      out += "\\".repeat(backslashes * 2 + 1) + '"';
+      backslashes = 0;
+    } else {
+      out += "\\".repeat(backslashes) + ch;
+      backslashes = 0;
+    }
+  }
+  out += "\\".repeat(backslashes * 2) + '"';
+  return out;
+}
+
+export function buildWinConPtyCommandLine(shell: string, args?: readonly string[]): string {
+  if (args && args.length > 0) {
+    return [shell, ...args].map((part) => quoteWin32CommandArg(part)).join(" ");
+  }
+  const base = basename(shell).toLowerCase();
+  const quotedShell = quoteWin32CommandArg(shell);
+  if (base === "cmd.exe" || base === "cmd") {
+    return `${quotedShell} /k chcp 65001>nul`;
+  }
+  if (base === "powershell.exe" || base === "powershell" || base === "pwsh.exe" || base === "pwsh") {
+    const utf8Init =
+      "[Console]::InputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false)";
+    return `${quotedShell} -NoExit -Command ${quoteWin32CommandArg(utf8Init)}`;
+  }
+  return quotedShell;
+}
+
+/**
  * Generates a self-contained PowerShell script that hosts a native Windows ConPTY
  * (`CreatePseudoConsole` / `ResizePseudoConsole` / `ClosePseudoConsole`) over
  * kernel32 P/Invoke using the exact same JSON-line stdin protocol (`{ t: "i", d }`
  * and `{ t: "r", c, r }`) and raw UTF-8 stdout stream as Veloom's POSIX PTY bridge.
  *
- * Reads configuration from `VELOOM_CONPTY_SHELL`, `VELOOM_CONPTY_COLS`, `VELOOM_CONPTY_ROWS`
- * and is invoked via `-EncodedCommand` (UTF-16LE base64) to avoid `-Command` arg concatenation bugs.
+ * Reads configuration from `VELOOM_CONPTY_CMDLINE` (or fallback `VELOOM_CONPTY_SHELL`),
+ * `VELOOM_CONPTY_COLS`, `VELOOM_CONPTY_ROWS` and is invoked via `-EncodedCommand` (UTF-16LE base64)
+ * to avoid `-Command` arg concatenation bugs.
  */
 export function buildWinConPtyPowerShellScript(): string {
   return [
     "$ErrorActionPreference = 'Stop'",
     "[Console]::InputEncoding = [System.Text.Encoding]::UTF8",
     "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
-    "$shell = $env:VELOOM_CONPTY_SHELL",
-    "if (-not $shell) { $shell = 'powershell.exe' }",
+    "$cmdLine = $env:VELOOM_CONPTY_CMDLINE",
+    "if (-not $cmdLine) { $cmdLine = $env:VELOOM_CONPTY_SHELL }",
+    "if (-not $cmdLine) { $cmdLine = 'powershell.exe' }",
     "$cols = [Math]::Max(20, [Math]::Min(400, [int]($env:VELOOM_CONPTY_COLS)))",
     "$rows = [Math]::Max(5, [Math]::Min(200, [int]($env:VELOOM_CONPTY_ROWS)))",
     "$csharp = @'",
@@ -103,7 +146,7 @@ export function buildWinConPtyPowerShellScript(): string {
     "    }",
     "    return sb.ToString();",
     "  }",
-    "  public static int Run(string shell, int cols, int rows) {",
+    "  public static int Run(string cmdLine, int cols, int rows) {",
     "    var sa = new SECURITY_ATTRIBUTES { nLength = Marshal.SizeOf(typeof(SECURITY_ATTRIBUTES)), bInheritHandle = 1 };",
     "    SafeFileHandle inRead, inWrite, outRead, outWrite;",
     "    if (!CreatePipe(out inRead, out inWrite, ref sa, 0) || !CreatePipe(out outRead, out outWrite, ref sa, 0)) throw new Win32Exception();",
@@ -118,7 +161,6 @@ export function buildWinConPtyPowerShellScript(): string {
     "    UpdateProcThreadAttribute(attrList, 0, (IntPtr)PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, hPC, (IntPtr)IntPtr.Size, IntPtr.Zero, IntPtr.Zero);",
     "    var si = new STARTUPINFOEX { lpAttributeList = attrList };",
     "    si.StartupInfo.cb = Marshal.SizeOf(typeof(STARTUPINFOEX));",
-    '    string cmdLine = shell.Contains(" ") && !shell.StartsWith("\\"") ? ("\\"" + shell + "\\"") : shell;',
     "    PROCESS_INFORMATION pi;",
     "    if (!CreateProcessW(null, new StringBuilder(cmdLine), IntPtr.Zero, IntPtr.Zero, false, EXTENDED_STARTUPINFO_PRESENT, IntPtr.Zero, Environment.CurrentDirectory, ref si, out pi)) throw new Win32Exception();",
     "    var writer = new FileStream(inWrite, FileAccess.Write, 4096, false);",
@@ -168,7 +210,7 @@ export function buildWinConPtyPowerShellScript(): string {
     "}",
     "'@",
     "Add-Type -TypeDefinition $csharp -Language CSharp | Out-Null",
-    "exit [VeloomConPty]::Run($shell, $cols, $rows)",
+    "exit [VeloomConPty]::Run($cmdLine, $cols, $rows)",
   ].join("\n");
 }
 
@@ -178,6 +220,7 @@ export function encodePowerShellCommandUtf16Le(script: string): string {
 
 export function spawnWindowsConPty(opts: {
   shell: string;
+  args?: readonly string[];
   cwd: string;
   cols: number;
   rows: number;
@@ -185,18 +228,19 @@ export function spawnWindowsConPty(opts: {
 }): ChildProcess | null {
   const psBin = findPowerShellExecutable(opts.env);
   if (!psBin) return null;
+  const cmdLine = buildWinConPtyCommandLine(opts.shell, opts.args);
   const encoded = encodePowerShellCommandUtf16Le(buildWinConPtyPowerShellScript());
   return spawn(
     psBin,
     ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
     {
       cwd: opts.cwd,
-      env: {
-        ...opts.env,
+      env: mergeProcessEnv(opts.env, {
+        VELOOM_CONPTY_CMDLINE: cmdLine,
         VELOOM_CONPTY_SHELL: opts.shell,
         VELOOM_CONPTY_COLS: String(opts.cols),
         VELOOM_CONPTY_ROWS: String(opts.rows),
-      },
+      }),
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     }

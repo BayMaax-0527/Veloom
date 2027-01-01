@@ -485,4 +485,6 @@ export const ZH_SETTINGS_PROVIDERS = {
   "sp.cua.preparingAction": "准备执行桌面操控…",
   "sp.cua.stepsCount": "{count} 步",
   "sp.cua.stopNowTitle": "立即停止桌面操控 ({shortcut})",
+  "sp.cua.killHotkeyUnavailableInline": "（当前全局热键不可用，请使用界面停止按钮）",
+  "sp.cua.killHotkeyUnavailable": "全局急停热键不可用（如 Wayland 或热键冲突），请直接点击停止按钮",
 } as const;

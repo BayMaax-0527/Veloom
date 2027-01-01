@@ -1,14 +1,22 @@
+import { realpath } from "node:fs/promises";
 import { relative } from "node:path";
 import type * as acp from "@agentclientprotocol/sdk";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { validCalendarSources } from "@veloom/shared/ScheduledCalendars.js";
+import { isBlockedSensitiveHostPath } from "@veloom/shared/SensitivePathRules.js";
 import type {
   PermissionPolicy,
   ScheduledTaskPermissions,
   ScheduledTaskRecord,
 } from "@veloom/shared/Types.js";
-import { selectSafeAutoAllowOption } from "./AcpScopePolicy.js";
-import { evaluateShellCommandPolicy, isProtectedSensitiveFile } from "./SecurityRules.js";
+import {
+  classifyToolScope,
+  extractChangedPathsOfToolCall,
+  type ScopeChangedPaths,
+  selectSafeAutoAllowOption,
+} from "./AcpScopePolicy.js";
+import { evaluateShellCommandPolicy } from "./SecurityRules.js";
+import { evaluateVeloomHardDeny } from "./VeloomHardDenyGuard.js";
 
 export function taskPermissions(input?: Partial<ScheduledTaskPermissions> | null): ScheduledTaskPermissions {
   return {
@@ -174,20 +182,10 @@ function extractAcpShellCommand(call: acp.RequestPermissionRequest["toolCall"]):
   return typeof call.title === "string" ? call.title.trim() : "";
 }
 
-function extractAcpCandidatePaths(call: acp.RequestPermissionRequest["toolCall"]): string[] {
-  const out = new Set<string>();
-  for (const loc of call.locations ?? []) {
-    if (typeof loc?.path === "string" && loc.path.trim()) out.add(loc.path.trim());
-  }
-  const raw = call.rawInput;
-  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-    const rec = raw as Record<string, unknown>;
-    for (const key of ["path", "filePath", "file_path", "targetPath", "target_file", "file"]) {
-      const val = rec[key];
-      if (typeof val === "string" && val.trim()) out.add(val.trim());
-    }
-  }
-  return [...out];
+export interface ScheduledAcpPermissionOptions {
+  dataDir?: string | null;
+  changedPaths?: ScopeChangedPaths;
+  cuaKillSwitchTripped?: boolean;
 }
 
 export async function scheduledAcpPermission(
@@ -195,63 +193,144 @@ export async function scheduledAcpPermission(
   projectRoot: string,
   request: acp.RequestPermissionRequest,
   permissionPolicy?: PermissionPolicy,
-  authorizedReadPaths?: readonly string[]
+  authorizedReadPaths?: readonly string[],
+  options?: ScheduledAcpPermissionOptions
 ): Promise<acp.RequestPermissionResponse> {
   // The native engine has OS-level access. These decisions cover ACP permission requests.
   const call = request.toolCall;
-  const paths = extractAcpCandidatePaths(call);
-  const protectedPatterns = permissionPolicy?.protectedFilePatterns;
+  const toolKind = call.kind ?? "other";
+  const resolvedChangedPaths = options?.changedPaths ?? extractChangedPathsOfToolCall(call);
+  const cmdText = toolKind === "execute" ? extractAcpShellCommand(call) : "";
+  const rawInputText = (() => {
+    try {
+      return call.rawInput !== undefined && call.rawInput !== null
+        ? JSON.stringify([call.title ?? "", call.rawInput])
+        : String(call.title ?? "");
+    } catch {
+      return String(call.title ?? "");
+    }
+  })();
+
+  const hardDeny = evaluateVeloomHardDeny({
+    kind: toolKind,
+    changedPaths: resolvedChangedPaths,
+    commandText: cmdText,
+    rawInputText,
+    projectRoot,
+    dataDir: options?.dataDir ?? undefined,
+    protectedFilePatterns: permissionPolicy?.protectedFilePatterns,
+    cuaKillSwitchTripped: options?.cuaKillSwitchTripped,
+  });
+  if (hardDeny.deny) {
+    return { outcome: { outcome: "cancelled" } };
+  }
+
   let allowed = false;
   if (task.permissions.nativeAgent && !scheduleBlockReason(task)) {
-    if (call.kind === "execute") {
-      if (task.permissions.commands) {
-        const cmdText = extractAcpShellCommand(call);
-        if (permissionPolicy) {
-          const verdict = cmdText
-            ? evaluateShellCommandPolicy(cmdText, permissionPolicy)
-            : { decision: "deny" as const };
-          allowed = verdict.decision !== "deny";
-        } else {
-          allowed = true;
-        }
+    if (toolKind === "execute") {
+      if (task.permissions.commands && permissionPolicy && cmdText) {
+        const verdict = evaluateShellCommandPolicy(
+          cmdText,
+          { ...permissionPolicy, requireConfirmForShell: true },
+          {
+            projectRoot,
+            cwd: projectRoot,
+            dataDir: options?.dataDir ?? undefined,
+          }
+        );
+        // Fail closed: ONLY explicit allowlist match (`decision === "allow"`) may auto-approve
+        // in scheduled runs; `"ask"` and `"deny"` must both be cancelled.
+        allowed = verdict.decision === "allow";
       }
     } else if (
-      paths.length &&
-      (call.kind === "read" || (call.kind === "edit" && task.permissions.projectWrites))
+      resolvedChangedPaths !== "unknown" &&
+      resolvedChangedPaths.length > 0 &&
+      (toolKind === "read" || (toolKind === "edit" && task.permissions.projectWrites))
     ) {
-      const checks = await Promise.all(
-        paths.map(async (candidatePath) => {
-          if (isProtectedSensitiveFile(candidatePath, protectedPatterns).protected) return false;
-          try {
-            const resolved = await resolveProjectPath(projectRoot, candidatePath, call.kind === "edit");
-            const rel = relative(projectRoot, resolved);
-            return !isProtectedSensitiveFile(rel, protectedPatterns).protected;
-          } catch {
-            if (call.kind !== "read" || !authorizedReadPaths?.length) return false;
-            for (const extra of authorizedReadPaths) {
-              if (!extra) continue;
-              try {
-                const resolved = await resolveProjectPath(extra, candidatePath, false);
-                const rel = relative(extra, resolved);
-                if (!isProtectedSensitiveFile(rel, protectedPatterns).protected) return true;
-              } catch {
-                // If extra is a single authorized file rather than a directory, allow exact realpath match
+      const protectedPatterns = permissionPolicy?.protectedFilePatterns;
+      const scope = classifyToolScope({
+        kind: toolKind,
+        changedPaths: resolvedChangedPaths,
+        projectRoot,
+        trustedExternalReadDirs: toolKind === "read" ? authorizedReadPaths : undefined,
+      });
+      if (
+        scope.scope === "in_workspace_read" ||
+        scope.scope === "in_workspace_write" ||
+        (toolKind === "read" && scope.scope === "trusted_external_read")
+      ) {
+        allowed = scope.resolvedPaths.every(
+          (resolvedPath) =>
+            !isBlockedSensitiveHostPath({
+              realTargetPath: resolvedPath,
+              dataDir: options?.dataDir ?? undefined,
+              allowedDataSubdirs: [projectRoot],
+              protectedFilePatterns: protectedPatterns,
+            }).blocked
+        );
+      } else if (toolKind === "read" && authorizedReadPaths?.length) {
+        // Handle exact authorized single-file matches (not directories) while still enforcing Redline 2.
+        const checks = await Promise.all(
+          resolvedChangedPaths.map(async (candidatePath) => {
+            try {
+              const resolved = await resolveProjectPath(projectRoot, candidatePath, false);
+              const rel = relative(projectRoot, resolved);
+              return (
+                !isBlockedSensitiveHostPath({
+                  realTargetPath: resolved,
+                  dataDir: options?.dataDir ?? undefined,
+                  allowedDataSubdirs: [projectRoot],
+                  protectedFilePatterns: protectedPatterns,
+                }).blocked &&
+                !isBlockedSensitiveHostPath({
+                  realTargetPath: rel,
+                  dataDir: options?.dataDir ?? undefined,
+                  protectedFilePatterns: protectedPatterns,
+                }).blocked
+              );
+            } catch {
+              for (const extra of authorizedReadPaths) {
+                if (!extra) continue;
                 try {
-                  const [realCandidate, realExtra] = await Promise.all([
-                    import("node:fs/promises").then((fs) => fs.realpath(candidatePath)),
-                    import("node:fs/promises").then((fs) => fs.realpath(extra)),
-                  ]);
-                  if (realCandidate === realExtra) return true;
+                  const resolved = await resolveProjectPath(extra, candidatePath, false);
+                  if (
+                    !isBlockedSensitiveHostPath({
+                      realTargetPath: resolved,
+                      dataDir: options?.dataDir ?? undefined,
+                      allowedDataSubdirs: [projectRoot],
+                      protectedFilePatterns: protectedPatterns,
+                    }).blocked
+                  ) {
+                    return true;
+                  }
                 } catch {
-                  // try next authorized path
+                  try {
+                    const [realCandidate, realExtra] = await Promise.all([
+                      realpath(candidatePath),
+                      realpath(extra),
+                    ]);
+                    if (
+                      realCandidate === realExtra &&
+                      !isBlockedSensitiveHostPath({
+                        realTargetPath: realCandidate,
+                        dataDir: options?.dataDir ?? undefined,
+                        allowedDataSubdirs: [projectRoot],
+                        protectedFilePatterns: protectedPatterns,
+                      }).blocked
+                    ) {
+                      return true;
+                    }
+                  } catch {
+                    // try next authorized path
+                  }
                 }
               }
+              return false;
             }
-            return false;
-          }
-        })
-      );
-      allowed = checks.every(Boolean);
+          })
+        );
+        allowed = checks.every(Boolean);
+      }
     }
   }
   const option = allowed ? selectSafeAutoAllowOption(request.options) : undefined;

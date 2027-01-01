@@ -111,7 +111,9 @@ async function prepare(input: RehearsalInput, parentDir: string, dir: string) {
         const { writeRehearsalSelection } = await import("./RehearsalSelection.js");
         await writeRehearsalSelection(path, file, regions, spreadsheet, signal);
       } else await copyFile(path, file, constants.COPYFILE_EXCL);
-      await chmod(file, 0o444);
+      // On Windows, NTFS read-only flags block deletion/recycling dialogs on cleanup;
+      // SessionScratchWorkspace.retire() also recursively clears read-only attributes.
+      if (process.platform !== "win32") await chmod(file, 0o444);
       original.add(await digest(file, signal));
       names.push(join(folder, relativeName).split(sep).join("/"));
     }

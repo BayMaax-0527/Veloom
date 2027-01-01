@@ -214,8 +214,9 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
               <ShieldCheck size={14} />
               <span>
                 {t("sp.cua.securityIsolationNote", {
-                  shortcut: status.platform === "darwin" ? "⌘⇧Esc" : "Ctrl+Shift+Esc",
+                  shortcut: status.killShortcut || (status.platform === "darwin" ? "⌘⇧Esc" : "Ctrl+Alt+Esc"),
                 })}
+                {status.killShortcutRegistered === false ? t("sp.cua.killHotkeyUnavailableInline") : ""}
               </span>
             </div>
             {status.appRules.length === 0 ? (
@@ -438,7 +439,11 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
             <strong>{t("sp.cua.appsCardTitle")}</strong>
           </div>
           <span className={styles.mutedHint}>
-            {t("sp.cua.killHotkey", { shortcut: isMac ? "⌘⇧Esc" : "Ctrl+Shift+Esc" })}
+            {status?.killShortcutRegistered === false
+              ? t("sp.cua.killHotkeyUnavailable")
+              : t("sp.cua.killHotkey", {
+                  shortcut: status?.killShortcut || (isMac ? "⌘⇧Esc" : "Ctrl+Alt+Esc"),
+                })}
           </span>
         </div>
         {!status?.appRules.length ? (

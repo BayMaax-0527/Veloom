@@ -6,7 +6,28 @@ export const WIN_CMD_META_RE = /[\r\n\0&|<>^%!"]/;
 
 const WIN_TRANSIENT_RENAME_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
 const MAC_SYSTEM_SYMLINK_RE = /^\/(?:tmp|var|etc)(?:\/|$)/i;
+const WIN_EXTENDED_UNC_PREFIX_RE = /^\\\\\?\\UNC\\/i;
 const WIN_EXTENDED_DRIVE_PREFIX_RE = /^\\\\\?\\(?=[A-Za-z]:[\\/])/;
+
+export {
+  assertValidFilenameSegment,
+  isWindowsReservedDeviceName,
+  sanitizeWindowsSafeFilename,
+  WIN_INVALID_FILENAME_CHARS_RE,
+  WIN_RESERVED_DEVICE_NAME_RE,
+} from "./SafeFilename.js";
+
+/**
+ * Strips Windows extended-length path prefixes:
+ * - `\\?\UNC\server\share\...` -> `\\server\share\...`
+ * - `\\?\C:\...` -> `C:\...`
+ */
+export function stripWinExtendedPrefix(rawPath: string): string {
+  if (WIN_EXTENDED_UNC_PREFIX_RE.test(rawPath)) {
+    return `\\\\${rawPath.slice(8)}`;
+  }
+  return rawPath.replace(WIN_EXTENDED_DRIVE_PREFIX_RE, "");
+}
 
 function pathOps(platform: NodeJS.Platform): typeof nodePath.posix | typeof nodePath.win32 {
   if (platform === "win32") return nodePath.win32;
@@ -189,8 +210,9 @@ export function joinUniquePathDirs(
 
 function stripTrailingSeparators(value: string, platform: NodeJS.Platform): string {
   if (platform === "win32") {
-    const stripped = value.replace(WIN_EXTENDED_DRIVE_PREFIX_RE, "").replace(/\//g, "\\");
+    const stripped = stripWinExtendedPrefix(value).replace(/\//g, "\\");
     if (/^[A-Za-z]:\\+$/.test(stripped)) return `${stripped.slice(0, 2)}\\`;
+    if (/^\\\\[^\\]+\\[^\\]+\\+$/.test(stripped)) return stripped.replace(/\\+$/, "\\");
     return stripped.replace(/\\+$/, "");
   }
   if (value === "/") return "/";
@@ -202,8 +224,7 @@ export function normalizePathForCompare(
   platform: NodeJS.Platform = process.platform
 ): string {
   const ops = pathOps(platform);
-  const cleaned =
-    platform === "win32" ? rawPath.trim().replace(WIN_EXTENDED_DRIVE_PREFIX_RE, "") : rawPath.trim();
+  const cleaned = platform === "win32" ? stripWinExtendedPrefix(rawPath.trim()) : rawPath.trim();
   const resolved = stripTrailingSeparators(ops.resolve(cleaned), platform);
   if (platform === "win32") return resolved.toLowerCase();
   if (platform === "darwin") return resolved.normalize("NFC").toLowerCase();
@@ -237,8 +258,8 @@ export function safeRelativeInsideRoot(
   platform: NodeJS.Platform = process.platform
 ): string | null {
   const ops = pathOps(platform);
-  const cleanRoot = platform === "win32" ? root.replace(WIN_EXTENDED_DRIVE_PREFIX_RE, "") : root;
-  const cleanTarget = platform === "win32" ? target.replace(WIN_EXTENDED_DRIVE_PREFIX_RE, "") : target;
+  const cleanRoot = platform === "win32" ? stripWinExtendedPrefix(root) : root;
+  const cleanTarget = platform === "win32" ? stripWinExtendedPrefix(target) : target;
   const resolvedRoot = stripTrailingSeparators(ops.resolve(cleanRoot), platform);
   const resolvedTarget = stripTrailingSeparators(ops.resolve(cleanTarget), platform);
   const normRoot = normalizePathForCompare(resolvedRoot, platform);
@@ -299,6 +320,30 @@ export interface DirectCanonicalAsyncOptions {
   lstatImpl?: (p: string) => Promise<{ isSymbolicLink(): boolean }>;
 }
 
+function prepareWinCanonicalCursor(
+  resolved: string,
+  canonical: string
+): { cursorStart: string; startIndex: number; partsR: string[]; partsC: string[] } | null {
+  const isUncR = resolved.startsWith("\\\\");
+  const isUncC = canonical.startsWith("\\\\");
+  if (isUncR !== isUncC) return null;
+  const partsR = resolved.split("\\").filter(Boolean);
+  const partsC = canonical.split("\\").filter(Boolean);
+  if (partsR.length !== partsC.length || partsR.length === 0) return null;
+  if (isUncR) {
+    if (partsR.length < 2) return null;
+    if (
+      partsR[0]!.toLowerCase() !== partsC[0]!.toLowerCase() ||
+      partsR[1]!.toLowerCase() !== partsC[1]!.toLowerCase()
+    ) {
+      return null;
+    }
+    return { cursorStart: `\\\\${partsR[0]}\\${partsR[1]}`, startIndex: 2, partsR, partsC };
+  }
+  if (partsR[0]!.toLowerCase() !== partsC[0]!.toLowerCase()) return null;
+  return { cursorStart: partsR[0]!, startIndex: 1, partsR, partsC };
+}
+
 /**
  * Verifies that `rawPath` and its `realpath` refer to the exact same non-symlink entry,
  * allowing only legitimate OS-level path aliasing:
@@ -315,11 +360,11 @@ export function isDirectCanonicalMatch(
   const platform = options?.platform ?? process.platform;
   const ops = pathOps(platform);
   const resolved = stripTrailingSeparators(
-    ops.resolve(platform === "win32" ? rawPath.replace(WIN_EXTENDED_DRIVE_PREFIX_RE, "") : rawPath),
+    ops.resolve(platform === "win32" ? stripWinExtendedPrefix(rawPath) : rawPath),
     platform
   );
   const canonical = stripTrailingSeparators(
-    ops.resolve(platform === "win32" ? realPath.replace(WIN_EXTENDED_DRIVE_PREFIX_RE, "") : realPath),
+    ops.resolve(platform === "win32" ? stripWinExtendedPrefix(realPath) : realPath),
     platform
   );
   const lstatFn =
@@ -351,14 +396,12 @@ export function isDirectCanonicalMatch(
   }
 
   if (platform === "win32") {
-    const partsR = resolved.split("\\").filter(Boolean);
-    const partsC = canonical.split("\\").filter(Boolean);
-    if (partsR.length !== partsC.length || partsR.length === 0) return false;
-    if (partsR[0]!.toLowerCase() !== partsC[0]!.toLowerCase()) return false;
-    let cursor = partsR[0]!;
-    for (let i = 1; i < partsR.length; i += 1) {
-      const segR = partsR[i]!;
-      const segC = partsC[i]!;
+    const prepared = prepareWinCanonicalCursor(resolved, canonical);
+    if (!prepared) return false;
+    let cursor = prepared.cursorStart;
+    for (let i = prepared.startIndex; i < prepared.partsR.length; i += 1) {
+      const segR = prepared.partsR[i]!;
+      const segC = prepared.partsC[i]!;
       cursor = `${cursor}\\${segR}`;
       if (segR.toLowerCase() !== segC.toLowerCase() && !segR.includes("~")) {
         return false;
@@ -382,11 +425,11 @@ export async function isDirectCanonicalMatchAsync(
   const platform = options?.platform ?? process.platform;
   const ops = pathOps(platform);
   const resolved = stripTrailingSeparators(
-    ops.resolve(platform === "win32" ? rawPath.replace(WIN_EXTENDED_DRIVE_PREFIX_RE, "") : rawPath),
+    ops.resolve(platform === "win32" ? stripWinExtendedPrefix(rawPath) : rawPath),
     platform
   );
   const canonical = stripTrailingSeparators(
-    ops.resolve(platform === "win32" ? realPath.replace(WIN_EXTENDED_DRIVE_PREFIX_RE, "") : realPath),
+    ops.resolve(platform === "win32" ? stripWinExtendedPrefix(realPath) : realPath),
     platform
   );
   const lstatFn = options?.lstatImpl ?? (platform === process.platform ? (p: string) => lstat(p) : undefined);
@@ -416,14 +459,12 @@ export async function isDirectCanonicalMatchAsync(
   }
 
   if (platform === "win32") {
-    const partsR = resolved.split("\\").filter(Boolean);
-    const partsC = canonical.split("\\").filter(Boolean);
-    if (partsR.length !== partsC.length || partsR.length === 0) return false;
-    if (partsR[0]!.toLowerCase() !== partsC[0]!.toLowerCase()) return false;
-    let cursor = partsR[0]!;
-    for (let i = 1; i < partsR.length; i += 1) {
-      const segR = partsR[i]!;
-      const segC = partsC[i]!;
+    const prepared = prepareWinCanonicalCursor(resolved, canonical);
+    if (!prepared) return false;
+    let cursor = prepared.cursorStart;
+    for (let i = prepared.startIndex; i < prepared.partsR.length; i += 1) {
+      const segR = prepared.partsR[i]!;
+      const segC = prepared.partsC[i]!;
       cursor = `${cursor}\\${segR}`;
       if (segR.toLowerCase() !== segC.toLowerCase() && !segR.includes("~")) {
         return false;

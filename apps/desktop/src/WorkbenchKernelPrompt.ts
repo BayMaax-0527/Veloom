@@ -309,6 +309,7 @@ export async function listDirectMcpServersWithCua(input: {
     if (!noDesktop && cuaPlugin && !configured.some((s) => s.id === "plugin:veloom.tool.computer-use:cua")) {
       const { ensureComputerUseApprovalBridge } = await import("./ComputerUseApprovalBridge.js");
       const bridge = await ensureComputerUseApprovalBridge(rt);
+      const sessionTokens = bridge.issueSessionTokens(sessionKey);
       const visionEnabled = modelId ? modelSupportsVision(modelId) !== false : true;
       const customCliPath =
         typeof cuaPlugin.settings?.cliCommand === "string" ? cuaPlugin.settings.cliCommand : undefined;
@@ -317,8 +318,9 @@ export async function listDirectMcpServersWithCua(input: {
         sessionId: sessionKey,
         visionEnabled,
         bridgeEndpoint: bridge.endpoint,
-        bridgeToken: bridge.token,
-        observerToken: bridge.observerToken,
+        bridgeToken: sessionTokens.controlToken,
+        observerToken: sessionTokens.observerToken,
+        requireFallbackConfirm: Boolean(rt.cuaKillSwitchTrippedSessions?.has(sessionKey)),
         customCliPath,
       });
       if (cuaServer) return { servers: [...configured, cuaServer], managedComputerUse: true };

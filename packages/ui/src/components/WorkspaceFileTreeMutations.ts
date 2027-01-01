@@ -1,6 +1,7 @@
 import { MINDMAP_DEFAULT_EXT, stripMindMapExt } from "@veloom/shared/AttachmentTypes.js";
 import { t as translate } from "@veloom/shared/I18n.js";
 import { createDefaultMindMap } from "@veloom/shared/Mindmap.js";
+import { sanitizeWindowsSafeFilename } from "@veloom/shared/SafeFilename.js";
 import type { FileEntry } from "@veloom/shared/Types.js";
 import {
   dirnameWorkspacePath,
@@ -50,14 +51,15 @@ export async function createWorkspaceTreeItem(params: WorkspaceTreeCreateParams)
 
   try {
     const { kind, parentDir } = creatingState;
-    const raw =
-      newItemName.trim() ||
-      (kind === "markdown"
+    const fallbackName =
+      kind === "markdown"
         ? translate("sf.tree.defaultDocName")
         : kind === "mindmap"
           ? translate("sf.tree.defaultMindmapName")
-          : translate("sf.common.newFolder"));
-    const safe = raw.replace(/[\\/:*?"<>|]/g, "-");
+          : translate("sf.common.newFolder");
+    const safe = sanitizeWindowsSafeFilename(newItemName.trim() || fallbackName, {
+      fallback: fallbackName,
+    });
 
     if (kind === "folder") {
       const targetDir = joinWorkspacePath(parentDir, safe);

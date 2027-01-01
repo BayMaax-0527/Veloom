@@ -5,7 +5,7 @@ import { dialog, shell } from "electron";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import { isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
 import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
-import { safeRelativeInsideRoot } from "@veloom/shared/WinFsHelpers.js";
+import { safeRelativeInsideRoot, sanitizeWindowsSafeFilename } from "@veloom/shared/WinFsHelpers.js";
 import { z } from "zod";
 import { createUniqueProjectFile } from "@veloom/shared/ProjectFiles.js";
 import { GLOBAL_LOOM_ID, type QuickInboxSubmitInput } from "@veloom/shared";
@@ -27,13 +27,7 @@ import {
 } from "./QuickInbox.js";
 
 function safeDocTitle(raw: string, fallback = "对话记录"): string {
-  return (
-    raw
-      .replace(/[\\/:*?"<>|\r\n]+/g, "-")
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 48) || fallback
-  );
+  return sanitizeWindowsSafeFilename(raw, { fallback, maxLength: 48 });
 }
 
 export function registerUsabilityIpc(rt: MainRuntime): void {

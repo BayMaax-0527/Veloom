@@ -2,7 +2,7 @@
   "id": "veloom.tool.computer-use",
   "name": "桌面自动操控 · Computer Use",
   "version": "1.0.0",
-  "description": "面向无 API 本地桌面软件的安全自动操控插件。基于开源 MIT 协议的独立 @deepseek-ai/dsh 运行时（无需安装 DeepSeek Harness 桌面客户端，也可直接复用本机已有 dsh），优先通过无障碍树（macOS Accessibility / Windows UIA）执行语义操作，单窗口局部截图兜底；内建协议层逐应用审批、防自我审批硬隔离、全局急停热键（⌘⇧Esc / Ctrl+Shift+Esc）与原生 CUA 自动退让。",
+  "description": "面向无 API 本地桌面软件的安全自动操控插件。基于开源 MIT 协议的独立 @deepseek-ai/dsh 运行时（无需安装 DeepSeek Harness 桌面客户端，也可直接复用本机已有 dsh），优先通过无障碍树（macOS Accessibility / Windows UIA）执行语义操作，单窗口局部截图兜底；内建协议层逐应用审批、防自我审批硬隔离、全局急停热键（⌘⇧Esc / Ctrl+Alt+Esc）与原生 CUA 自动退让。",
   "category": "workspace",
   "defaultEnabled": false,
   "settings": {

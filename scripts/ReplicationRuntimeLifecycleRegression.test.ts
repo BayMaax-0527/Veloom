@@ -417,7 +417,7 @@ test("no-filesystem-sandbox fallback keeps separate same-name copies, refreshes 
   assert.notEqual(files[0].path, files[1].path);
   for (const { source, path } of files) {
     assert.notEqual(source, path);
-    assert.ok(path.endsWith(join("Month", dirname(source).split(/[\\/]/).at(-1)!, "Report.xlsx")));
+    assert.ok(path.endsWith("-Report.xlsx"));
     assert.equal(await readFile(path, "utf8"), dirname(source));
   }
   assert.deepEqual(scratch.inputArguments("s", "new", ["--source", ...material]), [

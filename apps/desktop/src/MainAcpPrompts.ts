@@ -200,8 +200,12 @@ export async function handleAcpPermissionRequest(
   const cuaKillSwitchTripped = Boolean(
     rt.cuaKillSwitchTrippedSessions?.has(eventSessionId) || rt.cuaKillSwitchTrippedSessions?.has(sessionId)
   );
+  const hasRawInput =
+    params.toolCall.rawInput !== undefined &&
+    params.toolCall.rawInput !== null &&
+    (typeof params.toolCall.rawInput !== "object" || Object.keys(params.toolCall.rawInput).length > 0);
   const rawInputText =
-    changedPaths === "unknown"
+    changedPaths === "unknown" || hasRawInput
       ? (() => {
           try {
             return JSON.stringify([params.toolCall.title ?? "", params.toolCall.rawInput ?? null]);

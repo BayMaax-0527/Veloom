@@ -1,12 +1,80 @@
-import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, realpath, stat } from "node:fs/promises";
-import { dirname, isAbsolute, join, parse, relative } from "node:path";
+import { createHash } from "node:crypto";
+import {
+  chmod,
+  copyFile,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { basename, extname, isAbsolute, join } from "node:path";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { isBlockedSensitiveHostPath } from "@veloom/shared/SecurityRules.js";
 import { isContainedPathForPlatform, pathsEqual } from "@veloom/shared/WinFsHelpers.js";
 import { hasNativeFileSandbox } from "./OsSandboxRunner.js";
 
 const DAY = 24 * 60 * 60 * 1000;
-const segment = (id: string) => Buffer.from(id).toString("hex");
+const LEGACY_HEX_RE = /^(?:[0-9a-f]{2})+$/i;
+const segment = (id: string) => createHash("sha256").update(id, "utf8").digest("hex").slice(0, 16);
+
+function flatCopyName(source: string): string {
+  const shortHash = createHash("sha256").update(source, "utf8").digest("hex").slice(0, 12);
+  const rawName = basename(source);
+  const safeName = rawName.length > 80 ? `${rawName.slice(0, 40)}${extname(rawName)}` : rawName;
+  return `${shortHash}-${safeName}`;
+}
+
+/**
+ * Recursively clears NTFS read-only attributes before retiring/trashing scratch directories
+ * on Windows so `chmod(0o444)` copies never trigger `EPERM` or Recycle Bin error dialogs.
+ */
+export async function clearReadOnlyAttributes(targetPath: string): Promise<void> {
+  if (process.platform !== "win32") return;
+  const info = await lstat(targetPath).catch(() => null);
+  if (!info) return;
+  if (info.isDirectory()) {
+    await chmod(targetPath, 0o700).catch(() => {});
+    const entries = await readdir(targetPath, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      await clearReadOnlyAttributes(join(targetPath, entry.name));
+    }
+    return;
+  }
+  await chmod(targetPath, 0o600).catch(() => {});
+}
+
+function ownerMetaPath(dir: string): string {
+  return `${dir}.owner.json`;
+}
+
+async function readOwnerMeta(
+  dir: string,
+  fallbackSessionDir: string,
+  fallbackRunDir: string
+): Promise<{ sessionId: string; runId: string } | null> {
+  const raw = await readFile(ownerMetaPath(dir), "utf8").catch(() => null);
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as { sessionId?: unknown; runId?: unknown };
+      if (typeof parsed.sessionId === "string" && typeof parsed.runId === "string") {
+        return { sessionId: parsed.sessionId, runId: parsed.runId };
+      }
+    } catch {
+      // fall through to legacy hex decoding
+    }
+  }
+  if (LEGACY_HEX_RE.test(fallbackSessionDir) && LEGACY_HEX_RE.test(fallbackRunDir)) {
+    return {
+      sessionId: Buffer.from(fallbackSessionDir, "hex").toString("utf8"),
+      runId: Buffer.from(fallbackRunDir, "hex").toString("utf8"),
+    };
+  }
+  return null;
+}
 
 export class SessionScratchWorkspace {
   private readonly root: string;
@@ -41,6 +109,9 @@ export class SessionScratchWorkspace {
         await mkdir(folder, { recursive: true, mode: 0o700 });
         if (!(await lstat(folder)).isDirectory()) throw new Error("Invalid Python scratch directory");
       }
+      await writeFile(ownerMetaPath(dir), JSON.stringify({ sessionId, runId }), { mode: 0o600 }).catch(
+        () => {}
+      );
       return { dir: await realpath(dir), release };
     } catch (err) {
       release();
@@ -53,7 +124,9 @@ export class SessionScratchWorkspace {
     if (lease) lease.retiring = true;
     else {
       this.copies.delete(dir);
+      await clearReadOnlyAttributes(dir);
       await moveToSystemTrash(dir);
+      await moveToSystemTrash(ownerMetaPath(dir)).catch(() => {});
     }
   }
 
@@ -83,9 +156,7 @@ export class SessionScratchWorkspace {
         let copy = files.get(source);
         if (copy?.version !== version || !(await lstat(copy.path).catch(() => null))?.isFile()) {
           batch ??= await mkdtemp(join(lease.dir, "inputs-"));
-          const volume = parse(source).root;
-          const path = join(batch, volume.replace(/[\\/:]+/g, "_"), relative(volume, source));
-          await mkdir(dirname(path), { recursive: true });
+          const path = join(batch, flatCopyName(source));
           await copyFile(source, path);
           await chmod(path, 0o444);
           copy = { path, version };
@@ -131,13 +202,13 @@ export class SessionScratchWorkspace {
     for (const session of await readdir(this.root, { withFileTypes: true }).catch(() => [])) {
       if (!session.isDirectory()) continue;
       const parent = join(this.root, session.name);
-      const sessionId = Buffer.from(session.name, "hex").toString();
       for (const child of await readdir(parent, { withFileTypes: true }).catch(() => [])) {
         if (!child.isDirectory()) continue;
         const dir = join(parent, child.name);
         const info = await lstat(dir).catch(() => null);
         if (!info?.isDirectory() || info.mtimeMs >= cutoff || this.busy.has(dir)) continue;
-        if (!keep(sessionId, Buffer.from(child.name, "hex").toString())) await this.retire(dir);
+        const owner = await readOwnerMeta(dir, session.name, child.name);
+        if (!owner || !keep(owner.sessionId, owner.runId)) await this.retire(dir);
       }
     }
   }

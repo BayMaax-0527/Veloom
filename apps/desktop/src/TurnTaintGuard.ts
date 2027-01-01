@@ -17,6 +17,9 @@ const HIGH_RISK_EXPORT_TOOLS = new Set([
   "veloom_session_send_message",
   "veloom_send_session_message",
   "web_fetch",
+  "web_search",
+  "veloom_save_personal_skill",
+  "veloom_loom_watch",
 ]);
 
 const TAINT_GATED_BROWSER_ACTIONS = new Set([
@@ -81,7 +84,7 @@ export function isHighRiskExportAction(
   toolName: string,
   permissionKind?: string,
   isOutsideProject = false,
-  isReadOnly?: boolean
+  _isReadOnly?: boolean
 ): boolean {
   const lower = toolName.toLowerCase();
   if (isOutsideProject && permissionKind === "edit") return true;
@@ -100,9 +103,7 @@ export function isHighRiskExportAction(
     return true;
   }
   if (lower.startsWith("mcp__")) {
-    const effectivelyReadOnly =
-      isReadOnly === true || (isReadOnly === undefined && permissionKind === "read");
-    if (!effectivelyReadOnly) return true;
+    return true;
   }
   return false;
 }

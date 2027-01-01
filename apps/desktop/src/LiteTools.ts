@@ -1,7 +1,7 @@
 import { check, key } from "@veloom/context-loom/core/Contracts";
-import { isVisible, searchLoomDetailed } from "@veloom/context-loom/lite/LoomSearch";
 import { createManual } from "@veloom/context-loom/lite/LoomConversation";
 import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
+import { isVisible, searchLoomDetailed } from "@veloom/context-loom/lite/LoomSearch";
 import { visibleWork } from "@veloom/context-loom/lite/LoomView";
 import { inputWork, steps } from "@veloom/context-loom/lite/LoomWork";
 import {
@@ -11,8 +11,9 @@ import {
   serializeLoomSearchInputToCanonicalQuery,
 } from "@veloom/shared/LoomTools.js";
 import type { Access } from "./CoreAccess.js";
-import type { MainRuntime } from "./MainRuntime.js";
 import { syncLiteSources } from "./LiteSources.js";
+import type { MainRuntime } from "./MainRuntime.js";
+import { getActiveTaintGuard, LOOM_SEARCH_EXTERNAL_TAINT_SOURCE } from "./TurnTaintGuard.js";
 
 export function normalizeLoomToolQuery(name: string, query: string | LoomSearchInput): string {
   if (typeof query === "string") {
@@ -73,6 +74,11 @@ export async function loomQuery(
     const result = searchLoomDetailed(db, normalizedQuery, scope);
     if (result.error) return JSON.stringify({ error: result.error });
     if (result.overview) return JSON.stringify(result.overview);
+    if (scope.external && result.hits.length > 0) {
+      getActiveTaintGuard()?.markTainted(LOOM_SEARCH_EXTERNAL_TAINT_SOURCE);
+      if (sessionId)
+        rt.liveSessions.get(sessionId)?.turnTaintGuard?.markTainted(LOOM_SEARCH_EXTERNAL_TAINT_SOURCE);
+    }
     const items = result.hits.map((h) => ({
       kind: h.kind,
       title: h.title,
@@ -103,6 +109,11 @@ export async function loomQuery(
           w.counterparty_name.toLowerCase().includes(qLower))
     );
     const rows = matched.slice(0, 30);
+    if (scope.external && rows.length > 0) {
+      getActiveTaintGuard()?.markTainted(LOOM_SEARCH_EXTERNAL_TAINT_SOURCE);
+      if (sessionId)
+        rt.liveSessions.get(sessionId)?.turnTaintGuard?.markTainted(LOOM_SEARCH_EXTERNAL_TAINT_SOURCE);
+    }
     const workRefMap = new Map(rows.map((w, i) => [w.work_id, "W" + (i + 1)]));
     return JSON.stringify(
       rows.map((w, i) => ({ ...inputWork(w, "W" + (i + 1), workRefMap), sensitive: steps(w).sensitive }))

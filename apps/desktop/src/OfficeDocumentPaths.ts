@@ -9,6 +9,7 @@ import {
 import { resolvePdfJsNodeAssetOptions } from "./PdfJsNodeOptions.js";
 import { resolveReadOnlyMountedPath } from "./ProjectMountTable.js";
 import { isBlockedSensitiveHostPath, isContainedPath, isProtectedSensitiveFile } from "./SecurityRules.js";
+import { computeAllowedDataSubdirs } from "./WorkspaceToolsWriteOps.js";
 
 export const DOCUMENT_RENDER_TOOL_NAME = "veloom_document_render";
 export const DOCUMENT_CONVERT_TOOL_NAME = "veloom_document_convert";
@@ -141,9 +142,16 @@ export function isOfficeDocumentTool(name: string): boolean {
   return OFFICE_DOCUMENT_TOOL_NAMES.has(name);
 }
 
-function assertNotSensitivePath(targetPath: string, patterns?: string[]): void {
+function assertNotSensitivePath(
+  targetPath: string,
+  patterns?: string[],
+  dataDir?: string | null,
+  projectRoot?: string
+): void {
   const blocked = isBlockedSensitiveHostPath({
     realTargetPath: targetPath,
+    dataDir,
+    allowedDataSubdirs: projectRoot ? computeAllowedDataSubdirs(projectRoot, dataDir) : [],
     protectedFilePatterns: patterns,
   });
   if (blocked.blocked) {
@@ -169,6 +177,7 @@ export async function resolveAuthorizedOfficePath(params: {
   authorizedLocalPaths?: ReadonlySet<string>;
   readOnlyMountDirs?: readonly string[];
   protectedFilePatterns?: string[];
+  dataDir?: string | null;
 }): Promise<{ path: string; relativePath: string; insideProject: boolean }> {
   const cleaned = params.rawPath.trim();
   if (!cleaned) throw new Error("Document path must not be empty.");
@@ -190,6 +199,7 @@ export async function resolveAuthorizedOfficePath(params: {
         rawPath: draft,
         mode: "read",
         protectedFilePatterns: params.protectedFilePatterns,
+        dataDir: params.dataDir,
       });
       return { ...resolved, insideProject: false };
     }
@@ -211,7 +221,7 @@ export async function resolveAuthorizedOfficePath(params: {
       const target = candidateReal ?? candidate;
       const info = await stat(target);
       if (!info.isFile()) throw new Error(`Target is not a regular file: ${cleaned}`);
-      assertNotSensitivePath(target, params.protectedFilePatterns);
+      assertNotSensitivePath(target, params.protectedFilePatterns, params.dataDir);
       return { path: target, relativePath: basename(target), insideProject: false };
     }
   }
@@ -220,7 +230,8 @@ export async function resolveAuthorizedOfficePath(params: {
     const mounted = resolveReadOnlyMountedPath(
       params.readOnlyMountDirs,
       candidate,
-      params.protectedFilePatterns
+      params.protectedFilePatterns,
+      params.dataDir
     );
     if (mounted) {
       const info = await stat(mounted);
@@ -254,8 +265,8 @@ export async function resolveAuthorizedOfficePath(params: {
             throw new Error(`Path "${cleaned}" escapes the authorized project workspace.`);
           }
           const normalizedRel = relative(realRoot, finalPath).split(sep).join("/");
-          assertNotSensitivePath(finalPath, params.protectedFilePatterns);
-          assertNotSensitivePath(normalizedRel, params.protectedFilePatterns);
+          assertNotSensitivePath(finalPath, params.protectedFilePatterns, params.dataDir, realRoot);
+          assertNotSensitivePath(normalizedRel, params.protectedFilePatterns, params.dataDir, realRoot);
           return { path: finalPath, relativePath: normalizedRel, insideProject: true };
         } catch (err) {
           if (err instanceof Error && /escapes|protected/i.test(err.message)) throw err;
@@ -297,8 +308,8 @@ export async function resolveAuthorizedOfficePath(params: {
   }
 
   const normalizedRel = relative(realRoot, realTarget).split(sep).join("/");
-  assertNotSensitivePath(realTarget, params.protectedFilePatterns);
-  assertNotSensitivePath(normalizedRel, params.protectedFilePatterns);
+  assertNotSensitivePath(realTarget, params.protectedFilePatterns, params.dataDir, realRoot);
+  assertNotSensitivePath(normalizedRel, params.protectedFilePatterns, params.dataDir, realRoot);
 
   return { path: realTarget, relativePath: normalizedRel, insideProject: true };
 }

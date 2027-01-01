@@ -12,6 +12,7 @@ import { checkTurnCompletion } from "@veloom/shared/TurnCompletion.js";
 import type { ScheduledTaskRecord, UsageInfo } from "@veloom/shared/Types.js";
 import { OFFICE_TOOL_NAMES, openOfficeWriteApproval } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
 import { dialog, shell } from "electron";
+import { createAcpToolCallTracker } from "./AcpToolCallTracker.js";
 import { createDynamicToolPiiShield } from "./EgressLedgerService.js";
 import { approveScheduledExternal, type ToolPermission } from "./ExternalToolPermissions.js";
 import { scopedTools } from "./LiteTools.js";
@@ -515,6 +516,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
   let acpPromptStarted = false;
   const hostNames = replay?.hostNames ?? (skillContext.skills.length ? ["veloom_read_skill"] : []);
   const relayGuard = createScheduledAcpRelayGuard(task.providerId);
+  const toolTracker = createAcpToolCallTracker();
   const preparedLaunch = await prepareScopedAcpProviderLaunch(rt, provider, project.path, true);
   signal.throwIfAborted();
   let blockedModelError: Error | null = null;
@@ -526,13 +528,22 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     args: preparedLaunch.args,
     cwd: project.path,
     env: preparedLaunch.env,
-    onPermission: async (params) =>
-      promptSignal.aborted
-        ? { outcome: { outcome: "cancelled" } }
-        : (relayGuard.permission(params) ??
-          scheduledAcpPermission(task, project.path, params, permissionPolicy, approvedPaths)),
+    onPermission: async (params) => {
+      if (promptSignal.aborted) return { outcome: { outcome: "cancelled" } };
+      const enriched = toolTracker.enrichPermissionRequest(params);
+      return (
+        relayGuard.permission(enriched.params) ??
+        scheduledAcpPermission(task, project.path, enriched.params, permissionPolicy, approvedPaths, {
+          dataDir: rt.dataDir,
+          changedPaths: enriched.changedPaths,
+        })
+      );
+    },
     onEvent: (event, update) => {
-      if (update) relayGuard.observe(update);
+      if (update) {
+        relayGuard.observe(update);
+        toolTracker.observe(update);
+      }
       if (event.type === "config_option_update" && findBlockedConfigModel(event.configOptions)) {
         if (!blockedModelError) blockedModelError = new Error(BLOCKED_CLAUDE_POLICY_REASON);
         blockedModelAbort.abort(blockedModelError);

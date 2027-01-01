@@ -480,6 +480,9 @@ export const EN_SETTINGS_PROVIDERS = {
   "sp.cua.routeGroupAria": "Native CUA routing policy",
   "sp.cua.appsCardTitle": "Authorized Desktop Apps (Revocable Anytime)",
   "sp.cua.killHotkey": "Kill switch: {shortcut}",
+  "sp.cua.killHotkeyUnavailableInline": " (Global hotkey unavailable — use the on-screen Stop button)",
+  "sp.cua.killHotkeyUnavailable":
+    "Global emergency-stop hotkey unavailable (e.g. Wayland or hotkey conflict) — click Stop directly",
   "sp.cua.appsEmpty":
     "No permanent app allowlist saved yet. You will be prompted inline in chat on first access.",
   "sp.cua.desktopAppFallback": "Desktop App",

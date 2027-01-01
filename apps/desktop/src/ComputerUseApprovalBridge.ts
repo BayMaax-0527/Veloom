@@ -1,12 +1,13 @@
-import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { chmod, mkdtemp } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { VELOOM_SELF_BUNDLE_IDS } from "@veloom/shared/AsarPath.js";
-import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import { isVeloomDevSelfProtectEnabled, VELOOM_SELF_BUNDLE_IDS } from "@veloom/shared/AsarPath.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import { getActiveTurnTaintGuard } from "./ActiveTaintRegistry.js";
 import { ComputerUseKillSwitch } from "./ComputerUseKillSwitch.js";
 import {
   ComputerUseMonitorHub,
@@ -14,25 +15,18 @@ import {
   type ObserverPreparePayload,
   type ObserverSubmitPayload,
 } from "./ComputerUseMonitorHub.js";
-import {
-  getComputerUseObserverToken,
-  normalizeAppKey,
-  readComputerUsePolicy,
-  removeComputerUseAppRule,
-  setComputerUseObserverToken,
-} from "./ComputerUseRuntime.js";
-import { requestDirectPermission } from "./DirectPermission.js";
-import { type MainRuntime, revokeExtensionConnections } from "./MainRuntime.js";
-import { resolvePoolEventSession } from "./MainRuntimeWorkspace.js";
-import { invalidateComputerUseMcpPools } from "./SessionMcpPool.js";
-import { veloomLogger } from "./VeloomLogger.js";
-
+import { normalizeAppKey, readComputerUsePolicy, removeComputerUseAppRule } from "./ComputerUseRuntime.js";
 import {
   type CuaPolicyVerdict,
   evaluateComputerUseTargetPolicy,
   type ParsedCuaElicitation,
   parseDshElicitationMessage,
 } from "./ComputerUseTargetPolicy.js";
+import { requestDirectPermission } from "./DirectPermission.js";
+import { type MainRuntime, revokeExtensionConnections } from "./MainRuntime.js";
+import { resolvePoolEventSession } from "./MainRuntimeWorkspace.js";
+import { invalidateComputerUseMcpPools } from "./SessionMcpPool.js";
+import { veloomLogger } from "./VeloomLogger.js";
 
 export {
   type CuaPolicyVerdict,
@@ -41,11 +35,14 @@ export {
   parseDshElicitationMessage,
 };
 
-function tokenMatches(expected: string, candidate: unknown): boolean {
-  if (typeof candidate !== "string") return false;
-  const a = Buffer.from(expected, "utf8");
-  const b = Buffer.from(candidate, "utf8");
-  return a.length === b.length && timingSafeEqual(a, b);
+interface SessionTokenEntry {
+  sessionId: string;
+  role: "control" | "observer";
+  digest: Buffer;
+}
+
+function hashToken(tok: string): Buffer {
+  return createHash("sha256").update(tok, "utf8").digest();
 }
 
 interface BridgeRequestMessage {
@@ -76,19 +73,22 @@ interface BridgeRequestMessage {
   at?: number;
 }
 
+export interface SessionBridgeTokens {
+  controlToken: string;
+  observerToken: string;
+}
+
 export interface ComputerUseBridgeHost {
   readonly endpoint: string;
-  readonly token: string;
-  readonly observerToken: string;
   readonly killSwitch: ComputerUseKillSwitch;
   readonly monitorHub: ComputerUseMonitorHub;
+  issueSessionTokens(sessionId: string): SessionBridgeTokens;
+  revokeSessionTokens(sessionId: string): void;
   resetActiveProxies(reason?: string): void;
   close(): Promise<void>;
 }
 
 const hostByRuntime = new WeakMap<MainRuntime, Promise<ComputerUseBridgeHost>>();
-
-export { getComputerUseObserverToken };
 
 export function getComputerUseKillSwitch(rt: MainRuntime): ComputerUseKillSwitch | null {
   return killSwitchByRuntime.get(rt) ?? null;
@@ -171,9 +171,48 @@ function observerTargetMatchesAppKey(target: BridgeRequestMessage["target"], app
 }
 
 async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost> {
-  const token = randomBytes(32).toString("hex");
-  const observerToken = randomBytes(32).toString("hex");
-  setComputerUseObserverToken(rt, observerToken);
+  const tokenEntriesByDigest = new Map<string, SessionTokenEntry>();
+  const tokenDigestsBySession = new Map<string, Set<string>>();
+
+  const revokeSessionTokens = (sessionId: string): void => {
+    const digests = tokenDigestsBySession.get(sessionId);
+    if (!digests) return;
+    for (const digestHex of digests) {
+      tokenEntriesByDigest.delete(digestHex);
+    }
+    tokenDigestsBySession.delete(sessionId);
+  };
+
+  const issueSessionTokens = (sessionId: string): SessionBridgeTokens => {
+    const cleanSessionId = sessionId.trim() || "cua";
+    revokeSessionTokens(cleanSessionId);
+    const controlToken = randomBytes(32).toString("hex");
+    const observerToken = randomBytes(32).toString("hex");
+    const digests = new Set<string>();
+    const register = (tok: string, role: "control" | "observer") => {
+      const digest = hashToken(tok);
+      const digestHex = digest.toString("hex");
+      tokenEntriesByDigest.set(digestHex, { sessionId: cleanSessionId, role, digest });
+      digests.add(digestHex);
+    };
+    register(controlToken, "control");
+    register(observerToken, "observer");
+    tokenDigestsBySession.set(cleanSessionId, digests);
+    return { controlToken, observerToken };
+  };
+
+  const resolveSessionToken = (candidate: unknown): SessionTokenEntry | null => {
+    if (typeof candidate !== "string" || candidate.length === 0) return null;
+    const candidateDigest = hashToken(candidate);
+    let matched: SessionTokenEntry | null = null;
+    for (const entry of tokenEntriesByDigest.values()) {
+      if (timingSafeEqual(entry.digest, candidateDigest)) {
+        matched = entry;
+      }
+    }
+    return matched;
+  };
+
   const killSwitch = new ComputerUseKillSwitch();
   killSwitchByRuntime.set(rt, killSwitch);
   const monitorHub = new ComputerUseMonitorHub(
@@ -206,12 +245,18 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
   const proxySocketsBySession = new Map<string, Socket>();
   const onceOnlyGrantsBySession = new Map<
     string,
-    { appKey: string; isPointer: boolean; used: boolean; activeOpId?: string }
+    Map<string, { appKey: string; isPointer: boolean; used: boolean; activeOpId?: string }>
   >();
+  const isDevSelfProtect = isVeloomDevSelfProtectEnabled();
+
+  const resolveTaintGuard = (poolSessionId: string, eventSessionId: string) =>
+    getActiveTurnTaintGuard(rt, eventSessionId, poolSessionId) ??
+    rt.liveSessions.get(poolSessionId)?.turnTaintGuard;
 
   const forceKillSession = (poolSessionId: string, eventSessionId: string, reason: string) => {
     rt.cuaKillSwitchTrippedSessions?.add(eventSessionId);
     onceOnlyGrantsBySession.delete(poolSessionId);
+    revokeSessionTokens(poolSessionId);
     const err = new Error(reason);
     rt.activeTurns.get(eventSessionId)?.abort(err);
     if (eventSessionId !== poolSessionId) {
@@ -286,21 +331,28 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
     } catch {
       return;
     }
-    const isControl = tokenMatches(token, msg.token);
-    const isObserver = !isControl && tokenMatches(observerToken, msg.token);
-    if (!isControl && !isObserver) {
+    const tokenEntry = resolveSessionToken(msg.token);
+    if (!tokenEntry) {
       veloomLogger.warn("computer-use-security", "拒绝未鉴权的本地 CUA 桥接请求");
       socket.destroy();
       return;
     }
-    if (isObserver && !OBSERVER_ONLY_MESSAGE_TYPES.has(msg.type)) {
+    if (tokenEntry.role === "observer" && !OBSERVER_ONLY_MESSAGE_TYPES.has(msg.type)) {
       veloomLogger.warn("computer-use-security", "拒绝观察者令牌越权调用 CUA 控制指令", {
         type: msg.type,
       });
       socket.destroy();
       return;
     }
-    const poolSessionId = typeof msg.sessionId === "string" && msg.sessionId ? msg.sessionId : "cua";
+    if (typeof msg.sessionId !== "string" || msg.sessionId !== tokenEntry.sessionId) {
+      veloomLogger.warn("computer-use-security", "拒绝跨会话伪造 sessionId 的本地 CUA 桥接请求", {
+        type: msg.type,
+        boundSessionId: tokenEntry.sessionId,
+      });
+      socket.destroy();
+      return;
+    }
+    const poolSessionId = tokenEntry.sessionId;
     const eventSessionId = resolvePoolEventSession(rt, poolSessionId);
     const resuming = Boolean(rt.cuaKillSwitchTrippedSessions?.has(eventSessionId));
 
@@ -311,6 +363,7 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
           rawMessage: [msg.target.appId, msg.target.appName, msg.target.windowId].filter(Boolean).join(" "),
           selfPid: process.pid,
           selfBundleId: VELOOM_SELF_BUNDLE_IDS[0],
+          isDev: isDevSelfProtect,
           appRules: [],
         });
         if (targetCheck.decision === "hard_block") {
@@ -323,12 +376,13 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
           return;
         }
       }
-      const onceGrant = onceOnlyGrantsBySession.get(poolSessionId);
-      if (onceGrant) {
-        const matchesGrant = onceGrant.isPointer
-          ? msg.useSystemInput === true
-          : observerTargetMatchesAppKey(msg.target, onceGrant.appKey);
-        if (matchesGrant) {
+      const sessionOnceGrants = onceOnlyGrantsBySession.get(poolSessionId);
+      if (sessionOnceGrants) {
+        for (const onceGrant of sessionOnceGrants.values()) {
+          const matchesGrant = onceGrant.isPointer
+            ? msg.useSystemInput === true
+            : observerTargetMatchesAppKey(msg.target, onceGrant.appKey);
+          if (!matchesGrant) continue;
           if (onceGrant.used) {
             veloomLogger.warn("computer-use-security", "高危单次授权在同脚本内被重复使用，已强制终止", {
               appKey: onceGrant.appKey,
@@ -398,6 +452,7 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
             // later serve another conversation, and other active turns may be text-only.
             rt.cuaKillSwitchTrippedSessions?.add(eventSessionId);
             onceOnlyGrantsBySession.delete(poolSessionId);
+            revokeSessionTokens(poolSessionId);
             const err = new Error("已触发桌面操控紧急停止");
             rt.activeTurns.get(eventSessionId)?.abort(err);
             if (
@@ -429,11 +484,21 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
         send({ id: msg.id, ok: false, decision: "Deny", reason: "计划模式下禁止桌面操控" });
         return;
       }
-      const isTainted = Boolean(rt.liveSessions.get(poolSessionId)?.turnTaintGuard?.isTainted());
+      const taintGuard = resolveTaintGuard(poolSessionId, eventSessionId);
+      const isTainted = Boolean(taintGuard?.isTainted());
+      const taintSources = isTainted ? (taintGuard?.getTaintedSources().slice(0, 4).join(", ") ?? "") : "";
+      const taintNote = isTainted
+        ? `[Taint Gate: this turn read external untrusted input (${taintSources || "external"}); single-use confirmation required]`
+        : "";
       const requireLive = resuming || isTainted;
       const turnSignal =
         rt.activeTurns.get(eventSessionId)?.signal ?? rt.activeTurns.get(poolSessionId)?.signal;
       const description = msg.description || t("rt.perm.cuaFallbackDefaultSummary");
+      const fallbackSummary = [
+        ...(resuming ? [t("rt.perm.cuaResume")] : []),
+        description,
+        ...(taintNote ? [taintNote] : []),
+      ].join("\n");
       const granted = await requestDirectPermission(
         rt,
         eventSessionId,
@@ -441,7 +506,7 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
           kind: "execute",
           title: t("rt.perm.cuaFallbackTitle"),
           requireLiveConfirm: requireLive,
-          summary: resuming ? [t("rt.perm.cuaResume"), description].join("\n") : description,
+          summary: fallbackSummary,
           permKey: `cua_session_fallback::${poolSessionId}`,
           onceOnly: isTainted,
           cua: { highRisk: isTainted },
@@ -471,7 +536,12 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
         send({ id: msg.id, ok: false, decision: "Deny", reason: "计划模式下禁止桌面操控" });
         return;
       }
-      const isTainted = Boolean(rt.liveSessions.get(poolSessionId)?.turnTaintGuard?.isTainted());
+      const taintGuard = resolveTaintGuard(poolSessionId, eventSessionId);
+      const isTainted = Boolean(taintGuard?.isTainted());
+      const taintSources = isTainted ? (taintGuard?.getTaintedSources().slice(0, 4).join(", ") ?? "") : "";
+      const taintNote = isTainted
+        ? `[Taint Gate: this turn read external untrusted input (${taintSources || "external"}); single-use confirmation required]`
+        : "";
       const parsed = parseDshElicitationMessage(msg.message || "");
       const policy = await readComputerUsePolicy(rt.dataDir);
       const verdict = evaluateComputerUseTargetPolicy({
@@ -479,6 +549,7 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
         rawMessage: msg.message,
         selfPid: process.pid,
         selfBundleId: VELOOM_SELF_BUNDLE_IDS[0],
+        isDev: isDevSelfProtect,
         appRules: policy.appRules,
       });
 
@@ -512,7 +583,7 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
           ? { appName: parsed.appName, appKey: normalizeAppKey(parsed.appName), highRiskOnceOnly: false }
           : verdict;
       const isGenericAppName = appName === "桌面应用" || appKey === normalizeAppKey("桌面应用");
-      const forceOnceOnly = highRiskOnceOnly || parsed.isPointerConsent || isGenericAppName;
+      const forceOnceOnly = highRiskOnceOnly || parsed.isPointerConsent || isGenericAppName || isTainted;
       const permKey = `cua_app::${appKey}`;
       const turnSignal =
         rt.activeTurns.get(eventSessionId)?.signal ?? rt.activeTurns.get(poolSessionId)?.signal;
@@ -524,13 +595,18 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
         : isGenericAppName || parsed.isPointerConsent
           ? t("rt.perm.cuaOnceSummary", { action: parsed.actionSummary })
           : t("rt.perm.cuaSessionSummary", { action: parsed.actionSummary });
+      const finalSummary = [
+        ...(resuming ? [t("rt.perm.cuaResume")] : []),
+        summary,
+        ...(taintNote ? [taintNote] : []),
+      ].join("\n");
 
       monitorHub.onPendingAuth(eventSessionId, {
         sessionId: eventSessionId,
         appName,
         appKey,
         summary: parsed.actionSummary,
-        highRiskOnceOnly,
+        highRiskOnceOnly: highRiskOnceOnly || isTainted,
         requestedAt: Date.now(),
       });
 
@@ -541,11 +617,11 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
         {
           kind: "execute",
           title,
-          summary: resuming ? [t("rt.perm.cuaResume"), summary].join("\n") : summary,
-          requireLiveConfirm: resuming,
+          summary: finalSummary,
+          requireLiveConfirm: resuming || isTainted,
           permKey,
           onceOnly: forceOnceOnly,
-          cua: { targetApp: appName, highRisk: highRiskOnceOnly },
+          cua: { targetApp: appName, highRisk: highRiskOnceOnly || isTainted },
         },
         turnSignal,
         approvalCacheKey
@@ -560,14 +636,24 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
       if (resuming) rt.cuaKillSwitchTrippedSessions?.delete(eventSessionId);
       // A host session decision must never create a permanent application rule.
       const onceOnly = forceOnceOnly || !rt.apiSessionApprovedPermissions.get(approvalCacheKey)?.has(permKey);
+      const grantSlotKey = parsed.isPointerConsent ? "__pointer__" : appKey;
       if (forceOnceOnly) {
-        onceOnlyGrantsBySession.set(poolSessionId, {
+        let sessionGrants = onceOnlyGrantsBySession.get(poolSessionId);
+        if (!sessionGrants) {
+          sessionGrants = new Map();
+          onceOnlyGrantsBySession.set(poolSessionId, sessionGrants);
+        }
+        sessionGrants.set(grantSlotKey, {
           appKey,
           isPointer: parsed.isPointerConsent,
           used: false,
         });
-      } else if (onceOnlyGrantsBySession.get(poolSessionId)?.appKey === appKey) {
-        onceOnlyGrantsBySession.delete(poolSessionId);
+      } else {
+        const sessionGrants = onceOnlyGrantsBySession.get(poolSessionId);
+        if (sessionGrants) {
+          sessionGrants.delete(grantSlotKey);
+          if (sessionGrants.size === 0) onceOnlyGrantsBySession.delete(poolSessionId);
+        }
       }
       monitorHub.onAuthResolved(eventSessionId, appKey, appName, true, onceOnly ? "once" : "session");
       send({
@@ -593,10 +679,10 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
 
   return {
     endpoint,
-    token,
-    observerToken,
     killSwitch,
     monitorHub,
+    issueSessionTokens,
+    revokeSessionTokens,
     resetActiveProxies(reason?: string) {
       const payload = `${JSON.stringify({ type: "reset", reason: reason || "revoke" })}\n`;
       for (const sock of proxySocketsBySession.values()) {
@@ -610,7 +696,8 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
       }
     },
     async close() {
-      setComputerUseObserverToken(rt, null);
+      tokenEntriesByDigest.clear();
+      tokenDigestsBySession.clear();
       onceOnlyGrantsBySession.clear();
       if (rt.onComputerUseTurnEnded === handleTurnEnded) {
         rt.onComputerUseTurnEnded = undefined;

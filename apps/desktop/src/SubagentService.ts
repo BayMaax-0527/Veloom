@@ -1,4 +1,3 @@
-import { checkTurnCompletion } from "@veloom/shared/TurnCompletion.js";
 import { randomUUID } from "node:crypto";
 import {
   type ApiChatTurnMessage,
@@ -13,6 +12,7 @@ import {
   isBlockedCliProviderId,
   isBlockedModelId,
 } from "@veloom/shared/BlockedProviders.js";
+import { checkTurnCompletion } from "@veloom/shared/TurnCompletion.js";
 import type {
   ApiProviderProfile,
   ProviderId,
@@ -698,6 +698,12 @@ export class SubagentService {
     const agents = agentId
       ? [this.agents.get(agentId)].filter((a): a is InternalSubagent => Boolean(a)).map(toSubagentSummary)
       : this.listSubagents(parentSessionId);
+    for (const summary of agents) {
+      const internal = this.agents.get(summary.id);
+      if (internal) {
+        this.propagateTaintUpward(internal.id, internal.parentSessionId, internal.rootSessionId);
+      }
+    }
     return { ok: true, reason, agents };
   }
 
@@ -868,6 +874,7 @@ export class SubagentService {
     }
 
     const notice = formatSubagentCompletionNotice(agent, finalText);
+    this.propagateTaintUpward(agent.id, agent.parentSessionId, agent.rootSessionId);
     const parentAgent = this.agents.get(agent.parentSessionId);
     if (parentAgent && parentAgent.status === "running") {
       parentAgent.inbox.inject(notice, "subagent-completed");
@@ -892,6 +899,19 @@ export class SubagentService {
     }
     this.evictSettledAgents(agent.rootSessionId, agent.id);
     this.emitUpdated(agent.rootSessionId);
+  }
+
+  private propagateTaintUpward(agentId: string, parentSessionId: string, rootSessionId: string): void {
+    const sources = this.agentTaintedSources.get(agentId);
+    if (!sources || sources.size === 0) return;
+    const parentAgent = this.agents.get(parentSessionId);
+    const parentGuard = this.sessionTaintGuards.get(parentSessionId);
+    const rootGuard = this.sessionTaintGuards.get(rootSessionId);
+    for (const src of sources) {
+      if (parentAgent) this.recordTaintedSource(parentAgent.id, src);
+      parentGuard?.markTainted(src);
+      rootGuard?.markTainted(src);
+    }
   }
 
   private emitUpdated(rootSessionId: string): void {

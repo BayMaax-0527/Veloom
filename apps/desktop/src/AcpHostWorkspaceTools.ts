@@ -275,6 +275,11 @@ export function createAcpHostWorkspaceToolHandler(
             {
               projectRoot: project.path,
               dataDir: rt.dataDir,
+              isCuaKillSwitchTripped: () =>
+                Boolean(
+                  rt.cuaKillSwitchTrippedSessions?.has(eventSessionId) ||
+                    rt.cuaKillSwitchTrippedSessions?.has(sessionId)
+                ),
               sessionId: eventSessionId,
               runId: replica?.runId ?? entry.activePythonRunId,
               authorizedLocalPaths: replica?.paths ?? entry.activeAuthorizedPaths,
