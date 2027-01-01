@@ -24,7 +24,6 @@ import { effectiveHistory, historyText, scopedHistory } from "./ConversationHist
 import { runCoreAcpCompletion } from "./CoreAcpModel.js";
 import { DirectUsageCounter, recordDirectTurnUsage } from "./DirectUsageCounter.js";
 import { listEgressLedger } from "./EgressLedgerService.js";
-import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import {
   buildCliSpawnEnv,
   closeLiveSession,
@@ -623,7 +622,14 @@ export async function compactSessionHistory(
       scope.model === sess.modelId &&
       revision() === initial;
     const allProfiles = await rt.configStore.listApiProfiles();
-    const acpProviders = await detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true }).catch(() => []);
+    const needsAcpPrivacyLookup = Boolean(
+      rt.cachedPreferences.privacyProviderId && !isApiProviderId(rt.cachedPreferences.privacyProviderId)
+    );
+    const acpProviders = needsAcpPrivacyLookup
+      ? await import("./MainIpcCliAgents.js")
+          .then((m) => m.detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true }))
+          .catch(() => [])
+      : [];
     const hasLocalOnlyMaterial = Boolean(
       validToCompact.some((m) =>
         (m.blocks ?? []).some(

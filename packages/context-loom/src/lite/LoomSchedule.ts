@@ -76,24 +76,6 @@ export function nextAlarm(db: DatabaseSync) {
     when = Math.min(when, at);
     if (w.next_check_at != null && w.next_check_at >= when) break;
   }
-  // Also wake for `awaiting_other` follow-up deadlines (`checkAt`) and upcoming calendar events (30 min pre-meeting brief).
-  const now = Date.now();
-  const followUpRow = db
-    .prepare(
-      "SELECT MIN(CAST(json_extract(next_steps_json,'$.checkAt') AS INTEGER)) AS due FROM work_items WHERE progress_state IN ('open','acknowledged','in_progress') AND muted=0 AND work_kind='awaiting_other' AND json_extract(next_steps_json,'$.checkAt') IS NOT NULL"
-    )
-    .get() as { due?: number | null } | undefined;
-  if (typeof followUpRow?.due === "number" && Number.isFinite(followUpRow.due)) {
-    when = Math.min(when, Math.max(now, followUpRow.due));
-  }
-  const calRow = db
-    .prepare(
-      "SELECT MIN(occurred_at) AS next_start FROM originals o JOIN sources_cursor s USING(source_id) WHERE o.active=1 AND s.category='calendar' AND s.collection_state='active' AND o.occurred_at BETWEEN ? AND ?"
-    )
-    .get(now, now + 24 * 60 * minute) as { next_start?: number | null } | undefined;
-  if (typeof calRow?.next_start === "number" && Number.isFinite(calRow.next_start)) {
-    when = Math.min(when, Math.max(now, calRow.next_start - 30 * minute));
-  }
   return when;
 }
 
@@ -145,6 +127,33 @@ export function nextWake(db: DatabaseSync, digestTime?: string, localAlarmClock 
       when = Number(row.updated_at);
       break;
     }
+  }
+  const awaitingRow = db
+    .prepare(
+      "SELECT MIN(CAST(json_extract(next_steps_json,'$.checkAt') AS INTEGER)) AS due FROM work_items WHERE progress_state IN ('open','acknowledged','in_progress') AND muted=0 AND item_kind='awaiting_other' AND next_check_at IS NULL AND json_extract(next_steps_json,'$.checkAt') IS NOT NULL"
+    )
+    .get() as { due?: number | null } | undefined;
+  if (typeof awaitingRow?.due === "number" && Number.isFinite(awaitingRow.due)) {
+    when = Math.min(when, awaitingRow.due);
+  }
+  const now = Date.now();
+  const upcomingEvents = db
+    .prepare(
+      "SELECT o.original_id, o.domain, o.occurred_at FROM originals o JOIN sources_cursor s USING(source_id) WHERE o.active=1 AND s.category='calendar' AND s.collection_state='active' AND o.occurred_at > ? AND o.occurred_at <= ? ORDER BY o.occurred_at LIMIT 16"
+    )
+    .all(now, now + 24 * 60 * minute) as Array<{
+    original_id: string;
+    domain: LiteDomain;
+    occurred_at: number;
+  }>;
+  for (const ev of upcomingEvents) {
+    const dedupeKey = key("pre_meeting_brief", ev.domain, ev.original_id);
+    const alreadyBriefed = db
+      .prepare("SELECT 1 FROM work_cards WHERE dedupe_key=? AND domain=? AND turn_id IS NOT NULL LIMIT 1")
+      .get(dedupeKey, ev.domain);
+    if (alreadyBriefed) continue;
+    when = Math.min(when, Math.max(now, ev.occurred_at - 30 * minute));
+    break;
   }
   const review = nextVisibleFactReview(db);
   const buf = db

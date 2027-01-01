@@ -129,7 +129,9 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
   const currentProfile = isApiProviderId(task.providerId)
     ? (allProfiles.find((p) => p.id === extractApiProfileId(task.providerId) && p.enabled) ?? null)
     : null;
-  const acpProviders = await detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true }).catch(() => []);
+  const acpProviders = await import("./MainIpcCliAgents.js")
+    .then((m) => m.detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true }))
+    .catch(() => []);
   const privacy = await resolveChatTurnPrivacyDecision({
     rt,
     sessionId: run.id,

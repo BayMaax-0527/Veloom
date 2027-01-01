@@ -99,6 +99,22 @@ export function resolveExplicitSummaryApiTarget(
   return { providerId: sid, profile, modelId };
 }
 
+export function confirmedRecipientProfile(
+  rt: MainRuntime,
+  session: Recipient,
+  profile: ApiProviderProfile
+): boolean {
+  const model = session.modelId || profile.defaultModel || profile.models[0];
+  return Boolean(
+    model &&
+      profile.enabled &&
+      !profile.credentialsUnavailable &&
+      profile.baseUrl.trim() &&
+      session.providerId === "api:" + profile.id &&
+      recipients.get(rt)?.get(session.id) === binding(rt, session, profile)
+  );
+}
+
 export function resolveCompactionTarget(params: {
   rt: MainRuntime;
   session: Recipient;
@@ -110,6 +126,13 @@ export function resolveCompactionTarget(params: {
 }): ResolvedCompactionTarget | null {
   const { rt, session, profiles, acpProviders, transcript, hasLocalOnlyMaterial, allowedCli } = params;
   const prefs = rt.cachedPreferences;
+  const cli = !isApiProviderId(session.providerId);
+  const currentProfileId = cli ? null : extractApiProfileId(session.providerId);
+  const currentProfile = currentProfileId ? profiles.find((p) => p.id === currentProfileId) : undefined;
+  const currentSessionVerified = cli
+    ? Boolean(allowedCli() && session.modelId)
+    : Boolean(currentProfile && confirmedRecipientProfile(rt, session, currentProfile));
+
   const privacyEnabled = isPrivacyModeEnabled(prefs);
   const privacyEval = privacyEnabled
     ? evaluatePrivacySignals({
@@ -118,6 +141,11 @@ export function resolveCompactionTarget(params: {
         priorTurnPrivacyMarked: hasSessionPrivacyTainted(rt, session.id),
       })
     : { isPrivate: false };
+
+  // Never send compaction transcripts to any unverified/revoked session destination.
+  if (!currentSessionVerified) {
+    return null;
+  }
 
   if (privacyEnabled && privacyEval.isPrivate) {
     const privacy = resolveConfiguredPrivacyTarget({
@@ -157,8 +185,25 @@ export function resolveCompactionTarget(params: {
     }
   }
 
-  // User explicitly chose a dedicated Summary Model in Settings -> honor it for BOTH ACP & cross-model API sessions.
+  // Dedicated Summary Model in Settings:
+  // - For verified API sessions, honor a lighter summaryModelId on the SAME confirmed provider (never silently divert to an alternate unconfirmed provider).
+  // - For verified ACP sessions, honor an explicit configured API summary provider if set.
   if (prefs.summaryProviderId) {
+    if (!cli) {
+      if (prefs.summaryProviderId !== session.providerId || !currentProfile) return null;
+      const summaryModelId =
+        prefs.summaryModelId || session.modelId || currentProfile.defaultModel || currentProfile.models[0];
+      if (!summaryModelId) return null;
+      const isLocal = isLocalOnlyModelEndpoint(currentProfile.baseUrl);
+      return {
+        kind: "api",
+        providerId: session.providerId,
+        profile: currentProfile,
+        modelId: summaryModelId,
+        explicitConfigured: true,
+        maskPii: Boolean(privacyEnabled && privacyEval.isPrivate && !isLocal),
+      };
+    }
     const explicit = resolveExplicitSummaryApiTarget(rt, profiles);
     if (!explicit) return null;
     const isLocal = isLocalOnlyModelEndpoint(explicit.profile.baseUrl);
@@ -173,7 +218,6 @@ export function resolveCompactionTarget(params: {
   }
 
   // Default "Follow Chat Model": keep strict same-recipient verification.
-  const cli = !isApiProviderId(session.providerId);
   if (cli) {
     if (!allowedCli() || !session.modelId) return null;
     return {
@@ -184,15 +228,13 @@ export function resolveCompactionTarget(params: {
       maskPii: Boolean(privacyEnabled && privacyEval.isPrivate),
     };
   }
-  const profileId = extractApiProfileId(session.providerId);
-  const profile = profiles.find((p) => p.id === profileId);
-  const modelId = profile ? confirmedSummaryModel(rt, session, profile) : null;
-  if (!profile || !modelId) return null;
-  const isLocal = isLocalOnlyModelEndpoint(profile.baseUrl);
+  const modelId = currentProfile ? confirmedSummaryModel(rt, session, currentProfile) : null;
+  if (!currentProfile || !modelId) return null;
+  const isLocal = isLocalOnlyModelEndpoint(currentProfile.baseUrl);
   return {
     kind: "api",
     providerId: session.providerId,
-    profile,
+    profile: currentProfile,
     modelId,
     explicitConfigured: false,
     maskPii: Boolean(privacyEnabled && privacyEval.isPrivate && !isLocal),

@@ -596,27 +596,39 @@ export function buildPreMeetingSurfaceSpec(
     const id = `ref_${refChildren.length + 1}`;
     const prefix = c.factKind === "constraint" ? "硬红线" : "沟通偏好";
     const scope = c.scopeTarget && c.scopeTarget !== "*" ? ` · ${clampLabel(c.scopeTarget, 48, "")}` : "";
-    elements[id] = {
-      type: "LoomiMemory",
-      props: {
-        title: clampLabel(`${prefix}${scope}`, 150, prefix),
-        body: clampText(c.text, 800),
-        source: c.ownerCorrection ? "本人设定" : "脉络记忆",
-        verified: Boolean(c.ownerCorrection),
-      },
-    };
+    if (c.ownerCorrection) {
+      elements[id] = {
+        type: "Callout",
+        props: {
+          title: clampLabel(`本人设定 · ${prefix}${scope}`, 150, prefix),
+          body: clampText(c.text, 800),
+          tone: c.factKind === "constraint" ? "warn" : "accent",
+        },
+      };
+    } else {
+      elements[id] = {
+        type: "LoomiMemory",
+        props: {
+          title: clampLabel(`${prefix}${scope}`, 150, prefix),
+          body: clampText(c.text, 800),
+          source: "脉络记忆",
+        },
+      };
+    }
     refChildren.push(id);
   }
   for (const o of brief.recentOriginals.slice(0, 4)) {
     const id = `ref_${refChildren.length + 1}`;
     const src = [o.sourceCategory, o.locator].filter(Boolean).join(" · ");
+    const bodyText = [o.text || o.locator || "已关联近期沟通原件。", src ? `来源：${src}` : ""]
+      .filter(Boolean)
+      .join("\n");
     elements[id] = {
-      type: "LoomiMemory",
+      type: "Callout",
       props: {
         title: clampLabel(o.title || "关联原件", 150, "关联原件"),
-        body: clampText(o.text || o.locator || "已关联近期沟通原件。", 800),
-        ...(src ? { source: clampLabel(src, 150, "原件") } : {}),
-        verified: true,
+        body: clampText(bodyText, 800),
+        tone: "neutral",
       },
     };
     refChildren.push(id);

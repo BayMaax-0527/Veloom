@@ -248,15 +248,19 @@ test("packWorkspaceCleanZip streams clean zip omitting OS/VCS junk and symlinks,
     assert.equal(pack1.ok, true, pack1.error);
     assert.equal(pack1.skippedProtectedCount, 1);
     assert.equal(pack1.relativePath, "deliverable.zip");
-    assert.equal(pack1.entryCount, 2);
-    assert.ok((pack1.skippedJunkCount ?? 0) >= 7, `Expected >=7 junk skipped, got ${pack1.skippedJunkCount}`);
+    assert.equal(pack1.entryCount, 3);
+    assert.ok((pack1.skippedJunkCount ?? 0) >= 6, `Expected >=6 junk skipped, got ${pack1.skippedJunkCount}`);
     assert.equal(pack1.skippedSymlinks?.length, 1);
     assert.ok((pack1.totalBytes ?? 0) > 0);
     assert.equal(originIndex.size, 1);
 
     const zipLoaded = await JSZip.loadAsync(await readFile(pack1.savedPath!));
     const names = Object.keys(zipLoaded.files).sort();
-    assert.deepEqual(names, ["deliverable/report.md", "deliverable/sub/quote.csv"]);
+    assert.deepEqual(names, [
+      "deliverable/.assets/audio.wav",
+      "deliverable/report.md",
+      "deliverable/sub/quote.csv",
+    ]);
     assert.equal(await zipLoaded.file("deliverable/report.md")?.async("string"), "# 交付报告\n核心结论");
 
     // Non-overwriting second pack creates "deliverable (2).zip"

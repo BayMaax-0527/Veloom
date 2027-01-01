@@ -653,11 +653,21 @@ export async function importSkillFromDirOp(
   await mkdir(skillsRoot, { recursive: true });
   let folderName =
     sanitizedBase && sanitizedBase !== "." && sanitizedBase !== ".." ? sanitizedBase : `skill-${Date.now()}`;
-  // Never blindly trash/overwrite an existing personal skill or /replicate parameter table on name collision.
-  if (
-    await stat(join(skillsRoot, folderName))
+  // Never blindly trash/overwrite a managed personal /replicate parameter table (REFERENCE.md / shards/) on name collision.
+  const existingDir = join(skillsRoot, folderName);
+  const existingIsProtectedPersonalSkill =
+    !sanitizedBase ||
+    (await stat(join(existingDir, "REFERENCE.md"))
       .then(() => true)
-      .catch(() => false)
+      .catch(() => false)) ||
+    (await stat(join(existingDir, "shards"))
+      .then((s) => s.isDirectory())
+      .catch(() => false));
+  if (
+    existingIsProtectedPersonalSkill &&
+    (await stat(existingDir)
+      .then(() => true)
+      .catch(() => false))
   ) {
     let suffix = 2;
     const baseName = folderName;

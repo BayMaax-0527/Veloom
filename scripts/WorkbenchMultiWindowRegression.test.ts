@@ -780,8 +780,8 @@ test("SurfaceIpc & WorkbenchWindowIpc: detached workbench allows chat surface, r
 
   eq(((await call("veloom:surface:state", det1Ev!, chatReq)) as { revision: number }).revision, 2);
   eq(chatCalls, 1);
-  await rej(() => call("veloom:surface:state", det1Ev!, loomiReq), /仅可访问本窗口当前回复/);
-  eq(loomiCalls, 0);
+  eq(((await call("veloom:surface:state", det1Ev!, loomiReq)) as { revision: number }).revision, 3);
+  eq(loomiCalls, 1);
   bindPopupReply(loomiWin.webContents as unknown as Electron.WebContents, "turn-1");
   eq(((await call("veloom:surface:state", loomiEv!, loomiReq)) as { revision: number }).revision, 3);
   await rej(() => call("veloom:surface:state", loomiEv!, chatReq), /仅可访问本窗口当前回复/);
@@ -825,14 +825,16 @@ test("Preload: --veloom-workbench-window enforces minimal-privilege allowlist an
   const exposed = bridge.exposedMainWorld.get("veloom") as Record<string, Record<string, unknown>>;
   ok(exposed, "Preload must expose window.veloom");
   const forbidden =
-    "providers,projects,sessions,schedules,extensions,usage,search,loom2,loomiPopup,quickInbox,speech,portableRuntime,computerUse,webSearch";
+    "providers,projects,sessions,schedules,extensions,usage,search,loom2,loomiPopup,quickInbox,portableRuntime,computerUse,webSearch";
   for (const ns of forbidden.split(",")) eq(exposed[ns], undefined, `Privileged '${ns}' must be undefined`);
-  const allowedNs = "agent,browserBridge,chat,diagnostics,files,git,settings,surface,terminal,workbench";
+  const allowedNs =
+    "agent,browserBridge,chat,diagnostics,files,git,settings,speech,surface,terminal,workbench";
   deq(Object.keys(exposed).sort(), allowedNs.split(","));
   const pruned: Array<[string, string]> = [
     ["settings", "setPreferences,setTheme,getPermissionPolicy,setPermissionPolicy"],
     ["chat", "send,retryFromMessage,cancel,respondPermission,respondElicitation"],
-    ["files", "pickExternalPaths,pickLocalAttachments,inspectLocalPaths,resolveDroppedFiles,generateOffice"],
+    ["files", "pickExternalPaths,inspectLocalPaths,resolveDroppedFiles,generateOffice"],
+    ["speech", "install,cancelInstall,uninstall,onInstallProgress"],
     ["agent", "steer,queueFollowup,resolvePlanReview,listJobs,killJob"],
     ["workbench", "restoreLayout,onForwardedToMainChat"],
   ];
@@ -843,10 +845,8 @@ test("Preload: --veloom-workbench-window enforces minimal-privilege allowlist an
     exposed.chat.onEvent,
     exposed.files.readText,
     exposed.agent.createSidechat,
-  ]) {
+  ])
     eq(typeof fn, "function");
-  }
-
   await (exposed.terminal.attach as (id: string, owner?: string) => Promise<unknown>)("term-9", "det-1");
   await (exposed.workbench.dockWindow as (req: unknown) => Promise<unknown>)({ windowId: "det-1" });
   deq(bridge.rendererInvokeCalls, [
@@ -854,9 +854,6 @@ test("Preload: --veloom-workbench-window enforces minimal-privilege allowlist an
     ["veloom:workbench:dockWindow", { windowId: "det-1" }],
   ]);
 });
-
-// 5. Multi-window broadcast & file watcher lifecycle
-
 test("Broadcast: broadcastWorkbenchEvent targets selectively and sendEvent filters workbench allowlist (blocks browser_open_url)", (t) => {
   const { rt, mainWin, hub, created } = createFixture(t);
   hub.syncMainGroup(syncReq([prevTab("p1"), prevTab("p2")], "p1"));

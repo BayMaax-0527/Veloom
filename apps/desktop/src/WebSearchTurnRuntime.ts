@@ -12,7 +12,6 @@ import type {
 } from "@veloom/shared/Types.js";
 import { createDefaultWebSearchStoredConfig } from "@veloom/shared/WebSearchTypes.js";
 import type { MainRuntime } from "./MainRuntime.js";
-import { resolveSystemProxyActive } from "./MainRuntimeSystem.js";
 import { inspectChatQuoteSources } from "./SelectionQuoteHost.js";
 import {
   buildAccountFingerprint,
@@ -200,7 +199,9 @@ export async function resolveRuntimeWebSearchStatus(params: {
   const sessionGrant = params.rt.webSearchGrants?.getValidGrant(scope) ?? null;
   const proxyActive =
     Boolean(process.env.HTTPS_PROXY || process.env.HTTP_PROXY || process.env.ALL_PROXY) ||
-    (await resolveSystemProxyActive("https://www.google.com").catch(() => false));
+    (await import("./MainRuntimeSystem.js")
+      .then((m) => m.resolveSystemProxyActive("https://www.google.com"))
+      .catch(() => false));
   return buildWebSearchStatusSnapshot({
     providerId: params.providerId,
     modelId: effectiveModel,
@@ -276,7 +277,9 @@ export async function prepareTurnWebSearch(params: {
   ]);
   const proxyActive =
     Boolean(process.env.HTTPS_PROXY || process.env.HTTP_PROXY || process.env.ALL_PROXY) ||
-    (await resolveSystemProxyActive("https://www.google.com").catch(() => false));
+    (await import("./MainRuntimeSystem.js")
+      .then((m) => m.resolveSystemProxyActive("https://www.google.com"))
+      .catch(() => false));
   const plan = resolveWebSearchTurnPlan({
     providerId: params.providerId,
     modelId: effectiveModel,
@@ -286,9 +289,7 @@ export async function prepareTurnWebSearch(params: {
     foregroundPolicy: params.foreground
       ? params.access?.noNetwork || params.request?.enabled === false
         ? "deny"
-        : params.request?.enabled === true
-          ? undefined
-          : "review"
+        : "review"
       : undefined,
     request: params.request,
     sessionGrant,

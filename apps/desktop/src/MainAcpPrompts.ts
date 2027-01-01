@@ -228,11 +228,10 @@ export async function handleAcpPermissionRequest(
   }
 
   // Only allow officeGuard delegation AFTER Plan Mode, branch scope, and Redline hard-deny checks,
-  // and ONLY for verified `veloom-workspace` MCP approvals (never untrusted inline rawInput on edit/execute).
-  if (
-    mcpApproval?.server === "veloom-workspace" &&
-    (params._meta?.is_mcp_tool_approval === true || providerId !== "codex")
-  ) {
+  // and reject any call carrying native shell commands or file locations (blocking spoofed execute/edit).
+  const hasNativeShellOrLocations =
+    Boolean(extractShellCommandText(params.toolCall.rawInput, undefined).trim()) || locations.length > 0;
+  if (!hasNativeShellOrLocations) {
     const delegated = officeGuard.permission(params);
     if (delegated?.outcome.outcome === "selected") return delegated;
   }

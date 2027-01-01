@@ -11,7 +11,6 @@ import { isLocalOnlyModelEndpoint } from "./LoomiSessionPool.js";
 import { type Project, turnProject } from "./LoomiFiles.js";
 import type { ChatInput } from "./LoomiRuns.js";
 import type { MainRuntime } from "./MainRuntime.js";
-import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import {
   collectAttachmentTexts,
   collectMatchedProtectedPaths,
@@ -98,7 +97,9 @@ export async function resolveLoomiTurnPrivacyRoute<TModel extends LoomiTurnModel
   const { rt, store, r, input, explicitProject, isLocalOnlyProject, model, extraTexts } = params;
   const { ctx } = input;
   const allProfiles = await rt.configStore.listApiProfiles();
-  const acpProviders = await detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true }).catch(() => []);
+  const acpProviders = await import("./MainIpcCliAgents.js")
+    .then((m) => m.detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true }))
+    .catch(() => []);
   const privacyModeEnabled = isPrivacyModeEnabled(rt.cachedPreferences);
   const initialAttachments = r.attachments ?? [];
   const initialProtectedPatterns =

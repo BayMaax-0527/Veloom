@@ -12,7 +12,6 @@ import {
 import { findRedactions } from "@veloom/shared/LoomRedaction.js";
 import type { WebSearchProviderId, WebSearchStoredConfig } from "@veloom/shared/WebSearchTypes.js";
 import type { ReadSession } from "./CoreAccess.js";
-import { resolveSystemProxyActive } from "./MainRuntimeSystem.js";
 import { listHostWebSearchDescriptors } from "./WebSearchPolicy.js";
 import { fetchPublicWebPage, hasProxyEnvVars, type LookupAddressesFn } from "./WorkspaceToolsExtra.js";
 import {
@@ -300,7 +299,10 @@ export function createPublicResearch(
 
       const proxyActive =
         options?.proxyActive ??
-        (hasProxyEnvVars() || (await resolveSystemProxyActive("https://www.google.com").catch(() => false)));
+        (hasProxyEnvVars() ||
+          (await import("./MainRuntimeSystem.js")
+            .then((m) => m.resolveSystemProxyActive("https://www.google.com"))
+            .catch(() => false)));
       if (!storedConfig) return makePageReader([], true);
       const config = storedConfig;
       const ready = listHostWebSearchDescriptors(config, proxyActive).filter(

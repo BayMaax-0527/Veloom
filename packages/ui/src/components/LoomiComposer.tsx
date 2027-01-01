@@ -494,28 +494,13 @@ export function LoomiComposer({
           : prepared;
         if (!model.accessUnchanged()) throw new Error(t("ah.send.targetChanged"));
         const replay = replaySelection(text, draft.replay, compatibleSkills);
-        const normProjPrefix = project?.path
-          ? `${project.path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()}/`
-          : "";
-        const referencesActiveProject = Boolean(
-          project &&
-            (Boolean(agent.product) ||
-              sendAttachments.some(
-                (a) =>
-                  a.kind === "file" &&
-                  Boolean(a.path) &&
-                  a.path!.replace(/\\/g, "/").toLowerCase().startsWith(normProjPrefix)
-              ) ||
-              items.length > 0 ||
-              /(?:^|\s)@[^\s@]+/.test(text))
-        );
         const ok = await agent.run({
           ...(replay ? { selectedSkillId: replay.selectedSkillId } : {}),
           op: "chat",
           requestId: crypto.randomUUID(),
           text,
           ...(sendAttachments.length ? { attachments: sendAttachments } : {}),
-          ...(project && referencesActiveProject ? { projectId: project.id } : {}),
+          ...(project ? { projectId: project.id } : {}),
           ...(agent.product ? { productId: agent.product.id, productRevision: agent.product.revision } : {}),
           ...model.choice,
           ...model.permission,

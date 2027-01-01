@@ -201,7 +201,12 @@ export function getNativePermissionKey(
   if (!title && !name && locations.length === 0 && !hasRawInput) {
     return null;
   }
-  if ((kind === "execute" || kind === "other") && !hasRawInput && locations.length === 0) {
+  if (
+    (kind === "execute" || kind === "other") &&
+    !hasRawInput &&
+    locations.length === 0 &&
+    (!title || /^(?:execute|other|command|shell|bash|tool|run)$/i.test(title.trim()))
+  ) {
     return null;
   }
   if (["read", "edit", "move", "delete"].includes(kind)) {

@@ -89,50 +89,52 @@ export async function connectWorkspaceMcpServers(params: ConnectWorkspaceMcpPara
   };
 
   const noNetwork = Boolean(access?.noNetwork || params.webSearch?.localOnly);
-  const skipExternalMcp = Boolean(noNetwork || access?.readOnly || access?.noExtensions);
+  const skipAllMcp = Boolean(access?.readOnly || access?.noExtensions || task?.retiredReason);
+  const skipExternalMcp = Boolean(noNetwork || skipAllMcp);
   const skipMcp = skipExternalMcp;
   const isOfflineLocalChartsServer = (s: McpServerConfig) =>
     s.id === "plugin:veloom.tool.charts:charts" || s.id.endsWith(":charts");
   const allowExternalInTask = !task || (!task.dingtalk && task.permissions.externalMcp);
-  try {
-    const resultSet = await params.listMcpServers();
-    const rawConfigs = Array.isArray(resultSet) ? resultSet : resultSet.servers;
-    allConfiguredMcpServers = rawConfigs;
-    const configs = rawConfigs.filter((s) => {
-      if (isOfflineLocalChartsServer(s)) return true;
-      if (skipExternalMcp || !allowExternalInTask) return false;
-      return (
-        allowSearchMcpServer(s) && (!access?.noDesktop || s.id !== "plugin:veloom.tool.computer-use:cua")
-      );
-    });
-    if (configs.length > 0) {
-      managedComputerUse =
-        !skipExternalMcp && allowExternalInTask && !Array.isArray(resultSet) && resultSet.managedComputerUse;
-      connectorSignal?.throwIfAborted();
-      const mcpConnectStartedAt = Date.now();
-      const result = await mcpBridge.connectServers(
-        bindChartWorkspace(configs, workspace),
-        10_000,
-        connectorSignal
-      );
-      params.onMcpConnectDuration?.(Date.now() - mcpConnectStartedAt);
-      connectorSignal?.throwIfAborted();
-      mcpTools = result.tools.filter((tool) => {
-        if (!initialWebSearchPlan) return true;
-        if (!isSearchMcpToolDeclaration(tool)) return true;
-        const route = mcpBridge.describeTool(tool.name);
-        return Boolean(
-          initialWebSearchPlan.allowed &&
-            route &&
-            initialWebSearchPlan.allowedSearchMcpServerIds.has(route.serverId)
+  if (!skipAllMcp && allowExternalInTask) {
+    try {
+      const resultSet = await params.listMcpServers();
+      const rawConfigs = Array.isArray(resultSet) ? resultSet : resultSet.servers;
+      allConfiguredMcpServers = rawConfigs;
+      const configs = rawConfigs.filter((s) => {
+        if (isOfflineLocalChartsServer(s)) return true;
+        if (skipExternalMcp) return false;
+        return (
+          allowSearchMcpServer(s) && (!access?.noDesktop || s.id !== "plugin:veloom.tool.computer-use:cua")
         );
       });
-      mcpWarnings = result.warnings;
+      if (configs.length > 0) {
+        managedComputerUse = !skipExternalMcp && !Array.isArray(resultSet) && resultSet.managedComputerUse;
+        connectorSignal?.throwIfAborted();
+        const mcpConnectStartedAt = Date.now();
+        const result = await mcpBridge.connectServers(
+          bindChartWorkspace(configs, workspace),
+          10_000,
+          connectorSignal
+        );
+        params.onMcpConnectDuration?.(Date.now() - mcpConnectStartedAt);
+        connectorSignal?.throwIfAborted();
+        mcpTools = result.tools.filter((tool) => {
+          if (!initialWebSearchPlan) return true;
+          if (!isSearchMcpToolDeclaration(tool)) return true;
+          const route = mcpBridge.describeTool(tool.name);
+          return Boolean(
+            initialWebSearchPlan.allowed &&
+              route &&
+              initialWebSearchPlan.allowedSearchMcpServerIds.has(route.serverId)
+          );
+        });
+        mcpWarnings = result.warnings;
+      }
+    } catch (error) {
+      await mcpBridge.dispose();
+      if (connectorSignal?.aborted) throw error;
+      mcpWarnings = [`加载外部 MCP 失败：${error instanceof Error ? error.message : String(error)}`];
     }
-  } catch (error) {
-    await mcpBridge.dispose();
-    if (connectorSignal?.aborted) throw error;
-    mcpWarnings = [`加载外部 MCP 失败：${error instanceof Error ? error.message : String(error)}`];
   }
 
   const mcpSessionId = params.sessionKey ?? "default";

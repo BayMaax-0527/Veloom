@@ -223,7 +223,14 @@ export function evaluateVeloomHardDeny(input: VeloomHardDenyInput): VeloomHardDe
         };
       }
     }
-    for (const candidate of extractCommandPathCandidates(input.rawInputText)) {
+    const rawCandidates = new Set<string>(extractCommandPathCandidates(input.rawInputText));
+    for (const part of rawScan.split(/[\s"'`,;{}[\]()<>]+/)) {
+      if (!part) continue;
+      if (part.includes("/") || part.includes("\\") || part.startsWith(".") || part.startsWith("file://")) {
+        rawCandidates.add(part);
+      }
+    }
+    for (const candidate of rawCandidates) {
       const normalizedCand = candidate.startsWith("file://")
         ? decodeURIComponent(candidate.replace(/^file:\/\//i, ""))
         : candidate;

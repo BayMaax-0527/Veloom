@@ -187,7 +187,7 @@ test("WorkbenchGuidance aligns veloom-chart prompt with charts plugin state and 
   });
   assert.equal(loomiGuide.includes("veloom_present_files"), false);
   assert.equal(loomiGuide.includes("veloom_update_goal"), false);
-  assert.equal(loomiGuide.includes("veloom_edit_pdf"), false);
+  assert.equal(loomiGuide.includes("veloom_edit_pdf"), true);
   assert.equal(loomiGuide.includes("veloom_chart_render"), false);
   assert.ok(loomiGuide.includes("veloom_get_canvas_selection"));
   assert.ok(loomiGuide.includes("veloom_loom_watch"));

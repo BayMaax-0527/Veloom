@@ -28,7 +28,6 @@ import type { MessageInput } from "./Database.js";
 import { type RetryTurn, runDirectTurnBranch } from "./DirectTurnExecution.js";
 import { buildUserSteerMarkerBlocks } from "./DirectTurnSteer.js";
 import { assertMindMapBranches } from "./DocumentPromptCompiler.js";
-import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import {
   assertInsideProject,
   clearTurnPermissions,
@@ -422,9 +421,9 @@ async function executeReservedChatTurn(
     blockAccumulator.apply(event);
     sendEvent(rt, event);
   };
-  const detectedAcpProviders = await detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true }).catch(
-    () => []
-  );
+  const detectedAcpProviders = await import("./MainIpcCliAgents.js")
+    .then((m) => m.detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true }))
+    .catch(() => []);
   const privacyDecision = await resolveChatTurnPrivacyDecision({
     rt,
     sessionId,

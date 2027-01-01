@@ -411,6 +411,7 @@ export async function resolveCanvasDraft(
       const siblings = drafts.filter(
         (d) =>
           d.draftId !== target.draftId &&
+          !rt.resolvingDrafts.has(d.draftId) &&
           d.status === "pending" &&
           d.filePath &&
           canonicalPathsEqualSync(resolve(d.filePath), file) &&

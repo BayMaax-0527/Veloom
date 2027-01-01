@@ -35,6 +35,7 @@ export function createInteractiveMcpTurnResolver(
       !entry.connectorTurn ||
       !entry.inTurn ||
       rt.liveSessions.get(sessionId) !== entry ||
+      isPlanModeBlocked(id) ||
       Array.from(entry.activeDocumentScopes?.values() ?? []).some((scope) => scope.allowedNodeIds)
     )
       return;
@@ -42,18 +43,13 @@ export function createInteractiveMcpTurnResolver(
     return {
       signal,
       authorize: async (request: ToolPermission, callSignal?: AbortSignal) => {
-        const inPlan = isPlanModeBlocked(id);
-        const planReadSafe =
-          request.isReadOnly === true &&
-          (request.kind === "read" || request.kind === "search") &&
-          !request.cua;
-        if (inPlan && !planReadSafe) return false;
+        if (isPlanModeBlocked(id)) return false;
         await entry.foregroundHooks?.verify();
-        if (isPlanModeBlocked(id) && !planReadSafe) return false;
+        if (isPlanModeBlocked(id)) return false;
         const approvalCacheKey = id.startsWith("loomi:") ? id : sessionId;
         if (!(await requestDirectPermission(rt, id, request, callSignal, approvalCacheKey))) return false;
         await entry.foregroundHooks?.verify();
-        if (isPlanModeBlocked(id) && !planReadSafe) return false;
+        if (isPlanModeBlocked(id)) return false;
         return entry.inTurn && rt.activeTurns.get(id) === turn && rt.liveSessions.get(sessionId) === entry;
       },
     };

@@ -549,34 +549,7 @@ export async function applyStagedOfficeDraft(params: {
   const written = await withPathWriteLock(targetPath, async () => {
     const expected = meta.baseRevision || draft.baseRevision;
     if (params.saveAsCopy) {
-      let bytes: Buffer | null = null;
-      const currentRev = await computeFileSha256(targetPath).catch(() => null);
-      if (currentRev && currentRev !== expected && meta.tool && Array.isArray(meta.ops) && meta.ops.length) {
-        // Re-apply staged ops onto the latest target file so "Save as copy" preserves prior accepted drafts.
-        const replayTmp = join(
-          draftsDir,
-          "office",
-          `copy-${randomUUID()}.${extname(targetPath).toLowerCase().replace(/^\./, "") || meta.format}`
-        );
-        try {
-          await mkdir(dirname(replayTmp), { recursive: true });
-          await copyFile(targetPath, replayTmp);
-          const replayed =
-            meta.tool === "veloom_edit_xlsx"
-              ? await editXlsxInPlace(replayTmp, meta.ops as XlsxEditOp[])
-              : meta.tool === "veloom_edit_docx"
-                ? await editDocxInPlace(replayTmp, meta.ops as DocxEditOp[])
-                : await editPptxInPlace(replayTmp, meta.ops as PptxEditOp[]);
-          if (replayed.written && (replayed.appliedOps ?? 0) > 0) {
-            bytes = await readFile(replayTmp);
-          }
-        } catch {
-          // Fall back to originally staged bytes if replay conflicts on latest file.
-        } finally {
-          await moveToSystemTrash(replayTmp).catch(() => {});
-        }
-      }
-      if (!bytes) bytes = await readFile(stagedPath);
+      const bytes = await readFile(stagedPath);
       const ext = extname(targetPath);
       const destination = join(dirname(targetPath), `${basename(targetPath, ext)}-edited${ext}`);
       const copyPath = await createUniqueProjectFile(
