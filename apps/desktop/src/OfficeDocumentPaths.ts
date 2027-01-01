@@ -80,12 +80,18 @@ export const OFFICE_DOCUMENT_TOOL_DEFINITIONS: readonly ApiToolDefinition[] = [
           description: "Relative project path or authorized absolute file path",
         },
         pages: {
-          anyOf: [{ type: "array", items: { type: "number" } }, { type: "string" }],
-          description: "Optional 1-based page numbers (e.g. [1, 2, 3] or '1-4')",
+          anyOf: [{ type: "array", items: { type: "number" } }, { type: "string" }, { type: "number" }],
+          description: "Optional 1-based page numbers (e.g. [1, 2, 3], '1-4', or 1)",
         },
-        sheet: { type: "string", description: "Worksheet name or 1-based number" },
+        sheet: {
+          anyOf: [{ type: "string" }, { type: "number" }],
+          description: "Worksheet name or 1-based number",
+        },
         range: { type: "string", description: "Excel A1 range, optionally qualified with the sheet name" },
-        chart: { type: "string", description: "Excel chart name, title or 1-based number" },
+        chart: {
+          anyOf: [{ type: "string" }, { type: "number" }],
+          description: "Excel chart name, title or 1-based number",
+        },
         dpi: {
           type: "number",
           description: "Rasterization DPI (72..220, default 144)",

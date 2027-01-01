@@ -587,6 +587,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       }
       const toolBase = {
         projectRoot,
+        dataDir: input.dataDir,
         authorizedLocalPaths: input.capabilities?.pythonInputPaths ?? input.authorizedLocalPaths,
         readOnlyMountDirs: input.readOnlyMountDirs,
         permissionPolicy: input.permissionPolicy,

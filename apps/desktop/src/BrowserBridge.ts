@@ -34,6 +34,7 @@ import {
 import { routeManagedBrowserDownload } from "./BrowserDownloadGuard.js";
 
 export interface BrowserBridgeHost {
+  dataDir?: string | null;
   openBrowserTab: (url: string, meta?: { sessionId?: string; projectRoot?: string }) => void;
   emitState: (state: BrowserBridgeControlState) => void;
   onDownloadSaved?: (absPath: string, relativePath: string) => void;
@@ -356,9 +357,10 @@ export class BrowserBridge {
       record.snapshotUrl = "";
     });
     const guardGuestNavigation = (
-      event: { preventDefault: () => void },
+      event: { preventDefault: () => void; isMainFrame?: boolean },
       targetUrl: string,
-      isRedirect: boolean
+      isRedirect: boolean,
+      isMainFrame?: boolean
     ) => {
       if (!targetUrl || targetUrl === "about:blank") return;
       if (this.consumePreApprovedNavUrl(guest, targetUrl)) return;
@@ -367,12 +369,17 @@ export class BrowserBridge {
         event.preventDefault();
         return;
       }
+      const effectiveMainFrame = typeof isMainFrame === "boolean" ? isMainFrame : event?.isMainFrame;
+      if (effectiveMainFrame === false) return;
       const ownerSessionId = this.getOwnerSessionIdForGuest(id);
-      if (!ownerSessionId && !isRedirect) return;
+      if (!ownerSessionId) return;
       const scope = classifyBrowserHostScope(targetUrl);
       const isIpHost = /^[0-9.]+$/.test(scope.host) || scope.host.includes(":");
       if (scope.scope === "public" && !isIpHost) {
-        event.preventDefault();
+        const interceptWithReload = Boolean(this.host.lookupImpl) && !isRedirect;
+        if (interceptWithReload) {
+          event.preventDefault();
+        }
         void this.inspectNavigationTarget(targetUrl)
           .then((target) => {
             if (guest.isDestroyed()) return;
@@ -387,10 +394,15 @@ export class BrowserBridge {
                 id,
                 `安全拦截：导航/重定向域名「${target.host}」解析至未授权的本机/内网或元数据地址${target.resolvedIp ? `（${target.resolvedIp}）` : ""}。`
               );
+              if (!interceptWithReload) {
+                guest.stop?.();
+              }
               return;
             }
-            this.grantPreApprovedNavUrl(guest, target.safeUrl);
-            void guest.loadURL?.(target.safeUrl)?.catch?.(() => {});
+            if (interceptWithReload) {
+              this.grantPreApprovedNavUrl(guest, target.safeUrl);
+              void guest.loadURL?.(target.safeUrl)?.catch?.(() => {});
+            }
           })
           .catch((err) => {
             if (guest.isDestroyed()) return;
@@ -398,11 +410,26 @@ export class BrowserBridge {
               id,
               err instanceof Error ? err.message : `安全拦截：无法核验跳转域名（${scope.host}）。`
             );
+            if (!interceptWithReload) {
+              guest.stop?.();
+            }
           });
       }
     };
-    guest.on("will-navigate", (event, targetUrl) => guardGuestNavigation(event, targetUrl, false));
-    guest.on("will-redirect", (event, targetUrl) => guardGuestNavigation(event, targetUrl, true));
+    guest.on(
+      "will-navigate",
+      (event: { preventDefault: () => void; isMainFrame?: boolean }, targetUrl: string) =>
+        guardGuestNavigation(event, targetUrl, false)
+    );
+    guest.on(
+      "will-redirect",
+      (
+        event: { preventDefault: () => void; isMainFrame?: boolean },
+        targetUrl: string,
+        _isInPlace?: boolean,
+        isMainFrame?: boolean
+      ) => guardGuestNavigation(event, targetUrl, true, isMainFrame)
+    );
 
     const onPhysicalInput = (inputType?: string) => {
       if (record.dispatchingCdpInput) return;
@@ -468,6 +495,7 @@ export class BrowserBridge {
 
     return routeManagedBrowserDownload({
       projectRoot,
+      dataDir: this.host.dataDir,
       item,
       reservedPaths: this.reservedDownloadPaths,
       onSaved: (absPath, relativePath) => {

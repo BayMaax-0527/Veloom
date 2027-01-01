@@ -694,13 +694,17 @@ export function classifyHighRiskBrowserAction(input: {
   url: string;
   elementRole?: string;
   elementName?: string;
+  elementNameCandidates?: readonly string[];
   inputType?: string;
   intent?: string;
 }): BrowserRiskClassification {
   const inputType = (input.inputType ?? "").toLowerCase().trim();
-  const combined = [input.elementName ?? "", input.intent ?? "", input.elementRole ?? ""]
-    .join(" ")
-    .toLowerCase();
+  const nameCandidates = Array.from(
+    new Set(
+      [input.elementName ?? "", ...(input.elementNameCandidates ?? [])].map((s) => s.trim()).filter(Boolean)
+    )
+  );
+  const combined = [...nameCandidates, input.intent ?? "", input.elementRole ?? ""].join(" ").toLowerCase();
   const urlLower = (input.url ?? "").toLowerCase();
 
   if (
@@ -745,7 +749,10 @@ export function classifyHighRiskBrowserAction(input: {
   }
   if (
     includesAnyTerm(combined, PUBLISH_TERMS) ||
-    (input.action === "click" && matchesStandaloneClickPublish(input.elementName ?? "", input.intent ?? ""))
+    (input.action === "click" &&
+      (nameCandidates.length > 0 ? nameCandidates : [""]).some((n) =>
+        matchesStandaloneClickPublish(n, input.intent ?? "")
+      ))
   ) {
     return {
       highRisk: true,
@@ -873,7 +880,8 @@ export function buildInboxDownloadTarget(
 export function resolveSafeManagedInboxDownload(
   projectRoot: string,
   rawFileName: string,
-  reservedDownloadPaths: ReadonlySet<string>
+  reservedDownloadPaths: ReadonlySet<string>,
+  dataDir?: string | null
 ): { absPath: string; relativePath: string; fileName: string } | null {
   try {
     const realRoot = realpathSync(projectRoot);
@@ -893,7 +901,7 @@ export function resolveSafeManagedInboxDownload(
     if (postStat.isSymbolicLink() || !postStat.isDirectory()) return null;
     const realInbox = realpathSync(inboxDir);
     if (!isContainedPath(realInbox, realRoot)) return null;
-    if (isBlockedSensitiveHostPath({ realTargetPath: realInbox }).blocked) return null;
+    if (isBlockedSensitiveHostPath({ realTargetPath: realInbox, dataDir }).blocked) return null;
 
     const diskNames = new Set(readdirSync(realInbox).map((name) => name.toLowerCase()));
     const fold = (p: string) =>
@@ -912,7 +920,7 @@ export function resolveSafeManagedInboxDownload(
     if (!isContainedPath(realCandidate, realInbox) || !isContainedPath(realCandidate, realRoot)) {
       return null;
     }
-    if (isBlockedSensitiveHostPath({ realTargetPath: realCandidate }).blocked) return null;
+    if (isBlockedSensitiveHostPath({ realTargetPath: realCandidate, dataDir }).blocked) return null;
     try {
       if (lstatSync(realCandidate).isSymbolicLink()) return null;
     } catch (err) {

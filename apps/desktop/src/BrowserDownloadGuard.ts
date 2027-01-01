@@ -236,6 +236,7 @@ export async function evaluateBrowserResponseIp(
 
 export function routeManagedBrowserDownload(params: {
   projectRoot: string;
+  dataDir?: string | null;
   item: DownloadItem;
   reservedPaths: Set<string>;
   onSaved: (absPath: string, relativePath: string) => void;
@@ -251,7 +252,12 @@ export function routeManagedBrowserDownload(params: {
     }
     return { managed: false, blocked: true, reason: guard.reason };
   }
-  const target = resolveSafeManagedInboxDownload(params.projectRoot, filename, params.reservedPaths);
+  const target = resolveSafeManagedInboxDownload(
+    params.projectRoot,
+    filename,
+    params.reservedPaths,
+    params.dataDir
+  );
   if (!target) return { managed: false };
   const targetGuard = validateManagedBrowserDownload(target.fileName, totalBytes);
   if (!targetGuard.allowed) {

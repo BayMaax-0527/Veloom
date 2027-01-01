@@ -45,6 +45,7 @@ export {
 
 export interface PdfDocumentToolContext {
   projectRoot: string;
+  dataDir?: string | null;
   authorizedLocalPaths?: ReadonlySet<string>;
   readOnlyMountDirs?: readonly string[];
   permissionPolicy?: PermissionPolicy;
@@ -144,6 +145,7 @@ async function readPdfTool(
       authorizedLocalPaths: ctx.authorizedLocalPaths,
       readOnlyMountDirs: ctx.readOnlyMountDirs,
       protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
+      dataDir: ctx.dataDir,
     });
   } catch (err) {
     return { isError: true, outputText: err instanceof Error ? err.message : String(err) };
@@ -311,6 +313,7 @@ function createPdfWriteRecheck(targetPath: string, ctx: PdfDocumentToolContext):
       allowMissing: true,
       authorizedLocalPaths: ctx.authorizedLocalPaths,
       protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
+      dataDir: ctx.dataDir,
     });
     if (extname(verified.path).toLowerCase() !== ".pdf") {
       throw new Error(`Output path must end with .pdf: ${verified.relativePath}`);
@@ -446,6 +449,7 @@ async function editPdfTool(
       authorizedLocalPaths: ctx.authorizedLocalPaths,
       readOnlyMountDirs: ctx.readOnlyMountDirs,
       protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
+      dataDir: ctx.dataDir,
     });
     if (extname(resolved.path).toLowerCase() !== ".pdf") {
       throw new Error(`Expected a .pdf file, received "${resolved.relativePath}".`);
@@ -469,6 +473,7 @@ async function editPdfTool(
       allowMissing: true,
       authorizedLocalPaths: ctx.authorizedLocalPaths,
       protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
+      dataDir: ctx.dataDir,
     });
     if (extname(out.path).toLowerCase() !== ".pdf") {
       throw new Error(`Output path must use .pdf extension, received "${out.relativePath}".`);

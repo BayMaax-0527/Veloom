@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
@@ -157,6 +157,7 @@ export function buildBwrapMountSpecs(params: {
   baseWriteRoots: readonly string[];
   explicitWriteDirs: readonly string[];
   dataDenyDirs: readonly string[];
+  postCarveOutDenyDirs?: readonly string[];
   sensitiveDirs: readonly string[];
   sensitiveFiles?: readonly string[];
 }): BwrapMountSpec[] {
@@ -166,6 +167,9 @@ export function buildBwrapMountSpecs(params: {
   };
   const sensitive = params.sensitiveDirs.map(norm).filter((p) => p !== "/" && p !== "/tmp");
   const dataDeny = params.dataDenyDirs.map(norm).filter((p) => p !== "/" && p !== "/tmp");
+  const postCarveDeny = (params.postCarveOutDenyDirs ?? [])
+    .map(norm)
+    .filter((p) => p !== "/" && p !== "/tmp");
   const insideSensitive = (p: string) => sensitive.some((s) => isContainedOrEqualPosix(s, p));
   const insideDataDeny = (p: string) => dataDeny.some((d) => isContainedOrEqualPosix(d, p));
 
@@ -220,6 +224,9 @@ export function buildBwrapMountSpecs(params: {
   for (const dir of dataDeny) {
     put(dir, "tmpfs");
   }
+  for (const dir of postCarveDeny) {
+    put(dir, "tmpfs");
+  }
   for (const dir of sensitive) {
     put(dir, "tmpfs");
   }
@@ -256,7 +263,7 @@ export function buildBwrapMountArgs(params: Parameters<typeof buildBwrapMountSpe
   return args;
 }
 
-function buildSeatbeltProfile(params: {
+export function buildSeatbeltProfile(params: {
   baseWriteRoots: string[];
   explicitWriteDirs: string[];
   dataDenyDirs: string[];
@@ -514,6 +521,26 @@ export function buildWindowsJobWrapperScript(command: string, args: string[]): s
   ].join("\n");
 }
 
+const BRIDGE_SOCKET_ENTRY_RE = /^(?:vl-(?:cua|office|mcp|loom-acp)-|dsh-cua-)/;
+
+function collectExistingBridgeSocketDirs(tempRoots: readonly string[]): string[] {
+  const found: string[] = [];
+  for (const root of tempRoots) {
+    const trimmed = root.replace(/\/+$/, "");
+    if (!trimmed || trimmed === "/" || trimmed === "/tmp") continue;
+    try {
+      for (const entry of readdirSync(trimmed)) {
+        if (BRIDGE_SOCKET_ENTRY_RE.test(entry)) {
+          found.push(join(trimmed, entry));
+        }
+      }
+    } catch {
+      // ignore missing/unreadable temp roots
+    }
+  }
+  return found;
+}
+
 function sensitiveUserDirs(home: string): string[] {
   return [
     join(home, ".ssh"),
@@ -522,6 +549,9 @@ function sensitiveUserDirs(home: string): string[] {
     join(home, ".kube"),
     join(home, ".docker"),
     join(home, ".config", "gh"),
+    join(home, ".local", "share", "keyrings"),
+    join(home, ".local", "share", "kwalletd"),
+    join(home, ".password-store"),
     join(home, "Library", "Keychains"),
   ];
 }
@@ -682,7 +712,6 @@ export function prepareSandboxedCommand(params: {
     }
   }
   const dataDenyDirs = canonicalizePaths(dataDenyRaw);
-  const postCarveOutDenyDirs = canonicalizePaths(postCarveOutDenyRaw);
   const readOnlyFiles = canonicalizePaths(params.readOnlyFiles ?? []).filter((file) => {
     try {
       return (
@@ -728,6 +757,10 @@ export function prepareSandboxedCommand(params: {
     ...(platform === "darwin" ? ["/private/tmp"] : []),
     ...(cleanEnv.TMPDIR ? [cleanEnv.TMPDIR] : []),
   ]);
+  const postCarveOutDenyDirs = canonicalizePaths([
+    ...postCarveOutDenyRaw,
+    ...collectExistingBridgeSocketDirs(tempRoots),
+  ]);
   const baseWriteRoots = canonicalizePaths([params.projectRoot, params.cwd, ...tempRoots]);
   const blockedSocketRegexes = collectBlockedBridgeSocketRegexes(tempRoots);
   const explicitWriteDirs = canonicalizePaths((params.extraWriteDirs ?? []).filter((d) => existsSync(d)));
@@ -735,6 +768,32 @@ export function prepareSandboxedCommand(params: {
     extraReadDirs.push(projectReal);
     explicitWriteDirs.push(projectReal);
   }
+  let isolatedTmpDir: string | null = null;
+  if (
+    params.isolateSelectedInputs &&
+    (platform === "darwin" || platform === "linux") &&
+    (readOnlyFiles.length > 0 || previousInputs.length > 0)
+  ) {
+    try {
+      isolatedTmpDir = realpathSync(mkdtempSync(join(tmpdir(), "veloom-sbx-tmp-")));
+      cleanEnv.TMPDIR = isolatedTmpDir;
+      cleanEnv.TMP = isolatedTmpDir;
+      cleanEnv.TEMP = isolatedTmpDir;
+      extraReadDirs.push(isolatedTmpDir);
+      explicitWriteDirs.push(isolatedTmpDir);
+    } catch {
+      isolatedTmpDir = null;
+    }
+  }
+  const cleanupIsolatedTmp = isolatedTmpDir
+    ? () => {
+        if (isolatedTmpDir) {
+          const dir = isolatedTmpDir;
+          isolatedTmpDir = null;
+          void moveToSystemTrash(dir).catch(() => {});
+        }
+      }
+    : undefined;
 
   if (platform === "darwin" && existsSync("/usr/bin/sandbox-exec")) {
     const profile = buildSeatbeltProfile({
@@ -756,6 +815,7 @@ export function prepareSandboxedCommand(params: {
       args: ["-p", profile, params.command, ...params.args],
       env: cleanEnv,
       mode: "seatbelt",
+      ...(cleanupIsolatedTmp ? { cleanup: cleanupIsolatedTmp } : {}),
     };
   }
 
@@ -797,6 +857,7 @@ export function prepareSandboxedCommand(params: {
           baseWriteRoots: realNonSymlinkDirs(baseWriteRoots),
           explicitWriteDirs: realNonSymlinkDirs(explicitWriteDirs),
           dataDenyDirs: realNonSymlinkDirs(dataDenyDirs),
+          postCarveOutDenyDirs: realNonSymlinkDirs(postCarveOutDenyDirs),
           sensitiveDirs: realNonSymlinkDirs(sensitiveDirs),
           sensitiveFiles: existingSensitiveFiles,
         })
@@ -819,6 +880,7 @@ export function prepareSandboxedCommand(params: {
         args: bwrapArgs,
         env: cleanEnv,
         mode: "bwrap",
+        ...(cleanupIsolatedTmp ? { cleanup: cleanupIsolatedTmp } : {}),
       };
     }
   }
@@ -849,5 +911,6 @@ export function prepareSandboxedCommand(params: {
     args: params.args,
     env: cleanEnv,
     mode: "env-only",
+    ...(cleanupIsolatedTmp ? { cleanup: cleanupIsolatedTmp } : {}),
   };
 }

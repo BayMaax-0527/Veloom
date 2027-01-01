@@ -24,6 +24,7 @@ function idleBrowserBridgeState(): BrowserBridgeControlState {
 
 export function createBrowserBridge(rt: MainRuntime): BrowserBridge {
   return new BrowserBridge({
+    dataDir: rt.dataDir,
     openBrowserTab: (url: string, meta?: { sessionId?: string; projectRoot?: string }) => {
       const sessionId = meta?.sessionId ?? rt.browserBridge?.getState()?.sessionId ?? undefined;
       const projectId = sessionId ? (rt.db?.getSession?.(sessionId)?.projectId ?? undefined) : undefined;

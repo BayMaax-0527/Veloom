@@ -35,12 +35,18 @@ def _pt(emu):
     return round(float(emu or 0) / 12700, 3)
 
 
+_SAFE_XML_PARSER = ET.XMLParser(resolve_entities=False, no_network=True)
+
+
 def _theme(master):
     part = next((r.target_part for r in master.part.rels.values()
                  if r.reltype == RT.THEME and not r.is_external), None)
     if part is None:
         return {}
-    root = ET.fromstring(part.blob)
+    try:
+        root = ET.fromstring(part.blob, _SAFE_XML_PARSER)
+    except ET.XMLSyntaxError:
+        return {}
     scheme = _find(root, ".//a:clrScheme")
     colors = {}
     if scheme is not None:

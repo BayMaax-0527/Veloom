@@ -70,12 +70,18 @@ def _props(*nodes):
     return out
 
 
+_SAFE_XML_PARSER = ET.XMLParser(resolve_entities=False, no_network=True)
+
+
 def _theme(doc):
     part = next((rel.target_part for rel in doc.part.rels.values()
                  if not rel.is_external and rel.reltype == RT.THEME), None)
     if part is None:
         return {}
-    root = ET.fromstring(part.blob)
+    try:
+        root = ET.fromstring(part.blob, _SAFE_XML_PARSER)
+    except ET.XMLSyntaxError:
+        return {}
     fonts, colors = {}, {}
     for scheme in ("minor", "major"):
         group = root.find(".//" + qn("a:" + scheme + "Font"))

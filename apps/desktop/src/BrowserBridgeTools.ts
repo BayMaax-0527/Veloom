@@ -226,6 +226,7 @@ export async function executeBrowserBridgeTool(
       url: inspected.url,
       elementRole: inspected.element.role,
       elementName: expectedLiveName,
+      elementNameCandidates: inspected.liveNameCandidates,
       inputType: expectedLiveInputType,
       intent,
     });

@@ -296,6 +296,7 @@ export async function inspectLiveDomElement(
   url: string;
   element: BrowserSnapshotElement;
   liveName?: string;
+  liveNameCandidates?: string[];
   liveInputType?: string;
   staleReason?: string;
 }> {
@@ -359,16 +360,17 @@ export async function inspectLiveDomElement(
         returnByValue: true,
         functionDeclaration: `function() {
           const type = (this.getAttribute && this.getAttribute("type")) || this.type || "";
-          const label =
+          const attrText =
             (this.getAttribute && (this.getAttribute("aria-label") || this.getAttribute("title") || this.getAttribute("placeholder"))) ||
-            this.innerText ||
-            this.textContent ||
-            this.value ||
             "";
+          const visibleText = this.innerText || this.textContent || this.value || "";
+          const label = visibleText || attrText;
           return {
             connected: this.isConnected !== false,
             type: String(type).toLowerCase(),
             name: String(label).replace(/\\s+/g, " ").trim().slice(0, 140),
+            visibleText: String(visibleText).replace(/\\s+/g, " ").trim().slice(0, 140),
+            attrText: String(attrText).replace(/\\s+/g, " ").trim().slice(0, 140),
           };
         }`,
       })) as {
@@ -379,6 +381,8 @@ export async function inspectLiveDomElement(
             inputType?: string;
             name?: string;
             label?: string;
+            visibleText?: string;
+            attrText?: string;
           };
         };
       };
@@ -397,10 +401,19 @@ export async function inspectLiveDomElement(
           staleReason: `元素 [${ref}] 已从当前页面移除，请重新调用 veloom_browser_snapshot。`,
         };
       }
+      const liveVisible = (live.visibleText || live.name || live.label || "").trim();
+      const liveNameCandidates = Array.from(
+        new Set(
+          [liveVisible, axName, attrLabel, live.attrText, live.name, live.label, el.name]
+            .map((v) => (typeof v === "string" ? v.trim() : ""))
+            .filter(Boolean)
+        )
+      );
       return {
         url: currentUrl,
         element: el,
-        liveName: attrLabel || axName || live.name || live.label || el.name,
+        liveName: liveVisible || axName || attrLabel || el.name,
+        liveNameCandidates,
         liveInputType: attrType || live.type || live.inputType || el.inputType,
       };
     } finally {

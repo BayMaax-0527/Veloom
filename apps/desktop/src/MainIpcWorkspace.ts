@@ -314,6 +314,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
       const { serveLocalHtmlPreview } = await import("./LocalHtmlPreviewServer.js");
       const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
       return serveLocalHtmlPreview(safeFile, projectRoot, {
+        dataDir: rt.dataDir,
         protectedFilePatterns: policy?.protectedFilePatterns,
       });
     },

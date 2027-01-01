@@ -455,7 +455,7 @@ export function registerHostWorkspaceTools(options: RegisterHostWorkspaceToolsOp
             .optional()
             .describe("1-based pages, e.g. [1, 5] or '1-5'"),
           dpi: z.number().optional().describe("Image resolution in dots per inch"),
-          sheet: z.string().optional().describe("Worksheet name"),
+          sheet: z.union([z.string(), z.number()]).optional().describe("Worksheet name or 1-based number"),
           range: z.string().optional().describe("A1 cell range such as B2:G18"),
           chart: z.union([z.string(), z.number()]).optional().describe("Chart name or number"),
         },

@@ -19,12 +19,18 @@ import { resolveAuthorizedOfficePath } from "./OfficeDocumentPaths.js";
 import { executeOfficeDocumentTool } from "./OfficeDocumentTools.js";
 import { executePdfDocumentTool, PDF_EDIT_TOOL_NAME, PDF_READ_TOOL_NAME } from "./PdfDocumentTools.js";
 import { executeSavePersonalSkillTool } from "./PersonalSkillTool.js";
+import { hasNativeFileSandbox } from "./OsSandboxRunner.js";
 import { executePortablePythonTool } from "./PortableRuntimeTools.js";
 import { normalizeMountTable } from "./ProjectMountTable.js";
 import { createRehearsal } from "./RehearsalContext.js";
 import { replicationPythonArgs } from "./ReplicationPrompt.js";
 import { loadSkillContext, readSkillInstructions } from "./SkillContext.js";
-import { getAcpPiiUnmasker, markSessionPrivacyTainted, setAcpPiiUnmasker } from "./TurnPrivacyRouter.js";
+import {
+  getAcpPiiUnmasker,
+  hasSessionPrivacyTainted,
+  markSessionPrivacyTainted,
+  setAcpPiiUnmasker,
+} from "./TurnPrivacyRouter.js";
 import { applyTaintGateToPermission } from "./TurnTaintGuard.js";
 import { hasLocalOnlyTurnMaterial } from "./WebSearchTurnRuntime.js";
 import { executeOpenWorkbenchViewTool } from "./WorkbenchFocusTool.js";
@@ -59,6 +65,11 @@ export function createAcpHostWorkspaceToolHandler(
     const signal = AbortSignal.any([turn.signal, reqSignal]);
     const shield = getAcpPiiUnmasker(entry)?.shield;
     const args = shield ? (unmaskToolArgsDeep(shield, rawArgs, 0, name) as typeof rawArgs) : rawArgs;
+    const resolveLocalOnlyTurn = async (): Promise<boolean> =>
+      Boolean(getAcpPiiUnmasker(entry)) ||
+      hasSessionPrivacyTainted(rt, eventSessionId) ||
+      hasSessionPrivacyTainted(rt, sessionId) ||
+      (await hasLocalOnlyTurnMaterial(rt, project.id));
     const finalize = (res: Awaited<ReturnType<HostWorkspaceToolHandler>>) => {
       if (
         !res.isError &&
@@ -111,6 +122,7 @@ export function createAcpHostWorkspaceToolHandler(
           if (branchRestricted) return { isError: true, outputText: "本轮仅授权导图选区，无法浏览项目。" };
           await entry.foregroundHooks?.verify?.();
           return executeGlobProjectFilesTool(project.path, args, {
+            dataDir: rt.dataDir,
             protectedFilePatterns: (await rt.configStore.getPermissionPolicy()).protectedFilePatterns,
             signal,
           });
@@ -134,6 +146,7 @@ export function createAcpHostWorkspaceToolHandler(
             return { isError: true, outputText: "本轮仅授权导图选区，无法查看 Git 状态。" };
           const permissionPolicy = await rt.configStore.getPermissionPolicy();
           return executeGitInspectTool(project.path, args, {
+            dataDir: rt.dataDir,
             protectedFilePatterns: permissionPolicy.protectedFilePatterns,
             signal,
           });
@@ -143,13 +156,19 @@ export function createAcpHostWorkspaceToolHandler(
           if (branchRestricted)
             return { isError: true, outputText: "本轮仅授权导图选区，无法转写其他文件。" };
           const permissionPolicy = await rt.configStore.getPermissionPolicy();
+          const readOnlyMountDirs =
+            normalizeMountTable(
+              rt.cachedPreferences.projectReadOnlyMounts,
+              permissionPolicy.protectedFilePatterns
+            )[project.id] ?? [];
           return executeAudioTranscribeTool(args, {
             projectRoot: project.path,
+            dataDir: rt.dataDir,
             authorizedLocalPaths: entry.activeAuthorizedPaths,
+            readOnlyMountDirs,
             permissionPolicy,
             signal,
-            offlineOnly:
-              Boolean(getAcpPiiUnmasker(entry)) || (await hasLocalOnlyTurnMaterial(rt, project.id)),
+            offlineOnly: await resolveLocalOnlyTurn(),
             transcribeAudioFile: (filePath, opts) => rt.speechService.transcribeAudioFile(filePath, opts),
           });
         }
@@ -163,6 +182,12 @@ export function createAcpHostWorkspaceToolHandler(
         ) {
           if (branchRestricted)
             return { isError: true, outputText: "本轮仅授权导图选区，无法查询外部来源。" };
+          if (await resolveLocalOnlyTurn()) {
+            return {
+              isError: true,
+              outputText: "当前会话处于隐私受限（仅本地处理）状态，禁止查询联网邮件或日历连接器。",
+            };
+          }
           const isReadDataCall =
             name === "veloom_mail_search" ||
             name === "veloom_mail_read" ||
@@ -218,6 +243,7 @@ export function createAcpHostWorkspaceToolHandler(
             )[project.id] ?? [];
           return executeOfficeDocumentTool(name, args, {
             projectRoot: project.path,
+            dataDir: rt.dataDir,
             authorizedLocalPaths: entry.activeAuthorizedPaths,
             readOnlyMountDirs,
             permissionPolicy,
@@ -264,6 +290,17 @@ export function createAcpHostWorkspaceToolHandler(
             (isPlanMode && !isPlanSafeJobRead)
           )
             return { isError: true, outputText: "当前受限会话不可执行该工具。" };
+          const localOnly = await resolveLocalOnlyTurn();
+          const localReplicationAllowed =
+            !localOnly ||
+            Boolean(replica && hasNativeFileSandbox() && (await rt.portableRuntimeService?.isReady()));
+          if (localOnly && name !== "veloom_save_personal_skill" && !localReplicationAllowed) {
+            return {
+              isError: true,
+              outputText:
+                "当前会话包含仅本地处理的敏感材料或隐私护盾，且缺少原生网络隔离沙箱或就绪的离线 Python 环境，已拒绝执行 Python 工具。",
+            };
+          }
           await entry.foregroundHooks?.verify?.();
           if (name === "veloom_save_personal_skill")
             return executeSavePersonalSkillTool(rt, args, signal, replica?.binding, replica?.onReviewed, {
@@ -271,12 +308,13 @@ export function createAcpHostWorkspaceToolHandler(
               runId: replica?.runId ?? entry.activePythonRunId,
               loomi: isLoomi,
               rehearse:
-                replica?.binding.mode === "replicate"
+                replica?.binding.mode === "replicate" && localReplicationAllowed
                   ? createRehearsal({
                       rt,
                       replica,
                       sessionId: eventSessionId,
                       projectRoot: project.path,
+                      localOnly,
                       signal,
                       shield: getAcpPiiUnmasker(entry)?.shield,
                       policy: await rt.configStore.getPermissionPolicy(),
@@ -311,6 +349,7 @@ export function createAcpHostWorkspaceToolHandler(
             {
               projectRoot: project.path,
               dataDir: rt.dataDir,
+              localOnly,
               isCuaKillSwitchTripped: () =>
                 Boolean(
                   rt.cuaKillSwitchTrippedSessions?.has(eventSessionId) ||
@@ -464,6 +503,7 @@ export function createAcpHostWorkspaceToolHandler(
               signal.throwIfAborted();
               return await executeOfficeDocumentTool(name, args, {
                 projectRoot: project.path,
+                dataDir: rt.dataDir,
                 // Folder attachments expand to individual file grants for this task.
                 authorizedLocalPaths,
                 readOnlyMountDirs,
@@ -491,6 +531,7 @@ export function createAcpHostWorkspaceToolHandler(
                 authorizedLocalPaths,
                 readOnlyMountDirs,
                 protectedFilePatterns: permissionPolicy.protectedFilePatterns,
+                dataDir: rt.dataDir,
               });
             } catch (err) {
               return { isError: true, outputText: err instanceof Error ? err.message : String(err) };
@@ -516,6 +557,7 @@ export function createAcpHostWorkspaceToolHandler(
 
           const res = await executePdfDocumentTool(name, args, {
             projectRoot: project.path,
+            dataDir: rt.dataDir,
             authorizedLocalPaths,
             readOnlyMountDirs,
             permissionPolicy,

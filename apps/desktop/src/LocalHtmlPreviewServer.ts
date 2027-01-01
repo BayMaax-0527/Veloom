@@ -14,6 +14,7 @@ interface PreviewGrant {
   requestedProjectRoot: string;
   baseDir: string;
   entryFile: string;
+  dataDir?: string | null;
   protectedFilePatterns?: string[];
   expiresAt: number;
 }
@@ -174,7 +175,10 @@ async function ensureServer(): Promise<number> {
             res.writeHead(404).end("Not Found");
             return;
           }
-          const sensitive = isBlockedSensitiveHostPath({ realTargetPath: realTarget });
+          const sensitive = isBlockedSensitiveHostPath({
+            realTargetPath: realTarget,
+            dataDir: grant.dataDir ?? undefined,
+          });
           if (sensitive.blocked) {
             res.writeHead(404).end("Not Found");
             return;
@@ -290,7 +294,7 @@ async function ensureServer(): Promise<number> {
 export async function serveLocalHtmlPreview(
   verifiedFilePath: string,
   verifiedProjectRoot: string,
-  options?: { protectedFilePatterns?: string[] }
+  options?: { dataDir?: string | null; protectedFilePatterns?: string[] }
 ): Promise<{ url: string }> {
   const requestedRoot = resolve(verifiedProjectRoot);
   const realRoot = await realpath(verifiedProjectRoot);
@@ -309,6 +313,7 @@ export async function serveLocalHtmlPreview(
   for (const [existingToken, g] of grants) {
     if (g.entryFile === realFile && g.projectRoot === realRoot) {
       g.expiresAt = Date.now() + GRANT_TTL_MS;
+      g.dataDir = options?.dataDir;
       g.protectedFilePatterns = options?.protectedFilePatterns;
       token = existingToken;
       break;
@@ -325,6 +330,7 @@ export async function serveLocalHtmlPreview(
       requestedProjectRoot: requestedRoot,
       baseDir,
       entryFile: realFile,
+      dataDir: options?.dataDir,
       protectedFilePatterns: options?.protectedFilePatterns,
       expiresAt: Date.now() + GRANT_TTL_MS,
     });

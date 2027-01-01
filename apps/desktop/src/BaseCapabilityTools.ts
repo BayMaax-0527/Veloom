@@ -138,7 +138,9 @@ export async function executeBaseCapabilityTool(
   if (name === AUDIO_TRANSCRIBE_TOOL_NAME) {
     return executeAudioTranscribeTool(args, {
       projectRoot: ctx.projectRoot,
+      dataDir: ctx.dataDir,
       authorizedLocalPaths: ctx.authorizedLocalPaths,
+      readOnlyMountDirs: ctx.readOnlyMountDirs,
       permissionPolicy: ctx.permissionPolicy,
       signal: ctx.signal,
       offlineOnly: ctx.offlineSpeech,
