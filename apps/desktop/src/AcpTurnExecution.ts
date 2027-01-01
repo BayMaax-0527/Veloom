@@ -231,6 +231,7 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
       }
     }
     if (wasCancelled) {
+      recordUsage();
       if (retry) throw new Error("已停止重新生成，原对话仍可继续使用");
       const isSteerInterrupt = Boolean(rt.steerInterruptSessions?.has(sessionId));
       if (isSteerInterrupt && !entry.client.cancelTimedOut) {
@@ -294,6 +295,18 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
     if (entry) {
       await entry.mediaWorkQueue.catch(() => {});
       entry.inTurn = false;
+      if (entry.lastTurnUsage) {
+        recordAcpTurnUsage(rt, {
+          sessionId,
+          projectId: project.id,
+          providerId: entry.providerId,
+          modelId: sess.modelId || entry.configState?.currentModelId || null,
+          result: { stopReason: signal.aborted ? "cancelled" : "end_turn" },
+          lastTurnUsage: entry.lastTurnUsage,
+          acpSessionId: entry.client.sessionId ?? null,
+          startedAt: turnStartedAt,
+        });
+      }
     }
     if (!retry && signal.aborted && entry) {
       const isSteerInterrupt = Boolean(rt.steerInterruptSessions?.has(sessionId));

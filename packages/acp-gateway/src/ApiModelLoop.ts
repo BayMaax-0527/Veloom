@@ -590,7 +590,9 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
       if (raw) callbacks?.onTextDelta?.(raw);
       options.inbox?.settleClaims();
       unsettledInboxHistoryCount = 0;
-      materials.accept();
+      if (emitted || streamedText.trim().length > 0) {
+        materials.accept();
+      }
       if (streamedText.trim()) {
         const partialText = streamedText;
         history.push(() => [chatMessage(protocol, "assistant", { text: partialText, images: [] })]);

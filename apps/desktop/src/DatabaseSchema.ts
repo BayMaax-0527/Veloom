@@ -479,7 +479,7 @@ export function deleteSessionFts(db: DatabaseSync, fts: FtsState, sessionId: str
 }
 
 export function deleteSessionAuxiliaryRows(db: DatabaseSync, sessionId: string): void {
-  for (const tbl of ["turn_checkpoints", "turn_effect_receipts", "artifact_lineage"]) {
+  for (const tbl of ["turn_checkpoints", "turn_effect_receipts", "artifact_lineage", "egress_ledger"]) {
     db.prepare(`DELETE FROM ${tbl} WHERE session_id = ?`).run(sessionId);
   }
 }

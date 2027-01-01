@@ -72,16 +72,27 @@ export function recordDirectTurnUsage(
     return;
   }
   const hasUpstreamCost = Object.keys(totals.costsByCurrency).length > 0;
-  let costsByCurrency = totals.costsByCurrency;
+  // A tiny standalone search fee (e.g. $0.005) without full token cost must not wipe out token cost estimation.
+  const onlyTinySearchFee =
+    totals.searchCount > 0 &&
+    hasUpstreamCost &&
+    Object.keys(totals.costsByCurrency).length === 1 &&
+    typeof totals.costsByCurrency.USD === "number" &&
+    totals.costsByCurrency.USD <= totals.searchCount * 0.015;
+  let costsByCurrency = { ...totals.costsByCurrency };
   let costEstimated = false;
-  if (!hasUpstreamCost && totals.inputTokens + totals.outputTokens > 0) {
+  if (
+    (!hasUpstreamCost || onlyTinySearchFee) &&
+    totals.inputTokens + totals.outputTokens + totals.thoughtTokens > 0
+  ) {
     const estimatedUsd = estimateModelCostUsd(params.modelId, {
       inputTokens: totals.inputTokens,
       outputTokens: totals.outputTokens,
+      thoughtTokens: totals.thoughtTokens,
       cachedTokens: totals.cachedTokens,
     });
     if (estimatedUsd !== null && estimatedUsd > 0) {
-      costsByCurrency = { USD: estimatedUsd };
+      costsByCurrency.USD = Math.round(((costsByCurrency.USD ?? 0) + estimatedUsd) * 1_000_000) / 1_000_000;
       costEstimated = true;
     }
   }

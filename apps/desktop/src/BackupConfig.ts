@@ -484,6 +484,9 @@ export function restoreConfig(
         enabled,
         headers: { ...fields(item.headers ?? {}), ...fields(old?.headers ?? {}) },
         env: mergedEnv,
+        ...(typeof old?.oauthClientSecret === "string" && !item.oauthClientSecret
+          ? { oauthClientSecret: old.oauthClientSecret }
+          : {}),
       });
     }
     result = { mcpServers: Object.fromEntries(restored) };

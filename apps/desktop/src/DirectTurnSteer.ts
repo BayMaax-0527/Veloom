@@ -9,6 +9,7 @@ import {
 import {
   type PromptAttachment,
   type ProviderId,
+  type StreamEvent,
   type TimelineBlock,
   type TurnInboxItem,
   USER_STEER_MESSAGE_BLOCK_ID,
@@ -32,6 +33,7 @@ export interface DirectSteerEgressBridge {
   readonly isLocalEndpoint: boolean;
   ensureShield: () => ReversiblePiiShield | null;
   maskMessages: (messages: Array<{ content: string; materials?: Array<{ text: string }> }>) => number;
+  flushAll?: (onText?: (chunk: string) => void, onThought?: (chunk: string) => void) => void;
 }
 
 export interface DirectSteerPersistenceContext {
@@ -101,6 +103,22 @@ export function createDirectSteerHandlers(ctx: DirectSteerPersistenceContext): {
       existingSession = null;
     }
     if (!existingSession || existingSession.archived) return;
+
+    // Flush any buffered PII unmasker tokens before splitting/persisting the pre-steer assistant message.
+    ctx.egressCtx?.flushAll?.(
+      (chunk) => {
+        if (!chunk) return;
+        const ev: StreamEvent = { type: "text_delta", sessionId: ctx.sessionId, text: chunk };
+        ctx.blockAccumulator.apply(ev);
+        sendEvent(ctx.rt, ev);
+      },
+      (chunk) => {
+        if (!chunk) return;
+        const ev: StreamEvent = { type: "thought_delta", sessionId: ctx.sessionId, text: chunk };
+        ctx.blockAccumulator.apply(ev);
+        sendEvent(ctx.rt, ev);
+      }
+    );
 
     const rawPreBlocks = ctx.blockAccumulator.getBlocks();
     const sanitizedPreBlocks = sanitizeBlocksForPersistence(rawPreBlocks);

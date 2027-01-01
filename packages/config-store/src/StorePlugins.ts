@@ -653,16 +653,22 @@ export async function importSkillFromDirOp(
   await mkdir(skillsRoot, { recursive: true });
   let folderName =
     sanitizedBase && sanitizedBase !== "." && sanitizedBase !== ".." ? sanitizedBase : `skill-${Date.now()}`;
-  // Avoid silently overwriting an unrelated skill when non-ASCII folder names fall back to a generated name
-  if (!sanitizedBase) {
+  // Never blindly trash/overwrite an existing personal skill or /replicate parameter table on name collision.
+  if (
+    await stat(join(skillsRoot, folderName))
+      .then(() => true)
+      .catch(() => false)
+  ) {
     let suffix = 2;
+    const baseName = folderName;
     while (
-      await stat(join(skillsRoot, folderName))
+      await stat(join(skillsRoot, `${baseName}-${suffix}`))
         .then(() => true)
         .catch(() => false)
     ) {
-      folderName = `skill-${Date.now()}-${suffix++}`;
+      suffix += 1;
     }
+    folderName = `${baseName}-${suffix}`;
   }
   const targetDir = join(skillsRoot, folderName);
   const stagingDir = await mkdtemp(join(skillsRoot, ".skill-import-"));

@@ -484,6 +484,9 @@ async function editPdfTool(
       if (rawPaths.length < 2) {
         return { isError: true, outputText: "merge requires at least 2 source PDF paths in 'paths'." };
       }
+      if (rawPaths.length > 50) {
+        return { isError: true, outputText: "单次最多合并 50 份 PDF 文件，请分批处理。" };
+      }
       const sources = await Promise.all(rawPaths.map((p) => resolveRead(p)));
       const outSpec =
         typeof args.outputPath === "string" && args.outputPath.trim()
@@ -498,10 +501,20 @@ async function editPdfTool(
         recomputeUnderLock: isInPlace,
         expectedRevision: typeof args.expectedRevision === "string" ? args.expectedRevision : undefined,
         prepare: async () => {
+          const MAX_MERGE_CUMULATIVE_BYTES = 128 * 1024 * 1024;
+          const MAX_MERGE_CUMULATIVE_PAGES = 2_000;
+          let cumulativeBytes = 0;
           const merged = await PDFDocument.create();
           for (const src of sources) {
             const bytes = await readValidatedPdfBytes(src.path, src.relativePath);
+            cumulativeBytes += bytes.length;
+            if (cumulativeBytes > MAX_MERGE_CUMULATIVE_BYTES) {
+              throw new Error("合并的 PDF 累计体积超过 128 MB 安全上限，请减少文件数后重试。");
+            }
             const loaded = await loadEditablePdfDocument(bytes, src.relativePath);
+            if (merged.getPageCount() + loaded.getPageCount() > MAX_MERGE_CUMULATIVE_PAGES) {
+              throw new Error("合并后的 PDF 累计页数超过 2000 页安全上限，请分批合并。");
+            }
             const copied = await merged.copyPages(loaded, loaded.getPageIndices());
             for (const page of copied) merged.addPage(page);
           }

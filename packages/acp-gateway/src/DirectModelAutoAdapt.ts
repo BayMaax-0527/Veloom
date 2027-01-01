@@ -82,6 +82,10 @@ export class InlineThinkSplitter {
   private buffer = "";
   private decided = false;
 
+  get isActive(): boolean {
+    return this.inThink || this.buffer.length > 0;
+  }
+
   push(chunk: string): { thought: string; text: string } {
     if (!chunk) return { thought: "", text: "" };
     if (this.decided && !this.inThink && !this.buffer && !chunk.includes("<")) {

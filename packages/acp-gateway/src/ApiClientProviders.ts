@@ -206,35 +206,38 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
   const headerTimeoutMs = options.headerTimeoutMs ?? 60_000;
   const streamIdleTimeoutMs = options.streamIdleTimeoutMs ?? 90_000;
   const sendRequest = async () => {
-    const headerGuard = createHeaderTimeoutSignal(signal, headerTimeoutMs);
-    try {
-      return await fetchWithResilience({
-        fetchImpl,
-        url,
-        init: {
-          method: "POST",
-          headers,
-          body: JSON.stringify(body),
-          signal: headerGuard.signal,
-        },
-        providerName: profile.name,
-        modelId: model,
-        priority: options.priority,
-        signal,
-        maxRetries: options.maxRetries,
-        sleep: options.retrySleep,
-        breaker: options.breaker,
-        onRetry: (info) => {
-          const sec = (info.delayMs / 1000).toFixed(1);
-          callbacks?.onStage?.(
-            "waiting_response",
-            `${profile.name} ${info.reason}，${sec}s 后第 ${info.attempt}/${info.maxRetries} 次重试…`
-          );
-        },
-      });
-    } finally {
-      headerGuard.clear();
-    }
+    return await fetchWithResilience({
+      // Create a fresh per-attempt header timeout inside fetchImpl so queue wait and retry
+      // backoffs do not exhaust a single shared 60s timeout across attempts.
+      fetchImpl: async (reqUrl, reqInit) => {
+        const headerGuard = createHeaderTimeoutSignal(signal, headerTimeoutMs);
+        try {
+          return await fetchImpl(reqUrl, { ...(reqInit ?? {}), signal: headerGuard.signal });
+        } finally {
+          headerGuard.clear();
+        }
+      },
+      url,
+      init: {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+      },
+      providerName: profile.name,
+      modelId: model,
+      priority: options.priority,
+      signal,
+      maxRetries: options.maxRetries,
+      sleep: options.retrySleep,
+      breaker: options.breaker,
+      onRetry: (info) => {
+        const sec = (info.delayMs / 1000).toFixed(1);
+        callbacks?.onStage?.(
+          "waiting_response",
+          `${profile.name} ${info.reason}，${sec}s 后第 ${info.attempt}/${info.maxRetries} 次重试…`
+        );
+      },
+    });
   };
   let res = await sendRequest();
   for (
@@ -429,7 +432,7 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
         callbacks?.onThoughtDelta?.(thoughtChunk);
       }
       if (delta.content) {
-        if (hasNativeReasoning && !delta.content.includes("<think>")) {
+        if (hasNativeReasoning && !thinkSplitter.isActive && !delta.content.includes("<")) {
           callbacks?.onStage?.("responding", t("rt.stage.responding"));
           assistantText += delta.content;
           callbacks?.onTextDelta?.(delta.content);

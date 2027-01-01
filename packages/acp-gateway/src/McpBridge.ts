@@ -203,6 +203,11 @@ async function closeMcpClientAndTransport(
     transport && (isStdio || transport instanceof StdioClientTransport)
       ? (transport as { pid?: number | null }).pid
       : null;
+  // Terminate the POSIX process tree BEFORE closing stdio transport so grandchildren are not
+  // reparented to PID 1 before descendant enumeration runs.
+  if (typeof pid === "number" && pid > 0) {
+    terminateMcpProcessTree(pid);
+  }
   try {
     await client?.close();
   } catch {
@@ -212,9 +217,6 @@ async function closeMcpClientAndTransport(
     await transport?.close();
   } catch {
     // ignore transport close errors
-  }
-  if (typeof pid === "number" && pid > 0) {
-    terminateMcpProcessTree(pid);
   }
 }
 

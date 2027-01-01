@@ -304,7 +304,9 @@ async function extractZipViaJsZip(
   const workspace = typeof zipPath === "string" ? undefined : zipPath;
   const raw = typeof zipPath === "string" ? await readFile(zipPath) : zipPath.bytes;
   const zip = await JSZip.loadAsync(raw, {
-    checkCRC32: true,
+    // Never set checkCRC32: true during loadAsync — JSZip decompresses every entry unbounded in RAM
+    // before MAX_ARCHIVE_ENTRIES and maxBytes caps execute (ZIP-bomb DoS).
+    checkCRC32: false,
     ...(workspace
       ? {
           decodeFileName: (bytes: Uint8Array | string[]) =>

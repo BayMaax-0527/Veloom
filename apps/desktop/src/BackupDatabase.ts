@@ -583,7 +583,13 @@ function* applyTables(
       }
       let effectiveRow = row;
       if (table === "projects") {
-        if (typeof row.path !== "string" || !isAbsolute(row.path)) throw new Error("备份项目路径无效");
+        // Support cross-OS backup restore (Windows `C:\...` -> macOS/Linux and POSIX `/...` -> Windows).
+        if (
+          typeof row.path !== "string" ||
+          !(isAbsolute(row.path) || /^[a-zA-Z]:[\\/]/.test(row.path) || row.path.startsWith("/"))
+        ) {
+          throw new Error("备份项目路径无效");
+        }
         const decodedId = decode(row.id);
         const incomingPathKey = normalizeProjectPathForCompare(row.path);
         const local = db.prepare("SELECT path FROM projects WHERE id = ?").get(decodedId) as
