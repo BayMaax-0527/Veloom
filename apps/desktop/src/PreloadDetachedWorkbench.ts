@@ -110,15 +110,19 @@ export function buildDetachedWorkbenchApi(api: VeloomApi) {
       sendSubagentMessage: api.agent.sendSubagentMessage,
       onSubagentsUpdated: api.agent.onSubagentsUpdated,
     },
-    quickInbox: {
-      submit: api.quickInbox.submit,
-    },
-    loom2: {
-      core: {
-        overview: api.loom2.core.overview,
-      },
-      createManualTodo: api.loom2.createManualTodo,
-    },
+    quickInbox: api.quickInbox
+      ? {
+          submit: api.quickInbox.submit,
+        }
+      : undefined,
+    loom2: api.loom2
+      ? {
+          core: {
+            overview: api.loom2.core?.overview,
+          },
+          createManualTodo: api.loom2.createManualTodo,
+        }
+      : undefined,
     chat: {
       onEvent: api.chat.onEvent,
     },

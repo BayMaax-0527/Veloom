@@ -569,7 +569,7 @@ test("AUD-48..52: project rebind teardown, personal skills collision/encrypted/o
     verifyDb.close();
   }
 
-  // GoalDriver.disposeAll retires active replication goals + quiesceRuntimeForBackupRestore cancels speech & clears CUA grants
+  // GoalDriver.disposeAll preserves restart state while quiesceRuntimeForBackupRestore retires active replication goals
   const retired: Array<[string, string]> = [];
   const persistedGoals = new Map<string, Record<string, unknown> | null>();
   const gd = new GoalDriver({
@@ -583,8 +583,6 @@ test("AUD-48..52: project rebind teardown, personal skills collision/encrypted/o
     replication: { mode: "replicate", inputMessageId: "m1" },
   });
   assert.equal(createdGoal.ok, true);
-  gd.disposeAll();
-  assert.deepEqual(retired, [["sess-rep", createdGoal.goal!.id]]);
 
   let speechCancelled = false;
   let revokedAppKey = "";
@@ -603,6 +601,7 @@ test("AUD-48..52: project rebind teardown, personal skills collision/encrypted/o
 
   const { registerComputerUseMonitorHub } = await import("../apps/desktop/src/ComputerUseApprovalBridge.js");
   const quiesceRt = {
+    goalDriver: gd,
     cuaKillSwitchTrippedSessions: new Set(["sess-1"]),
     speechService: {
       cancelActiveSessions: async () => {
@@ -612,6 +611,7 @@ test("AUD-48..52: project rebind teardown, personal skills collision/encrypted/o
   } as unknown as MainRuntime;
   registerComputerUseMonitorHub(quiesceRt, hub);
   await quiesceRuntimeForBackupRestore(quiesceRt);
+  assert.deepEqual(retired, [["sess-rep", createdGoal.goal!.id]]);
   assert.equal(speechCancelled, true);
   assert.equal(hub.getSnapshot().sessionGrants.length, 0);
   assert.equal(revokedAppKey, "finder");

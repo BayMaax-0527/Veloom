@@ -61,7 +61,7 @@ export function resolveAcpWorkspaceHostTools(isLoomiAcp: boolean): {
   if (isLoomiAcp) {
     return {
       hostTools:
-        "skill,pdf_read,pdf_edit,loomi_present,loomi_settings,skill_save,python,jobs,document_render,office_convert,git_inspect,audio_transcribe,mail_calendar,ask_user,goal,project_glob,browser",
+        "skill,pdf_read,pdf_edit,loomi_present,loomi_settings,skill_save,python,jobs,document_render,office_convert,git_inspect,audio_transcribe,mail_calendar,ask_user,goal,project_glob",
       boundWorkspaceTools: [
         ...OFFICE_TOOL_NAMES,
         ...loomTools.map((tool) => tool.name),

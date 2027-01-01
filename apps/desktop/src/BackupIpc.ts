@@ -80,6 +80,7 @@ export async function quiesceRuntimeForBackupRestore(rt: MainRuntime): Promise<v
   rt.workbenchHub?.closeAllDetachedWindows?.();
   rt.terminalManager?.disposeAll?.();
   stopActiveFileWatcher(rt, { force: true });
+  rt.goalDriver?.retireAllForOverwrite?.();
   rt.goalDriver?.disposeAll();
   for (const inbox of rt.turnInboxes?.values() ?? []) {
     inbox.clear();

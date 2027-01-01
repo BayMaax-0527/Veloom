@@ -1,5 +1,5 @@
-import { lstat, readFile } from "node:fs/promises";
-import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { lstat } from "node:fs/promises";
+import { basename, dirname, extname, join, relative } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { CanvasDraftRecord } from "@veloom/shared";
@@ -28,11 +28,6 @@ import {
 import { editDocxInPlace, editPptxInPlace, editXlsxInPlace } from "@veloom/shared/OfficeInPlaceEditor.js";
 import type { OfficeWrite } from "@veloom/shared/OfficeXmlHelpers.js";
 import { createUniqueProjectFile, resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
-import {
-  isBlockedSensitiveHostPath,
-  isContainedPath,
-  isProtectedSensitiveFile,
-} from "@veloom/shared/SecurityRules.js";
 import { resolveGeneratedDeliverableRelPath } from "@veloom/shared/SpaceInbox.js";
 import { writeStateJson } from "@veloom/shared/StateFiles.js";
 import { z } from "zod";
@@ -48,6 +43,16 @@ import {
   guardWorkspaceTextOutputAsync,
   unmaskWorkspaceInputAsync,
 } from "./PrivacyOutputGuard.js";
+import {
+  assertNoBranchRestriction,
+  assertNotProtectedMcpTarget,
+  getInitialWrittenAttachmentSnapshot,
+  protectedPatterns,
+  readLiveAuthorizedChatPaths,
+  readRawAuthorizedChatPaths,
+  recordWrittenAttachment,
+  trustedExternalReadDirs,
+} from "./WorkspaceGrantGuard.js";
 
 const stateFile = process.env.VELOOM_MCP_STATE_FILE;
 const draftsDir = process.env.VELOOM_DRAFTS_DIR;
@@ -56,103 +61,7 @@ const projectRoot = process.env.VELOOM_PROJECT_ROOT;
 const workspaceName = process.env.VELOOM_WORKSPACE_NAME || "Veloom";
 const rawPhase = process.env.VELOOM_LOOM_PHASE;
 const dataDir = process.env.VELOOM_DATA_DIR || null;
-const authorizedPathsFile = process.env.VELOOM_AUTHORIZED_PATHS_FILE || "";
 const approvalEndpoint = process.env.VELOOM_OFFICE_APPROVAL_SOCKET;
-const trustedExternalReadDirs: string[] = (() => {
-  try {
-    const parsed = process.env.VELOOM_TRUSTED_EXTERNAL_DIRS
-      ? JSON.parse(process.env.VELOOM_TRUSTED_EXTERNAL_DIRS)
-      : null;
-    return Array.isArray(parsed) && parsed.every((x) => typeof x === "string") ? parsed : [];
-  } catch {
-    return [];
-  }
-})();
-const liveGrantSchema = z.object({
-  turnId: z.string().optional(),
-  documentScratchDir: z.string().min(1).optional(),
-  privacyShield: z.boolean().optional(),
-  blockRawCloudImages: z.boolean().optional(),
-  planMode: z.boolean().optional(),
-  readOnly: z.boolean().optional(),
-  paths: z.array(z.string().min(1)),
-  scopes: z
-    .record(
-      z.string(),
-      z.object({
-        revision: z.string().min(1),
-        sourceId: z.string().min(1).optional(),
-        imageRevisions: z.record(z.string(), z.string().min(1)).optional(),
-        allowedNodeIds: z.array(z.string().min(1)).nonempty().optional(),
-      })
-    )
-    .optional(),
-});
-let currentTurn: string | undefined;
-const writtenAttachments = new Map<string, { initial: string; written: OfficeWrite }>();
-async function readRawAuthorizedChatPaths() {
-  // A live grant supersedes the old process snapshot. Missing or malformed state is a revocation.
-  if (authorizedPathsFile) {
-    try {
-      const grants = liveGrantSchema.parse(JSON.parse(await readFile(authorizedPathsFile, "utf8")));
-      if (currentTurn !== grants.turnId) {
-        writtenAttachments.clear();
-        currentTurn = grants.turnId;
-      }
-      return grants;
-    } catch {
-      throw new Error("本轮附件授权已失效，请重新选择");
-    }
-  }
-  return liveGrantSchema.parse({ paths: JSON.parse(process.env.VELOOM_AUTHORIZED_CHAT_PATHS || "[]") });
-}
-async function readLiveAuthorizedChatPaths() {
-  const grants = await readRawAuthorizedChatPaths();
-  for (const [target, update] of writtenAttachments) {
-    const scope = grants.scopes?.[target];
-    if (scope && JSON.stringify(scope) === update.initial) Object.assign(scope, update.written);
-  }
-  return grants;
-}
-const DEFAULT_MCP_PROTECTED_PATTERNS = [
-  ".env",
-  ".env.*",
-  "*.pem",
-  "*.key",
-  "id_rsa",
-  "id_ed25519",
-  "credentials.json",
-];
-const protectedPatterns: string[] = (() => {
-  try {
-    const parsed = process.env.VELOOM_PROTECTED_FILE_PATTERNS
-      ? JSON.parse(process.env.VELOOM_PROTECTED_FILE_PATTERNS)
-      : null;
-    return Array.isArray(parsed) && parsed.every((x) => typeof x === "string")
-      ? parsed
-      : DEFAULT_MCP_PROTECTED_PATTERNS;
-  } catch {
-    return DEFAULT_MCP_PROTECTED_PATTERNS;
-  }
-})();
-
-function assertNotProtectedMcpTarget(targetPath: string): void {
-  const abs = projectRoot && !isAbsolute(targetPath) ? resolve(projectRoot, targetPath) : targetPath;
-  const rRoot = projectRoot ? resolve(projectRoot) : "";
-  const rData = dataDir ? resolve(dataDir) : "";
-  const allowed = rRoot && rData && rRoot !== rData && isContainedPath(rRoot, rData) ? [rRoot] : [];
-  const host = isBlockedSensitiveHostPath({
-    realTargetPath: abs,
-    dataDir,
-    allowedDataSubdirs: allowed,
-    protectedFilePatterns: protectedPatterns,
-  });
-  if (host.blocked) throw new Error(`拒绝访问或修改受保护敏感文件（${host.reason}）`);
-  const check = isProtectedSensitiveFile(targetPath, protectedPatterns);
-  if (check.protected) {
-    throw new Error(`拒绝访问或修改受保护敏感文件（命中规则「${check.matchedRule}」）`);
-  }
-}
 
 const server = new McpServer({ name: "veloom-workspace", version: "0.3.0" });
 
@@ -211,13 +120,6 @@ if (projectRoot && (!rawPhase || rawPhase === "chat_read")) {
       return guardWorkspaceDocumentResultAsync(res, grant, approvalEndpoint, extra.signal);
     }
   );
-}
-
-async function assertNoBranchRestriction() {
-  const grant = await readLiveAuthorizedChatPaths();
-  if (Object.values(grant.scopes ?? {}).some((scope) => (scope.allowedNodeIds?.length ?? 0) > 0)) {
-    throw new Error("当前仅授权查看指定导图分支，请通过 veloom_read_document 读取授权分支内容");
-  }
 }
 
 if (canvasFile) {
@@ -427,7 +329,7 @@ if (projectRoot && canOfferOfficeTools()) {
       };
     }
     const verify = await guardDocumentEdit(projectRoot, path, target, grant);
-    const initial = writtenAttachments.get(target)?.initial ?? JSON.stringify(grant);
+    const initial = getInitialWrittenAttachmentSnapshot(target, JSON.stringify(grant));
     if (
       !canOfferOfficeTools() ||
       (officeMode === "interactive" &&
@@ -437,8 +339,7 @@ if (projectRoot && canOfferOfficeTools()) {
     return {
       absPath: target,
       record: (written: OfficeWrite) => {
-        if (grant && grants.turnId && currentTurn === grants.turnId)
-          writtenAttachments.set(target, { initial, written });
+        if (grant) recordWrittenAttachment(target, grants.turnId, initial, written);
       },
       recheck: async () => {
         if (rawBefore !== JSON.stringify(await readRawAuthorizedChatPaths()))

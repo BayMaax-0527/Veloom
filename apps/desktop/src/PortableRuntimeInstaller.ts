@@ -222,7 +222,13 @@ export class PortableRuntimeInstaller {
     try {
       const manifest = JSON.parse(manifestRaw) as Partial<PortableRuntimeManifestRecord>;
       if (manifest.version !== 1) return false;
-      if (manifest.pythonVersion !== PORTABLE_PYTHON_VERSION) return false;
+      if (
+        typeof manifest.pythonVersion === "string" &&
+        manifest.pythonVersion.trim() &&
+        manifest.pythonVersion.trim() !== PORTABLE_PYTHON_VERSION
+      ) {
+        return false;
+      }
       if (manifest.status && manifest.status !== "ready") return false;
       if (!Array.isArray(manifest.packages) || manifest.packages.length === 0) return false;
       if (!PORTABLE_CORE_PACKAGES.every((pkg) => manifest.packages!.includes(pkg))) return false;

@@ -659,16 +659,7 @@ export class GoalDriver {
     this.inputs.delete(sessionId);
   }
 
-  disposeAll(): void {
-    const affectedSessions = new Set([
-      ...this.pendingWaits.keys(),
-      ...this.pendingQueuedRounds.keys(),
-      ...this.armedSessions,
-      ...this.cache.keys(),
-      ...this.suspended.keys(),
-      ...this.inputs.keys(),
-    ]);
-    for (const sessionId of affectedSessions) this.cancelPendingRound(sessionId, { replayNotices: false });
+  retireAllForOverwrite(): void {
     const retiredRuns: Array<[string, string]> = [];
     const seenPairs = new Set<string>();
     const collectRun = (sessionId: string, runId: string) => {
@@ -688,19 +679,31 @@ export class GoalDriver {
     for (const [sessionId, map] of this.inputs) {
       for (const runId of map.keys()) collectRun(sessionId, runId);
     }
+    for (const [sessionId, runId] of retiredRuns) {
+      try {
+        this.opts.onGoalRetired?.(sessionId, runId);
+      } catch {
+        // ignore retirement hook errors during backup overwrite quiesce
+      }
+    }
+  }
+
+  disposeAll(): void {
+    const affectedSessions = new Set([
+      ...this.pendingWaits.keys(),
+      ...this.pendingQueuedRounds.keys(),
+      ...this.armedSessions,
+      ...this.cache.keys(),
+      ...this.suspended.keys(),
+      ...this.inputs.keys(),
+    ]);
+    for (const sessionId of affectedSessions) this.cancelPendingRound(sessionId, { replayNotices: false });
     this.armedSessions.clear();
     this.armedSince.clear();
     this.cache.clear();
     this.suspended.clear();
     this.inputs.clear();
     this.cancelledRoundItemIds.clear();
-    for (const [sessionId, runId] of retiredRuns) {
-      try {
-        this.opts.onGoalRetired?.(sessionId, runId);
-      } catch {
-        // ignore retirement hook errors during global dispose
-      }
-    }
     for (const sessionId of affectedSessions) {
       this.emit(sessionId, null);
     }

@@ -11,7 +11,7 @@ import { distinguishMcpInstances, type McpLazyToolDef, type McpServerConfig } fr
 import { joinUniquePathDirs, readEnvPath, setSingleEnvPath } from "@veloom/shared/WinFsHelpers.js";
 import { getLoginShellPathDirs } from "./LoginShellEnv.js";
 import {
-  computeMcpServerFingerprint,
+  computeMcpConnectionFingerprint,
   getSharedMcpCatalogCache,
   type McpCatalogCache,
 } from "./McpCatalogCache.js";
@@ -79,7 +79,7 @@ function poolKey(sessionKey: string, serverId: string): string {
 }
 
 function serverFingerprint(srv: McpServerConfig): string {
-  return computeMcpServerFingerprint(srv);
+  return computeMcpConnectionFingerprint(srv);
 }
 
 function clearIdle(entry: PooledLazyBridge): void {

@@ -404,7 +404,7 @@ export async function inspectLiveDomElement(
       const liveVisible = (live.visibleText || live.name || live.label || "").trim();
       const liveNameCandidates = Array.from(
         new Set(
-          [liveVisible, axName, attrLabel, live.attrText, live.name, live.label, el.name]
+          [attrLabel, axName, liveVisible, live.attrText, live.name, live.label, el.name]
             .map((v) => (typeof v === "string" ? v.trim() : ""))
             .filter(Boolean)
         )
@@ -412,7 +412,7 @@ export async function inspectLiveDomElement(
       return {
         url: currentUrl,
         element: el,
-        liveName: liveVisible || axName || attrLabel || el.name,
+        liveName: attrLabel || axName || liveVisible || el.name,
         liveNameCandidates,
         liveInputType: attrType || live.type || live.inputType || el.inputType,
       };

@@ -382,7 +382,12 @@ export class SubagentService {
       if (!privacyRoute.ok) return { ok: false, error: privacyRoute.error };
       let effectiveProviderKind: SubagentProviderKind = providerKind;
       if (privacyRoute.overrideProviderId) {
-        if (isApiProviderId(privacyRoute.overrideProviderId) && effectiveProviderKind === "acp") {
+        if (
+          isApiProviderId(privacyRoute.overrideProviderId) &&
+          effectiveProviderKind === "acp" &&
+          !effectiveLocalOnly &&
+          !requestedProviderId
+        ) {
           effectiveProviderKind = "spawn";
         } else if (
           !isApiProviderId(privacyRoute.overrideProviderId) &&

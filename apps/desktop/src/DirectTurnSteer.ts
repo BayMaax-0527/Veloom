@@ -65,7 +65,7 @@ export async function shouldInterruptSteerForPrivacyTarget(params: {
   currentModelId?: string | null;
 }): Promise<boolean> {
   if (!isPrivacyModeEnabled(params.rt.cachedPreferences)) return false;
-  const profiles = await params.rt.configStore.listApiProfiles().catch(() => []);
+  const profiles = (await params.rt.configStore?.listApiProfiles?.().catch(() => [])) ?? [];
   const acpProviders = await import("./MainIpcCliAgents.js")
     .then((m) => m.detectDesktopAcpProviders(params.rt, { onlyInstalledOrAdded: true }))
     .catch(() => []);

@@ -14,7 +14,11 @@ import {
   probeCliAuthStatus,
   readCachedAcpRegistry,
 } from "@veloom/acp-gateway";
-import { BLOCKED_CLAUDE_POLICY_REASON, isBlockedCliProviderId } from "@veloom/shared/BlockedProviders.js";
+import {
+  assertAllowedCliProvider,
+  BLOCKED_CLAUDE_POLICY_REASON,
+  isBlockedCliProviderId,
+} from "@veloom/shared/BlockedProviders.js";
 import { isContainedPath } from "@veloom/shared/SecurityRules.js";
 import type {
   CliCatalogItem,
@@ -118,6 +122,7 @@ export function assertSafeCliPackageArg(pkg: string, label: string): string {
 
 export function assertSafeCliProviderId(providerId: string): string {
   const trimmed = providerId.trim();
+  assertAllowedCliProvider({ providerId: trimmed });
   if (!SAFE_CLI_PROVIDER_ID_RE.test(trimmed)) {
     throw new Error(`非法的 CLI 代理标识：${providerId}`);
   }

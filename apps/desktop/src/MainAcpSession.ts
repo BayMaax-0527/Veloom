@@ -346,10 +346,7 @@ export async function ensureLiveSession(
       }
 
       if (ev.type === "current_mode_update") {
-        const nextConfig = {
-          ...entry.configState,
-          currentModeId: ev.currentModeId,
-        };
+        const nextConfig = { ...entry.configState, currentModeId: ev.currentModeId };
         handleLiveAcpModeNotification({
           rt,
           sessionId,
@@ -366,12 +363,8 @@ export async function ensureLiveSession(
         entry.nativeCommands = new Set(
           ev.commands.map((command) => command.name.replace(/^\/+/, "").toLowerCase())
         );
-        entry.configState = {
-          ...entry.configState,
-          commands: ev.commands,
-        };
-        const cmdSignal = detectNativeCuaFromHandshake({ commands: ev.commands });
-        if (cmdSignal.detected) {
+        entry.configState = { ...entry.configState, commands: ev.commands };
+        if (detectNativeCuaFromHandshake({ commands: ev.commands }).detected) {
           void recordNativeCuaSignal({
             dataDir: rt.dataDir,
             providerId: entry.providerId,
@@ -398,10 +391,8 @@ export async function ensureLiveSession(
       if (ev.type === "session_info_update") {
         if (rt.autoTitleEligibleSessions.has(sessionId)) {
           const customInstructions = rt.cachedPreferences.agent?.customInstructions?.trim() || "";
-          const rawTitle =
-            typeof ev.title === "string"
-              ? (getAcpPiiUnmasker(entry)?.shield?.unmask(ev.title) ?? ev.title)
-              : ev.title;
+          const shield = getAcpPiiUnmasker(entry)?.shield;
+          const rawTitle = typeof ev.title === "string" && shield ? shield.unmask(ev.title) : ev.title;
           const cleanTitle = sanitizeAutoSessionTitle(rawTitle, { customInstructions });
           if (cleanTitle) {
             try {
@@ -409,7 +400,7 @@ export async function ensureLiveSession(
               rt.autoTitleEligibleSessions.delete(sessionId);
               sendEvent(rt, { type: "session_updated", sessionId, session: updated });
             } catch {
-              // ignore rename failure
+              /* ignore rename failure */
             }
           }
         }

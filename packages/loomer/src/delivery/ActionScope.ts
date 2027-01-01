@@ -77,9 +77,9 @@ export function sentBindings(auth: DeliveryAuthorization, sender: DeliveryBindin
  */
 export function standaloneRecipient(text: string, candidate: string): boolean {
   if (!mailbox(candidate)) return false;
-  const targetLower = mailAddress(candidate).toLowerCase();
+  const target = mailAddress(candidate);
   const tokens = text.match(/[a-z0-9.!#$%&'*+/=?^_`{|}~@-]+/gi) ?? [];
-  return tokens.some((t) => mailAddress(t.replace(/\.$/, "")).toLowerCase() === targetLower);
+  return tokens.some((t) => mailAddress(t.replace(/\.$/, "")) === target);
 }
 
 function principalDigest(auth: DeliveryAuthorization, namespace: Namespace): string {

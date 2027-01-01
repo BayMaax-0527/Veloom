@@ -379,26 +379,39 @@ test("Preload: --veloom-workbench-window enforces minimal-privilege allowlist an
   const exposed = bridge.exposedMainWorld.get("veloom") as Record<string, Record<string, unknown>>;
   ok(exposed, "Preload must expose window.veloom");
   const forbidden =
-    "providers,projects,sessions,schedules,extensions,usage,search,loom2,loomiPopup,quickInbox,portableRuntime,computerUse,webSearch";
+    "providers,projects,sessions,schedules,extensions,usage,search,loomiPopup,portableRuntime,computerUse,webSearch";
   for (const ns of forbidden.split(",")) eq(exposed[ns], undefined, `Privileged '${ns}' must be undefined`);
   const allowedNs =
-    "agent,browserBridge,chat,diagnostics,files,git,settings,speech,surface,terminal,workbench";
+    "agent,browserBridge,chat,diagnostics,files,git,loom2,quickInbox,settings,speech,surface,terminal,workbench";
   deq(Object.keys(exposed).sort(), allowedNs.split(","));
   const pruned: Array<[string, string]> = [
     ["settings", "setPreferences,setTheme,getPermissionPolicy,setPermissionPolicy"],
     ["chat", "send,retryFromMessage,cancel,respondPermission,respondElicitation"],
     ["files", "pickExternalPaths,inspectLocalPaths,resolveDroppedFiles,generateOffice"],
-    ["speech", "install,cancelInstall,uninstall,onInstallProgress"],
-    ["agent", "steer,queueFollowup,resolvePlanReview,listJobs,killJob"],
+    ["speech", "install,cancelInstall,uninstall"],
+    ["agent", "steer,queueFollowup,listJobs,killJob"],
     ["workbench", "restoreLayout,onForwardedToMainChat"],
+    ["quickInbox", "pickFiles,listDays,readDay,deleteEntry"],
+    ["loom2", "listAttachableFiles"],
   ];
   for (const [ns, csv] of pruned)
     for (const m of csv.split(",")) eq(exposed[ns]?.[m], undefined, `${ns}.${m}`);
+  const loom2Core = exposed.loom2?.core as Record<string, unknown> | undefined;
+  for (const m of "lite,setEnabled,configure,clearSource,inspectConnector,retry,saveQuote,previewBriefExport,exportBrief".split(
+    ","
+  )) {
+    eq(loom2Core?.[m], undefined, `loom2.core.${m}`);
+  }
   for (const fn of [
     exposed.settings.getPreferences,
     exposed.chat.onEvent,
     exposed.files.readText,
     exposed.agent.createSidechat,
+    exposed.agent.resolvePlanReview,
+    exposed.speech.onInstallProgress,
+    exposed.quickInbox.submit,
+    exposed.loom2.createManualTodo,
+    loom2Core?.overview,
   ])
     eq(typeof fn, "function");
   await (exposed.terminal.attach as (id: string, owner?: string) => Promise<unknown>)("term-9", "det-1");

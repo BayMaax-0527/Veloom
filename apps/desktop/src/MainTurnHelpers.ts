@@ -217,7 +217,7 @@ export function collectSessionAuthorizedPaths(
       // A citation may originate directly from a project preview. It is scoped to
       // this turn and to the revision verified when binding the document.
       if (
-        rt.authorizedChatLocalPaths.has(att.path) ||
+        rt.authorizedChatLocalPaths?.has(att.path) ||
         rehydratedPaths?.has(att.path) ||
         (att.kind === "file" &&
           att.docScope &&

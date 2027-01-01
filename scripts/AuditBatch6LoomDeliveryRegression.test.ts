@@ -13,7 +13,10 @@ import {
 } from "../apps/desktop/src/CoreDeliveryRouting.js";
 import { hasDuePreMeetingBrief } from "../apps/desktop/src/LiteAssistantOps.js";
 import { resolveBriefExportBundle } from "../apps/desktop/src/LoomiBriefExport.js";
-import { computeMcpServerFingerprint } from "../apps/desktop/src/McpCatalogCache.js";
+import {
+  computeMcpConnectionFingerprint,
+  computeMcpServerFingerprint,
+} from "../apps/desktop/src/McpCatalogCache.js";
 import { resolveTurnOfficeConnectorScope } from "../apps/desktop/src/OfficeConnectorTools.js";
 import { resolveTrustedCliCommandOverride } from "../apps/desktop/src/CoreConnectorCli.js";
 import { buildScheduledPrompt } from "../apps/desktop/src/ScheduledContext.js";
@@ -372,10 +375,14 @@ test("AUD-33 & AUD-73: hasDuePreMeetingBrief uses hashed dedupe_key + hasBriefab
   }
 });
 
-test("AUD-34: standalone outbound follow-up matches In-Reply-To or subject fallback, marks overdue draft deliverable, and normalizes mixed-case email recipients", () => {
+test("AUD-34: standalone outbound follow-up matches In-Reply-To or subject fallback, marks overdue draft deliverable, and folds mixed-case email domains while preserving local-part", () => {
   assert.equal(
-    standaloneRecipient("Please send the contract to Alice.Ops@Partner.Example", "alice.ops@partner.example"),
+    standaloneRecipient("Please send the contract to alice.ops@Partner.Example", "alice.ops@partner.example"),
     true
+  );
+  assert.equal(
+    standaloneRecipient("Please send the contract to alice.ops@partner.example", "Alice.Ops@partner.example"),
+    false
   );
 
   const store = new LoomLiteDb(":memory:");
@@ -465,26 +472,22 @@ test("AUD-34: standalone outbound follow-up matches In-Reply-To or subject fallb
 test("AUD-35..39: MCP auth header fingerprint changes on token rotation, loomer_correct_fact enforces allowPrincipalIngest, mergeSnapshots remaps focused_card_id, ScheduledContext captures docPaths for privacy, PluginOptionProbe rejects untrusted CLI paths, and resolveTurnOfficeConnectorScope preserves domain & busyCalendarIds", async (t) => {
   const dir = await makeTempDir(t, "vl-aud35-");
 
-  // AUD-35: OAuth token rotation produces distinct non-plaintext SHA-256 fingerprints
-  const fp1 = computeMcpServerFingerprint({
+  // AUD-35: OAuth token rotation produces distinct connection fingerprints while keeping disk catalog fingerprint stable
+  const srvV1 = {
     id: "srv1",
     name: "Remote",
-    source: "user",
-    transport: "http",
+    source: "user" as const,
+    transport: "http" as const,
     url: "https://mcp.example.com",
     enabled: true,
     headers: { Authorization: "Bearer token-v1" },
-  });
-  const fp2 = computeMcpServerFingerprint({
-    id: "srv1",
-    name: "Remote",
-    source: "user",
-    transport: "http",
-    url: "https://mcp.example.com",
-    enabled: true,
+  };
+  const srvV2 = {
+    ...srvV1,
     headers: { Authorization: "Bearer token-v2" },
-  });
-  assert.notEqual(fp1, fp2);
+  };
+  assert.notEqual(computeMcpConnectionFingerprint(srvV1), computeMcpConnectionFingerprint(srvV2));
+  assert.equal(computeMcpServerFingerprint(srvV1), computeMcpServerFingerprint(srvV2));
 
   // AUD-35: Non-skill scheduled task includes docPaths in privacyInputs & privacyPaths
   const docFile = join(dir, "payroll.xlsx");

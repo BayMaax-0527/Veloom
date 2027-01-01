@@ -67,6 +67,19 @@ function toOpenAiContentParts(content: unknown): Wire[] {
   return [];
 }
 
+function isPinnedKvCacheAnchorUserTurn(msg: Wire): boolean {
+  if (typeof msg.content === "string") {
+    return msg.content.trimStart().startsWith("<loomi_owner_profile>");
+  }
+  if (Array.isArray(msg.content)) {
+    const first = msg.content[0] as { type?: unknown; text?: unknown } | undefined;
+    return first?.type === "text" && typeof first.text === "string"
+      ? first.text.trimStart().startsWith("<loomi_owner_profile>")
+      : false;
+  }
+  return false;
+}
+
 function mergeConsecutiveWireUserTurns(
   protocol: "openai-compatible" | "gemini",
   wireMessages: readonly Wire[]
@@ -82,7 +95,7 @@ function mergeConsecutiveWireUserTurns(
         };
         continue;
       }
-      if (protocol === "openai-compatible") {
+      if (protocol === "openai-compatible" && !isPinnedKvCacheAnchorUserTurn(prev)) {
         if (typeof prev.content === "string" && typeof msg.content === "string") {
           merged[merged.length - 1] = {
             ...prev,

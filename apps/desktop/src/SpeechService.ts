@@ -783,7 +783,7 @@ export class SpeechService {
     const session = this.activeSession;
     if (!session || session.id !== sessionId) return { ok: true };
     this.activeSession = null;
-    await this.cleanupSessionWav(session.wavRecorder, session.recordedAudioPath, reason === "user");
+    await this.cleanupSessionWav(session.wavRecorder, session.recordedAudioPath, reason !== "external");
     if (session.engine === "local_sensevoice" && this.worker && !this.worker.killed) {
       await this.sendWorkerRpc({ type: "cancel_session", sessionId }, 5_000).catch(() => {});
     }

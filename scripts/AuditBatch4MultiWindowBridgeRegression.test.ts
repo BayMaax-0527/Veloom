@@ -192,9 +192,9 @@ test("AUD-02, AUD-24, AUD-30, AUD-32: detached workbench and #loomi popup preloa
   assert.equal(typeof detached.agent.getWorkflowState, "function");
   assert.equal(typeof detached.agent.resolvePlanReview, "function");
   assert.equal(typeof detached.agent.onWorkflowUpdated, "function");
-  assert.equal(typeof detached.quickInbox.submit, "function");
-  assert.equal(typeof detached.loom2.createManualTodo, "function");
-  assert.equal(typeof detached.loom2.core.overview, "function");
+  assert.equal(typeof detached.quickInbox?.submit, "function");
+  assert.equal(typeof detached.loom2?.createManualTodo, "function");
+  assert.equal(typeof detached.loom2?.core.overview, "function");
 
   const popup = buildLoomiPopupApi(full);
   assert.equal(typeof popup.files.openExternalUrl, "function");

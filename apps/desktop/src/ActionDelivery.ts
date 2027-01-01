@@ -37,6 +37,8 @@ export type AppliedProduct = {
   cardId: string;
   productId: string;
   revision: number;
+};
+export type AppliedDeliveryEnvelope = {
   messageId?: string;
   mailboxSource?: string;
 };
@@ -50,7 +52,7 @@ export class ActionDelivery extends DesktopDelivery {
     rt: MainRuntime,
     db: DatabaseSync,
     access: () => Promise<DeliveryAccess>,
-    changed: (applied?: AppliedProduct) => void,
+    changed: (applied?: AppliedProduct, envelope?: AppliedDeliveryEnvelope) => void,
     options: {
       now?: () => number;
       confirm?: ConfirmDelivery;
@@ -119,17 +121,17 @@ export class ActionDelivery extends DesktopDelivery {
           envMeta?.from && envMeta.from.includes("@")
             ? outboundMessageId(result.receipt.ticket, envMeta.from)
             : undefined;
+        const envelope: AppliedDeliveryEnvelope | undefined =
+          msgId || envMeta?.source
+            ? {
+                ...(msgId ? { messageId: msgId } : {}),
+                ...(envMeta?.source ? { mailboxSource: envMeta.source } : {}),
+              }
+            : undefined;
         try {
           changed(
-            id.startsWith("mandate:")
-              ? undefined
-              : {
-                  cardId: id,
-                  productId: proposal,
-                  revision,
-                  ...(msgId ? { messageId: msgId } : {}),
-                  ...(envMeta?.source ? { mailboxSource: envMeta.source } : {}),
-                }
+            id.startsWith("mandate:") ? undefined : { cardId: id, productId: proposal, revision },
+            envelope
           );
         } catch {
           /* The receipt is already committed. */

@@ -231,7 +231,10 @@ export async function confirmSurfaceAction(
   const host =
     senderWin && !senderWin.isDestroyed()
       ? senderWin
-      : rt.loomiPopup?.webContents === event.sender && !rt.loomiPopup.isDestroyed()
+      : rt.loomiPopup &&
+          event.sender &&
+          rt.loomiPopup.webContents === event.sender &&
+          !rt.loomiPopup.isDestroyed()
         ? rt.loomiPopup
         : rt.mainWindow;
   if (!dialog?.showMessageBox || !host || host.isDestroyed() || !host.isVisible()) {
