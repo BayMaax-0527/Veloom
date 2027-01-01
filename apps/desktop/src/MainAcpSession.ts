@@ -21,7 +21,7 @@ import {
   syncLiveAcpSessionForPlanMode,
 } from "./MainAcpConfig.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
-import { applyAcpPiiUnmasker } from "./TurnPrivacyRouter.js";
+import { applyAcpPiiUnmasker, getAcpPiiUnmasker } from "./TurnPrivacyRouter.js";
 import { veloomLogger } from "./VeloomLogger.js";
 
 export {
@@ -398,7 +398,11 @@ export async function ensureLiveSession(
       if (ev.type === "session_info_update") {
         if (rt.autoTitleEligibleSessions.has(sessionId)) {
           const customInstructions = rt.cachedPreferences.agent?.customInstructions?.trim() || "";
-          const cleanTitle = sanitizeAutoSessionTitle(ev.title, { customInstructions });
+          const rawTitle =
+            typeof ev.title === "string"
+              ? (getAcpPiiUnmasker(entry)?.shield?.unmask(ev.title) ?? ev.title)
+              : ev.title;
+          const cleanTitle = sanitizeAutoSessionTitle(rawTitle, { customInstructions });
           if (cleanTitle) {
             try {
               const updated = rt.db.renameSession(sessionId, cleanTitle);

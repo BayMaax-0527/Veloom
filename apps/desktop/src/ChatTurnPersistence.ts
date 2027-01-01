@@ -316,20 +316,22 @@ export function scheduleApiAutoTitleTask(
           let targetProfile = profile;
           let targetProviderId = providerId;
           let targetModelId = modelId;
+          let titleShield: ReturnType<typeof createReversiblePiiShield> | null = null;
           if (resolved.target?.profile && isLocalOnlyModelEndpoint(resolved.target.profile.baseUrl)) {
             targetProfile = resolved.target.profile;
             targetProviderId = resolved.target.providerId;
             targetModelId = resolved.target.modelId;
           } else {
-            const shield = createReversiblePiiShield();
-            userText = shield.mask(userText).text;
-            assistantText = shield.mask(assistantText).text;
+            titleShield = createReversiblePiiShield();
+            userText = titleShield.mask(userText).text;
+            assistantText = titleShield.mask(assistantText).text;
           }
           return runApiAutoSessionTitleTask(
             {
               autoTitleEligibleSessions: rt.autoTitleEligibleSessions,
               getSession: (id) => rt.db.getSession(id),
-              renameSession: (id, nextTitle) => rt.db.renameSession(id, nextTitle),
+              renameSession: (id, nextTitle) =>
+                rt.db.renameSession(id, titleShield ? titleShield.unmask(nextTitle) : nextTitle),
               emitSessionUpdated: (id, updated) =>
                 sendEvent(rt, { type: "session_updated", sessionId: id, session: updated }),
               recordUsage: (usage, durationMs) => {

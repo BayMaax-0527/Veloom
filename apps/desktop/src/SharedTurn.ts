@@ -237,10 +237,12 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
       ...(approvalCacheKey && approvalCacheKey !== sessionId ? [approvalCacheKey] : []),
     ];
     const releaseActiveTaintGuard = registerActiveTurnTaintGuard(rt, activeTaintKeys, taintGuard);
-    const releaseSubagentConstraints = rt.subagents?.bindTurnConstraints?.(
-      sessionId,
-      access || localOnlyTurn ? { access, localOnly: localOnlyTurn } : null
-    );
+    const releaseSubagentConstraints = rt.subagents?.bindTurnConstraints?.(sessionId, {
+      ...(access ? { access } : {}),
+      ...(localOnlyTurn ? { localOnly: true } : {}),
+      preferredProviderId: providerId,
+      preferredModelId: modelId ?? params.turnModel?.modelId ?? null,
+    });
     const releaseSubagentTaint = rt.subagents?.bindTurnTaintGuard?.(sessionId, taintGuard);
     const onTurnAbortReleaseConstraints = () => {
       releaseBindings?.();
@@ -812,19 +814,9 @@ export async function executeNative({
       history: !nativeCommand && !entry.handoffInjected ? prior : undefined,
     });
 
-    outboundBlocks = blockRawCloudImages
-      ? contentBlocks.map((block) =>
-          block.type === "image"
-            ? ({
-                type: "text",
-                text: "[隐私保护：已拦截未脱敏原图发往外部 ACP 模型，请使用本机隐私模型或先手动打码]",
-              } as const)
-            : block
-        )
-      : contentBlocks;
     let effectivePiiShield = Boolean(enablePiiShield);
     if (!effectivePiiShield && isPrivacyModeEnabled(rt.cachedPreferences)) {
-      const compiledTexts = outboundBlocks
+      const compiledTexts = contentBlocks
         .filter(
           (b): b is Extract<typeof b, { type: "text" }> => b.type === "text" && typeof b.text === "string"
         )
@@ -834,6 +826,17 @@ export async function executeNative({
         effectivePiiShield = true;
       }
     }
+    const effectiveBlockImages = Boolean(blockRawCloudImages || effectivePiiShield);
+    outboundBlocks = effectiveBlockImages
+      ? contentBlocks.map((block) =>
+          block.type === "image"
+            ? ({
+                type: "text",
+                text: "[隐私保护：已拦截未脱敏原图发往外部 ACP 模型，请使用本机隐私模型或先手动打码]",
+              } as const)
+            : block
+        )
+      : contentBlocks;
     if (effectivePiiShield) {
       const shield = createReversiblePiiShield();
       outboundBlocks = outboundBlocks.map((block) => {
@@ -850,9 +853,11 @@ export async function executeNative({
       };
     }
     setAcpPiiUnmasker(entry, acpPiiUnmasker);
+    entry.activeBlockRawCloudImages = effectiveBlockImages;
   } catch (err) {
     releaseActiveTaintGuard();
     setAcpPiiUnmasker(entry, undefined);
+    entry.activeBlockRawCloudImages = undefined;
     await replica?.finish().catch(() => {});
     throw err;
   }
@@ -916,6 +921,7 @@ export async function executeNative({
     await entry.mediaWorkQueue.catch(() => {});
     entry.inTurn = false;
     setAcpPiiUnmasker(entry, undefined);
+    entry.activeBlockRawCloudImages = undefined;
     entry.turnTaintGuard = undefined;
     entry.activeDocumentScopes = undefined;
     entry.activeAuthorizedPaths = undefined;

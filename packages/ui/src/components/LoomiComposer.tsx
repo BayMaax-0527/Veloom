@@ -181,6 +181,10 @@ export function LoomiComposer({
     value: input,
     onChange: setInput,
     scopeKey: key,
+    projectId: project?.id ?? null,
+    projectRoot: project?.path ?? null,
+    privacyProtected,
+    domain,
     readScopedValue: (owner) => agent.read(owner).text,
     onChangeScopedValue: (owner, text) =>
       agent.edit(owner, (old) => ({ text, domain: old.domain ?? (owner === key ? domain : undefined) })),

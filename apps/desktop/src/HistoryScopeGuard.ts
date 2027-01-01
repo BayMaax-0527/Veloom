@@ -7,6 +7,8 @@ import type { HistoryScope } from "./ConversationHistory.js";
 export interface SubagentExecutionConstraints {
   access?: TaskAccess;
   localOnly?: boolean;
+  preferredProviderId?: ProviderId;
+  preferredModelId?: string | null;
 }
 
 export { isLocalOnlyModelEndpoint };
@@ -40,8 +42,17 @@ export function verifyHistoryScopeForTarget(params: {
   targetProfile?: ApiProviderProfile | null;
   localOnly?: boolean;
   privacyModeEnabled?: boolean;
+  privacyRoutedTargetAuthorized?: boolean;
 }): { ok: true } | { ok: false; error: string } {
-  const { scope, hasHistory, targetProviderId, targetProfile, localOnly, privacyModeEnabled } = params;
+  const {
+    scope,
+    hasHistory,
+    targetProviderId,
+    targetProfile,
+    localOnly,
+    privacyModeEnabled,
+    privacyRoutedTargetAuthorized,
+  } = params;
 
   if (localOnly && privacyModeEnabled !== false) {
     if (!targetProfile) {
@@ -65,19 +76,21 @@ export function verifyHistoryScopeForTarget(params: {
         error: "父会话历史接收方尚未核验，请先在主对话完成历史核对后再发起派生对话。",
       };
     }
-    if (scope.provider && scope.provider !== targetProviderId) {
-      return {
-        ok: false,
-        error: `目标模型提供方 (${targetProviderId}) 与父会话已核验接收方 (${scope.provider}) 不一致，已阻止跨提供方外泄历史。`,
-      };
-    }
-    const salt = scope.salt ?? scope.stream;
-    const expected = computeHistoryRecipientDigest(salt, targetProfile ?? null);
-    if (scope.recipient !== expected) {
-      return {
-        ok: false,
-        error: "父会话模型连接地址或凭据已变更，已阻止未经用户核对发送历史记录。",
-      };
+    if (!privacyRoutedTargetAuthorized) {
+      if (scope.provider && scope.provider !== targetProviderId) {
+        return {
+          ok: false,
+          error: `目标模型提供方 (${targetProviderId}) 与父会话已核验接收方 (${scope.provider}) 不一致，已阻止跨提供方外泄历史。`,
+        };
+      }
+      const salt = scope.salt ?? scope.stream;
+      const expected = computeHistoryRecipientDigest(salt, targetProfile ?? null);
+      if (scope.recipient !== expected) {
+        return {
+          ok: false,
+          error: "父会话模型连接地址或凭据已变更，已阻止未经用户核对发送历史记录。",
+        };
+      }
     }
   }
 
@@ -100,10 +113,18 @@ export function mergeSubagentConstraints(
 ): SubagentExecutionConstraints | undefined {
   if (!parent && !child) return undefined;
   const localOnly = Boolean(parent?.localOnly || child?.localOnly);
+  const preferredProviderId = child?.preferredProviderId ?? parent?.preferredProviderId;
+  const preferredModelId =
+    child?.preferredModelId !== undefined ? child.preferredModelId : parent?.preferredModelId;
   const pa = parent?.access;
   const ca = child?.access;
   if (!pa && !ca) {
-    return localOnly ? { localOnly: true } : undefined;
+    if (!localOnly && !preferredProviderId && preferredModelId === undefined) return undefined;
+    return {
+      ...(localOnly ? { localOnly: true } : {}),
+      ...(preferredProviderId ? { preferredProviderId } : {}),
+      ...(preferredModelId !== undefined ? { preferredModelId } : {}),
+    };
   }
   const base = ca ?? pa!;
   const mergedAccess: TaskAccess = {
@@ -119,6 +140,8 @@ export function mergeSubagentConstraints(
   return {
     access: mergedAccess,
     ...(localOnly ? { localOnly: true } : {}),
+    ...(preferredProviderId ? { preferredProviderId } : {}),
+    ...(preferredModelId !== undefined ? { preferredModelId } : {}),
   };
 }
 

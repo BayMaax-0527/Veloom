@@ -134,6 +134,37 @@ export async function resolveLoomiTurnPrivacyRoute<TModel extends LoomiTurnModel
   const attachmentFileSnippets = privacyModeEnabled
     ? await extractAttachmentPrivacySnippets(initialAttachments)
     : [];
+  const preinjectedTexts: string[] = [];
+  if (privacyModeEnabled) {
+    let budget = 64_000;
+    const pushBounded = (val: string | null | undefined) => {
+      if (!val || budget <= 0) return;
+      const slice = val.slice(0, budget);
+      preinjectedTexts.push(slice);
+      budget -= slice.length;
+    };
+    for (const c of input.selected) {
+      pushBounded(c.title);
+      pushBounded(c.prepared_summary);
+      pushBounded(c.facets_json);
+    }
+    for (const f of ctx.facts.slice(0, 80)) {
+      pushBounded(f.narrative);
+      pushBounded(f.correction_note);
+    }
+    for (const o of ctx.os.slice(0, 20)) {
+      pushBounded(o.title);
+      pushBounded(o.raw_text?.slice(0, 4_000));
+    }
+    for (const w of ctx.works.slice(0, 40)) {
+      pushBounded(w.title);
+      pushBounded(w.counterparty_name);
+      pushBounded(w.progress_note);
+    }
+    for (const h of input.history.slice(-12)) {
+      pushBounded(h.content_md?.slice(0, 4_000));
+    }
+  }
   const loomiNeedsPrivacy =
     privacyModeEnabled &&
     evaluatePrivacySignals({
@@ -141,6 +172,7 @@ export async function resolveLoomiTurnPrivacyRoute<TModel extends LoomiTurnModel
         r.text,
         ...collectAttachmentTexts(initialAttachments),
         ...attachmentFileSnippets,
+        ...preinjectedTexts,
         ...(extraTexts ?? []),
       ],
       hasLocalOnlyMaterial: initialHasLocalOnly,

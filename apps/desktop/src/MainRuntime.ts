@@ -109,6 +109,7 @@ export interface LiveSessionEntry {
   activeReplication?: Awaited<ReturnType<typeof import("./ReplicationTurn.js").prepareReplicationTurn>>;
   activePythonRunId?: string;
   activeDocumentScopes?: ReadonlyMap<string, DocumentScope>;
+  activeBlockRawCloudImages?: boolean;
   activeEventSessionId?: string;
   foregroundHooks?: LiveSessionForegroundHooks;
   materialReply?: string;

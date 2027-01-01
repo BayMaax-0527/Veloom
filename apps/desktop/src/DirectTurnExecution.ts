@@ -197,7 +197,8 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
     });
   };
   let overflowRecoveredStream: string | null = null;
-  const commitDirectScope = (opts?: { unverified?: boolean }) => {
+  let egressCtxRef: ReturnType<typeof prepareTurnEgressContext> | null = null;
+  const commitDirectScope = (opts?: Parameters<typeof handoff.commit>[0]) => {
     if (overflowRecoveredStream && !brief && !isLikelyNativeCommand) {
       if (commitOverflowRecoveredScope(rt, sessionId, overflowRecoveredStream, opts)) return;
     }
@@ -388,6 +389,7 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
       messages: history,
       documentScopes,
     });
+    egressCtxRef = egressCtx;
 
     const baseCallbacks = apiTurnEvents(sessionId, emitTurnEvent);
     const turnCallbacks = createDirectTurnCallbacks({
@@ -402,6 +404,7 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
       thoughtUnmasker: {
         push: (chunk) => (egressCtx.thoughtUnmasker ? egressCtx.thoughtUnmasker.push(chunk) : chunk),
       },
+      getShield: () => egressCtx.shield,
       onExternalTainted: (src) => markExternalTainted?.(src),
       onNativeGroundingCount,
       onUsageCommitted,
@@ -416,6 +419,7 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
       projectRoot: project.path,
       providerId: sess.providerId,
       modelId: sess.modelId || profile.defaultModel || profile.models[0],
+      profile,
       loomReferenceEnabled: !brief && Boolean(sess.loomReferenceEnabled),
       brief,
       retryMessages,
@@ -426,6 +430,8 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
       imageAccess,
       resolveMentions,
       sessionAuthorizedPaths,
+      documentScopes: documentScopes as Map<string, DocumentScope>,
+      blockRawCloudImages,
       checkpointRecorder,
       egressCtx,
       onUserMessageSaved: (id) => {
@@ -465,7 +471,11 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
                 )
                   egressCtx.recordDynamicRead(cleanArgs.path, toolName);
                 let nextRes = res;
-                if (blockRawCloudImages && !isLocalOnlyModelEndpoint(profile.baseUrl) && res.images?.length) {
+                if (
+                  (blockRawCloudImages || Boolean(egressCtx.shield)) &&
+                  !isLocalOnlyModelEndpoint(profile.baseUrl) &&
+                  res.images?.length
+                ) {
                   const strippedCount = res.images.length;
                   const note = `[隐私保护：已拦截 ${strippedCount} 张动态读取的未脱敏原图发往云端模型，请使用本机隐私模型或先手动打码]`;
                   nextRes = {
@@ -512,8 +522,19 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
       });
     };
 
+    const resolvedTurnModelId = sess.modelId || profile.defaultModel || profile.models[0] || null;
+    const commitEffectiveScope = (opts?: { unverified?: boolean }) =>
+      commitDirectScope({
+        ...opts,
+        provider: sess.providerId,
+        model: resolvedTurnModelId,
+        profile,
+      });
+
     let result: { stopReason: string };
-    if (handoff.notice && handoff.restrictsHistory) handoff.commit();
+    if (handoff.notice && handoff.restrictsHistory) {
+      handoff.commit({ provider: sess.providerId, model: resolvedTurnModelId, profile });
+    }
     try {
       result = await executeDirectTurn(history);
     } catch (turnErr) {
@@ -557,13 +578,16 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
     if (wasCancelled) {
       recordDirectUsage();
       if (retry) throw new Error("已停止重新生成，原对话仍可继续使用");
+      const isSteerInterrupt = Boolean(rt.steerInterruptSessions?.has(sessionId));
       saveCancelledAssistant({
         rt,
         sessionId,
         providerId: sess.providerId,
         rawBlocks: currentBlocks,
         handoffNotice: getHandoffNotice(),
-        commitCancelled: () => commitDirectScope({ unverified: Boolean(handoff.notice) }),
+        silentSteerInterrupt: isSteerInterrupt,
+        commitCancelled: () =>
+          commitEffectiveScope({ unverified: Boolean(handoff.notice) && !isSteerInterrupt }),
       });
       return { ok: true, outcome: "cancelled" };
     }
@@ -579,7 +603,7 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
       },
       result.stopReason
     );
-    commitDirectScope();
+    commitEffectiveScope();
     if (!brief) confirmRecipient();
     recordDirectUsage();
     sendEvent(rt, {
@@ -595,7 +619,7 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
       sessionId,
       projectId: project.id,
       providerId: sess.providerId,
-      modelId: sess.modelId || profile.defaultModel || profile.models[0] || null,
+      modelId: resolvedTurnModelId,
       profile,
       userText: trimmed,
       assistantText: saved.content,
@@ -608,15 +632,32 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
       );
     return { ok: true, outcome: "completed", shouldAutoCompact };
   } catch (error) {
+    egressCtxRef?.flushAll(
+      (chunk) => {
+        if (chunk) emitTurnEvent({ type: "text_delta", sessionId, text: chunk });
+      },
+      (chunk) => {
+        if (chunk) emitTurnEvent({ type: "thought_delta", sessionId, text: chunk });
+      }
+    );
     recordDirectUsage();
+    const fallbackModelId = sess.modelId || profile.defaultModel || profile.models[0] || null;
     if (!retry && signal.aborted) {
+      const isSteerInterrupt = Boolean(rt.steerInterruptSessions?.has(sessionId));
       saveCancelledAssistant({
         rt,
         sessionId,
         providerId: sess.providerId,
         rawBlocks: blockAccumulator.getBlocks(),
         handoffNotice: getHandoffNotice(),
-        commitCancelled: () => commitDirectScope({ unverified: Boolean(handoff.notice) }),
+        silentSteerInterrupt: isSteerInterrupt,
+        commitCancelled: () =>
+          commitDirectScope({
+            unverified: Boolean(handoff.notice) && !isSteerInterrupt,
+            provider: sess.providerId,
+            model: fallbackModelId,
+            profile,
+          }),
       });
       return { ok: true, outcome: "cancelled" };
     }
@@ -629,7 +670,13 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
         providerId: sess.providerId,
         rawBlocks: buildInterruptedErrorBlocks(partialBlocks, message),
         handoffNotice: getHandoffNotice(),
-        commitCancelled: () => commitDirectScope({ unverified: Boolean(handoff.notice) }),
+        commitCancelled: () =>
+          commitDirectScope({
+            unverified: Boolean(handoff.notice),
+            provider: sess.providerId,
+            model: fallbackModelId,
+            profile,
+          }),
       });
     } else markSavedUserTurnFailed(message);
     emitTurnErrorIfSessionPresent(rt, sessionId, message);

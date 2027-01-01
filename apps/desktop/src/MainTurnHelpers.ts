@@ -9,6 +9,7 @@ import type {
   TurnInboxItem,
 } from "@veloom/shared/Types.js";
 import { parsePlanSlashCommand, TODO_WRITE_TOOL_NAME } from "./AgentWorkflowSchemas.js";
+import { computeHistoryRecipient } from "./ChatHandoff.js";
 import { buildApiChatHistory } from "./ChatImageHistory.js";
 import { scopedHistory } from "./ConversationHistory.js";
 import { syncLiveAcpSessionForPlanMode } from "./MainAcpConfig.js";
@@ -189,15 +190,28 @@ export function commitOverflowRecoveredScope(
   rt: MainRuntime,
   sessionId: string,
   nextStream: string,
-  opts?: { unverified?: boolean }
+  opts?: {
+    unverified?: boolean;
+    provider?: import("@veloom/shared/Types.js").ProviderId;
+    model?: string | null;
+    profile?: import("@veloom/shared/Types.js").ApiProviderProfile | null;
+  }
 ): boolean {
   const latestScope = rt.db.historyScope?.(sessionId);
   if (!latestScope) return false;
+  const salt = latestScope.salt ?? latestScope.stream;
+  const nextRecipient = opts?.unverified
+    ? "unverified"
+    : opts?.provider !== undefined || opts?.profile !== undefined
+      ? computeHistoryRecipient(salt, opts?.profile ?? null)
+      : latestScope.recipient;
   rt.db.saveHistoryScope?.(sessionId, {
     ...latestScope,
-    salt: latestScope.salt ?? latestScope.stream,
+    salt,
     stream: nextStream,
-    ...(opts?.unverified ? { recipient: "unverified" } : {}),
+    ...(opts?.provider !== undefined ? { provider: opts.provider } : {}),
+    ...(opts?.model !== undefined ? { model: opts.model } : {}),
+    recipient: nextRecipient,
   });
   return true;
 }
@@ -662,11 +676,30 @@ export function createDirectTurnCallbacks(params: {
   meter: import("./DirectUsageCounter.js").DirectUsageCounter;
   streamUnmasker?: { push(chunk: string): string } | null;
   thoughtUnmasker?: { push(chunk: string): string } | null;
+  getShield?: () => import("@veloom/shared/ReversiblePiiShield.js").ReversiblePiiShield | null;
   onExternalTainted?: (source: string) => void;
   onNativeGroundingCount: (count: number) => void;
   onUsageCommitted: (usageSearchCount: number) => void;
 }): import("@veloom/acp-gateway").ApiTurnCallbacks {
   const { rt, sessionId, baseCallbacks, telemetry, meter } = params;
+  const unmaskVal = <T>(val: T): T => {
+    const shield = params.getShield?.();
+    if (!shield || val == null) return val;
+    const walk = (node: unknown, depth: number): unknown => {
+      if (depth > 8 || node == null) return node;
+      if (typeof node === "string") return node ? shield.unmask(node) : node;
+      if (Array.isArray(node)) return node.map((item) => walk(item, depth + 1));
+      if (typeof node === "object") {
+        const out: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+          out[k] = walk(v, depth + 1);
+        }
+        return out;
+      }
+      return node;
+    };
+    return walk(val, 0) as T;
+  };
   let lastRecoveryCheckpointAt = 0;
   const activeToolMap = new Map<string, string>();
   const touchRecovery = (phase: "llm" | "tool", force = false) => {
@@ -700,15 +733,19 @@ export function createDirectTurnCallbacks(params: {
     },
     onToolCall: (info) => {
       telemetry.markFirstToken();
-      if (info.toolCallId) activeToolMap.set(info.toolCallId, info.name || info.title || info.toolCallId);
+      const unmasked = unmaskVal(info);
+      if (unmasked.toolCallId) {
+        activeToolMap.set(unmasked.toolCallId, unmasked.name || unmasked.title || unmasked.toolCallId);
+      }
       touchRecovery("tool", true);
-      baseCallbacks.onToolCall?.(info);
+      baseCallbacks.onToolCall?.(unmasked);
     },
     onToolCallUpdate: (update) => {
-      if (update.toolCallId && (update.status === "completed" || update.status === "failed")) {
-        activeToolMap.delete(update.toolCallId);
+      const unmasked = unmaskVal(update);
+      if (unmasked.toolCallId && (unmasked.status === "completed" || unmasked.status === "failed")) {
+        activeToolMap.delete(unmasked.toolCallId);
       }
-      baseCallbacks.onToolCallUpdate?.(update);
+      baseCallbacks.onToolCallUpdate?.(unmasked);
     },
     onUsageProgress: baseCallbacks.onUsage,
     onWebGrounding: (grounding) => {

@@ -112,6 +112,21 @@ export type OfficeDraftStageHandler = (
   signal: AbortSignal
 ) => Promise<HostWorkspaceToolResult>;
 
+export type PrivacyShieldBridgeRequest =
+  { op: "mask_output"; text: string } | { op: "unmask_args"; tool?: string; args: unknown };
+
+export interface PrivacyShieldBridgeResponse {
+  text?: string;
+  args?: unknown;
+  shieldActive?: boolean;
+  blockRawCloudImages?: boolean;
+}
+
+export type PrivacyShieldBridgeHandler = (
+  input: PrivacyShieldBridgeRequest,
+  signal: AbortSignal
+) => Promise<PrivacyShieldBridgeResponse>;
+
 // Keep the authenticated request and the text envelope. Each page travels in order,
 // split at base64 boundaries when even one PNG would exceed the 4 MiB frame limit.
 const HOST_IMAGE_STREAM = "application/x-ndjson";
@@ -165,7 +180,8 @@ export async function openOfficeWriteApproval(
   onWritten?: (path: string) => void,
   loom?: LoomToolCall,
   hostTool?: HostWorkspaceToolHandler,
-  stageOfficeDraft?: OfficeDraftStageHandler
+  stageOfficeDraft?: OfficeDraftStageHandler,
+  privacyShield?: PrivacyShieldBridgeHandler
 ) {
   const token = randomBytes(32).toString("hex");
   const privateDir = process.platform === "win32" ? null : await mkdtemp(join(tmpdir(), "vl-office-"));
@@ -177,6 +193,54 @@ export async function openOfficeWriteApproval(
   const server = createServer(async (req, res) => {
     if (!tokenMatches(token, extractBearerToken(req.headers.authorization))) {
       res.writeHead(401).end();
+      return;
+    }
+    if (req.url === "/privacy-shield" && req.method === "POST") {
+      if (!privacyShield) {
+        res.writeHead(501).end();
+        return;
+      }
+      const disconnected = new AbortController();
+      res.once("close", () => {
+        if (!res.writableEnded) disconnected.abort();
+      });
+      const signal = AbortSignal.any([lifecycle.signal, disconnected.signal]);
+      try {
+        const parts: Buffer[] = [];
+        let totalBytes = 0;
+        for await (const chunk of req) {
+          if (signal.aborted) {
+            res.writeHead(403).end();
+            return;
+          }
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          totalBytes += buf.byteLength;
+          if (totalBytes > MAX_HOST_TOOL_RESPONSE_BYTES) {
+            res.writeHead(413).end();
+            return;
+          }
+          parts.push(buf);
+        }
+        const parsed = JSON.parse(
+          Buffer.concat(parts).toString("utf8")
+        ) as Partial<PrivacyShieldBridgeRequest>;
+        if (
+          signal.aborted ||
+          (parsed.op !== "mask_output" && parsed.op !== "unmask_args") ||
+          (parsed.op === "mask_output" && typeof parsed.text !== "string")
+        ) {
+          res.writeHead(400).end();
+          return;
+        }
+        const result = await privacyShield(parsed as PrivacyShieldBridgeRequest, signal);
+        if (signal.aborted) {
+          res.writeHead(403).end();
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json;charset=utf-8" }).end(JSON.stringify(result));
+      } catch {
+        if (!res.headersSent) res.writeHead(403).end();
+      }
       return;
     }
     if (req.url === "/office-draft" && req.method === "POST") {
@@ -317,7 +381,7 @@ export async function openOfficeWriteApproval(
           lifecycle.signal.aborted ||
           typeof input.name !== "string" ||
           typeof input.query !== "string" ||
-          input.query.length > 500
+          input.query.length > 4096
         )
           throw new Error();
         const answer = await loom(input.name, input.query);

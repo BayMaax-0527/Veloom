@@ -276,10 +276,14 @@ export function Composer({
   const [addOpen, setAddOpen] = useState(false);
   const [refMenuOpen, setRefMenuOpen] = useState(false);
 
+  const activeSessionProjectId = sessions.find((s) => s.id === activeSessionId)?.projectId ?? null;
   const speech = useSpeechRecorder({
     value,
     onChange,
     scopeKey: draftScopeKey,
+    projectId: activeSessionProjectId,
+    projectRoot,
+    privacyProtected,
     readScopedValue: readScopedDraft,
     onChangeScopedValue: onChangeScopedDraft,
     textareaRef,

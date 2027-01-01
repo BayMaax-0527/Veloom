@@ -22,7 +22,11 @@ import {
   type MediaTranscriptHost,
   transcribeWorkspaceMediaToMarkdown,
 } from "./MediaTranscriptIngest.js";
-import { assertDetachedWindowProjectRoot, createScopedIpcRegistrar } from "./SecureIpc.js";
+import {
+  assertDetachedWindowProjectRoot,
+  createScopedIpcRegistrar,
+  resolveIpcSenderWindowId,
+} from "./SecureIpc.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { SPEECH_EVENT_CANCELLED_PREFIX, SpeechService } from "./SpeechService.js";
 import { hasLocalOnlyTurnMaterial } from "./WebSearchTurnRuntime.js";
@@ -307,18 +311,23 @@ export function registerSpeechIpc(rt: MainRuntime): void {
 
   handleShared("veloom:speech:startSession", async (event, rawInput?: SpeechStartSessionInput) => {
     const popup = rt.loomiPopup?.webContents === event.sender;
+    const senderWindowId = !popup ? resolveIpcSenderWindowId(rt, event) : null;
+    const detachedProjectId =
+      senderWindowId && senderWindowId !== "main"
+        ? (rt.workbenchHub?.getState(senderWindowId)?.group.projectId ?? null)
+        : null;
+    const popupFallbackProjectId = popup ? (rt.activeProjectId ?? null) : null;
     let validatedInput: SpeechStartSessionInput | undefined = rawInput ? { ...rawInput } : undefined;
     const requestedEngine =
       validatedInput?.engine ?? rt.cachedPreferences.speech?.engine ?? "local_sensevoice";
-    const explicitPrivacy = Boolean(
-      (rawInput as { privacyProtected?: boolean } | undefined)?.privacyProtected
-    );
+    const explicitPrivacy = Boolean(validatedInput?.privacyProtected);
     const matchedProjectId =
       validatedInput?.projectId ??
       (validatedInput?.projectRoot
         ? (rt.db.listProjects().find((p) => p.path === validatedInput?.projectRoot)?.id ?? null)
         : null) ??
-      (!popup ? rt.activeProjectId : null);
+      detachedProjectId ??
+      (popup ? popupFallbackProjectId : rt.activeProjectId);
 
     if (requestedEngine === "cloud_api") {
       if (explicitPrivacy && isPrivacyModeEnabled(rt.cachedPreferences)) {

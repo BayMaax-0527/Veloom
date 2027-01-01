@@ -90,6 +90,9 @@ export function createContinuationSession(
   return { ok: true, session: updated, handoffSummary };
 }
 
+export function computeHistoryRecipient(stream: string, profile?: ApiProviderProfile | null): string {
+  return recipient(stream, profile);
+}
 function recipient(stream: string, profile?: ApiProviderProfile | null) {
   return profile
     ? createHash("sha256")
@@ -425,13 +428,25 @@ export async function prepareHandoff(
     needFreshAcpSession: Boolean(
       !brief && !skipForNativeCommand && (restrictsHistory || (previous && previous.stream !== stream))
     ),
-    commit(opts?: { unverified?: boolean; model?: string | null }) {
+    commit(opts?: {
+      unverified?: boolean;
+      model?: string | null;
+      provider?: import("@veloom/shared/Types.js").ProviderId;
+      profile?: ApiProviderProfile | null;
+    }) {
       if (brief || skipForNativeCommand) return;
+      const nextProvider = opts?.provider !== undefined ? opts.provider : scope.provider;
       const nextModel = opts?.model !== undefined ? opts.model : scope.model;
+      const nextRecipient = opts?.unverified
+        ? "unverified"
+        : opts?.provider !== undefined || opts?.profile !== undefined
+          ? recipient(salt, opts?.profile ?? null)
+          : scope.recipient;
       const nextScope: HistoryScope = {
         ...scope,
+        provider: nextProvider,
         model: nextModel,
-        ...(opts?.unverified ? { recipient: "unverified" } : {}),
+        recipient: nextRecipient,
       };
       if (
         opts?.unverified ||

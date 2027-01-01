@@ -22,8 +22,9 @@ import {
 } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
 import { createAcpHostWorkspaceToolHandler } from "./AcpHostWorkspaceTools.js";
 import { canonicalPathForContainment, classifyToolScope } from "./AcpScopePolicy.js";
+import { writeAcpTurnAccess } from "./AcpTurnAccess.js";
 import { requestDirectPermission } from "./DirectPermission.js";
-import { recordDynamicEgressRead } from "./EgressLedgerService.js";
+import { recordDynamicEgressRead, unmaskToolArgsDeep } from "./EgressLedgerService.js";
 import { attachInteractiveMcp } from "./InteractiveMcp.js";
 import { scopedTools } from "./LiteTools.js";
 import { isLoomiSessionId } from "./LoomiSessionPool.js";
@@ -183,6 +184,31 @@ export async function openAcpWorkspaceBridge(
   });
 
   const isLoomiAcp = Boolean(isForeground || isLoomiSessionId(sessionId) || project.id.startsWith("loomi:"));
+  const maskSessionBridgeOutput = async (rawText: string) => {
+    const eventSessionId = entry.activeEventSessionId ?? sessionId;
+    let activeShield = getAcpPiiUnmasker(entry)?.shield;
+    if (
+      !activeShield &&
+      rawText &&
+      isPrivacyModeEnabled(rt.cachedPreferences) &&
+      evaluatePrivacySignals({ texts: [rawText] }).isPrivate
+    ) {
+      markSessionPrivacyTainted(rt, eventSessionId);
+      if (eventSessionId !== sessionId) markSessionPrivacyTainted(rt, sessionId);
+      activeShield = createReversiblePiiShield();
+      setAcpPiiUnmasker(entry, {
+        shield: activeShield,
+        text: activeShield.createStreamUnmasker(),
+        thought: activeShield.createStreamUnmasker(),
+      });
+      await writeAcpTurnAccess(entry).catch(() => {});
+    }
+    return {
+      text: activeShield && rawText ? activeShield.mask(rawText).text : rawText,
+      shieldActive: Boolean(activeShield),
+      blockRawCloudImages: Boolean(entry.activeBlockRawCloudImages || activeShield),
+    };
+  };
   const approval = await openOfficeWriteApproval(
     async (target, disconnected, summary) => {
       const eventSessionId = entry.activeEventSessionId ?? sessionId;
@@ -231,10 +257,13 @@ export async function openAcpWorkspaceBridge(
       ) {
         throw new Error("计划模式下禁止创建或修改脉络关注（veloom_loom_watch），请先退出计划模式。");
       }
-      return (entry.foregroundHooks?.loom ?? scopedTools(rt, project.id, sessionId, turn.signal))(
-        name,
-        query
-      );
+      const activeShield = getAcpPiiUnmasker(entry)?.shield;
+      const cleanQuery = activeShield ? activeShield.unmask(query) : query;
+      const rawAnswer = await (
+        entry.foregroundHooks?.loom ?? scopedTools(rt, project.id, sessionId, turn.signal)
+      )(name, cleanQuery);
+      const masked = await maskSessionBridgeOutput(rawAnswer);
+      return masked.text;
     },
     createAcpHostWorkspaceToolHandler({ rt, sessionId, project, entry, isLoomi: isLoomiAcp }),
     project.id.startsWith("loomi:")
@@ -248,12 +277,16 @@ export async function openAcpWorkspaceBridge(
           if (rt.sessionWorkflows?.getPlanMode(eventSessionId)) {
             return { isError: true, outputText: "计划模式下禁止修改 Office 文档，请先退出计划模式。" };
           }
+          const activeShield = getAcpPiiUnmasker(entry)?.shield;
+          const cleanReq = activeShield
+            ? (unmaskToolArgsDeep(activeShield, stageReq, 0, stageReq.tool) as typeof stageReq)
+            : stageReq;
           const permissionPolicy = await rt.configStore.getPermissionPolicy();
           const res = await stageOfficeEditDraft({
-            tool: stageReq.tool,
-            rawPath: stageReq.path,
-            ops: stageReq.ops,
-            rationale: stageReq.rationale,
+            tool: cleanReq.tool,
+            rawPath: cleanReq.path,
+            ops: cleanReq.ops,
+            rationale: cleanReq.rationale,
             projectRoot: project.path,
             draftsDir: rt.draftsDir,
             dataDir: rt.dataDir,
@@ -265,7 +298,20 @@ export async function openAcpWorkspaceBridge(
             },
           });
           return { outputText: res.outputText, isError: Boolean(res.isError) };
-        }
+        },
+    async (shieldReq) => {
+      if (shieldReq.op === "mask_output") {
+        return maskSessionBridgeOutput(shieldReq.text);
+      }
+      const activeShield = getAcpPiiUnmasker(entry)?.shield;
+      return {
+        args: activeShield
+          ? unmaskToolArgsDeep(activeShield, shieldReq.args, 0, shieldReq.tool)
+          : shieldReq.args,
+        shieldActive: Boolean(activeShield),
+        blockRawCloudImages: Boolean(entry.activeBlockRawCloudImages || activeShield),
+      };
+    }
   );
   entry.closeSessionBridges = approval.close;
 

@@ -267,7 +267,7 @@ export type LoomiReplicationAction =
   | "resume"
   | "clear"
   | import("./AgentRuntimeTypes.js").UserQuestionSubmitInput
-  | { text: string; attachments?: import("./CoreTypes.js").PromptAttachment[] };
+  | { text: string; attachments?: import("./CoreTypes.js").PromptAttachment[]; privacyProtected?: boolean };
 export interface LoomiReplicationState {
   sessionId: string;
   goal: import("./AgentPhase4Types.js").SessionGoalState | null;
@@ -483,6 +483,7 @@ export type LiteRequest =
       workId?: string;
       domain?: LiteDomain;
       modeId?: string;
+      privacyProtected?: boolean;
       access?: import("./TaskAccess.js").TaskAccess;
       webSearch?: import("./WebSearchTypes.js").WebSearchTurnRequest;
     }

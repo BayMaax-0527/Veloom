@@ -4,6 +4,7 @@ import {
   type EndpointCircuitBreaker,
   extractApiProfileId,
   formatTurnInboxItemsForModel,
+  getCuratedCliRecipe,
   isApiProviderId,
   runApiTurn,
   type TurnInbox,
@@ -11,8 +12,10 @@ import {
 import {
   assertAllowedApiProfile,
   assertAllowedApiRequest,
+  assertAllowedCliProvider,
   isBlockedModelId,
 } from "@veloom/shared/BlockedProviders.js";
+import { evaluatePrivacySignals } from "@veloom/shared/PrivacyRouting.js";
 import type { TaskAccess } from "@veloom/shared/TaskAccess.js";
 import type {
   ApiProviderProfile,
@@ -83,6 +86,15 @@ export interface SubagentServiceOptions {
   isProjectLocalOnly?: (projectId: string) => boolean | Promise<boolean>;
   isPrivacyModeEnabled?: () => boolean;
   isSessionPrivacyTainted?: (sessionId: string) => boolean;
+  resolvePrivacyTarget?: (profiles: readonly ApiProviderProfile[]) => Promise<{
+    configured: boolean;
+    target: {
+      providerId: ProviderId;
+      modelId: string | null;
+      profile: ApiProviderProfile | null;
+    } | null;
+    unavailableError?: string;
+  } | null>;
   listApiProfiles: () => Promise<ApiProviderProfile[]>;
   getDefaultProviderId?: () => ProviderId | null | undefined;
   getMaxConcurrent?: () => number;
@@ -294,6 +306,171 @@ export function toSubagentSummary(agent: InternalSubagent): SubagentSummary {
   };
 }
 
+export async function resolveSubagentPrivacyOverride(params: {
+  opts: SubagentServiceOptions;
+  rootSessionId: string;
+  rootSession: SessionRecord | null | undefined;
+  prompt: string;
+  prefixMessages: readonly ApiChatTurnMessage[];
+  effectiveLocalOnly: boolean;
+  preferredProviderId?: ProviderId;
+  preferredModelId?: string | null;
+}): Promise<
+  | {
+      ok: true;
+      needsPrivacy: boolean;
+      overrideProviderId?: ProviderId;
+      overrideModelId?: string | null;
+      privacyAuthorized: boolean;
+    }
+  | { ok: false; error: string }
+> {
+  const privacyEnabled = params.opts.isPrivacyModeEnabled ? params.opts.isPrivacyModeEnabled() : true;
+  if (!privacyEnabled) {
+    return { ok: true, needsPrivacy: false, privacyAuthorized: false };
+  }
+  const parentRouted = Boolean(
+    params.preferredProviderId &&
+      params.rootSession &&
+      params.preferredProviderId !== params.rootSession.providerId
+  );
+  const tainted = Boolean(params.opts.isSessionPrivacyTainted?.(params.rootSessionId));
+  const needsPrivacy =
+    params.effectiveLocalOnly ||
+    parentRouted ||
+    tainted ||
+    evaluatePrivacySignals({
+      texts: [params.prompt, ...params.prefixMessages.map((m) => m.content)],
+      hasLocalOnlyMaterial: params.effectiveLocalOnly,
+      priorTurnPrivacyMarked: tainted,
+    }).isPrivate;
+  if (!needsPrivacy) {
+    return { ok: true, needsPrivacy: false, privacyAuthorized: false };
+  }
+  if (params.opts.resolvePrivacyTarget) {
+    const rawProfiles = await params.opts.listApiProfiles().catch(() => []);
+    const resolved = await params.opts.resolvePrivacyTarget(rawProfiles);
+    if (resolved?.configured && !resolved.target) {
+      return {
+        ok: false,
+        error: resolved.unavailableError || "隐私信息模型不可用，已阻止启动子代理。",
+      };
+    }
+    if (resolved?.target) {
+      return {
+        ok: true,
+        needsPrivacy: true,
+        overrideProviderId: resolved.target.providerId,
+        overrideModelId: resolved.target.modelId,
+        privacyAuthorized: true,
+      };
+    }
+  }
+  if (params.preferredProviderId) {
+    return {
+      ok: true,
+      needsPrivacy: true,
+      overrideProviderId: params.preferredProviderId,
+      overrideModelId: params.preferredModelId,
+      privacyAuthorized: parentRouted,
+    };
+  }
+  return { ok: true, needsPrivacy: true, privacyAuthorized: false };
+}
+
+export function resolveAcpSubagentTarget(params: {
+  hasAcpRunner: boolean;
+  effectiveLocalOnly: boolean;
+  effectiveAccess?: TaskAccess;
+  rootSession: SessionRecord | null | undefined;
+  overrideProviderId?: ProviderId;
+  overrideModelId?: string | null;
+  requestedProviderId?: string;
+  requestedModel?: string;
+  allowedModels: readonly string[];
+}): { ok: true; providerId?: ProviderId; modelId?: string } | { ok: false; error: string } {
+  const {
+    hasAcpRunner,
+    effectiveLocalOnly,
+    effectiveAccess,
+    rootSession,
+    overrideProviderId,
+    overrideModelId,
+    requestedProviderId,
+    requestedModel,
+    allowedModels,
+  } = params;
+  if (!hasAcpRunner) {
+    return { ok: false, error: "ACP subagent runner is not available in this runtime." };
+  }
+  if (
+    effectiveLocalOnly ||
+    effectiveAccess?.noNetwork ||
+    effectiveAccess?.noCommands ||
+    effectiveAccess?.noExtensions ||
+    effectiveAccess?.noDesktop
+  ) {
+    return {
+      ok: false,
+      error:
+        "Cannot launch external ACP subagent under localOnly, noNetwork, noCommands, noExtensions, or noDesktop restrictions.",
+    };
+  }
+  const effectiveAcpRoot =
+    overrideProviderId && !isApiProviderId(overrideProviderId)
+      ? overrideProviderId
+      : rootSession && !isApiProviderId(rootSession.providerId)
+        ? rootSession.providerId
+        : undefined;
+  const rootAcpModel =
+    overrideProviderId && !isApiProviderId(overrideProviderId)
+      ? (overrideModelId ?? undefined)
+      : effectiveAcpRoot && rootSession?.modelId && rootSession.modelId !== "default"
+        ? rootSession.modelId
+        : undefined;
+  let candidateAcp: ProviderId | undefined;
+  let candidateModel: string | undefined;
+
+  if (overrideProviderId && !isApiProviderId(overrideProviderId)) {
+    candidateAcp = overrideProviderId;
+    candidateModel = rootAcpModel ?? requestedModel;
+  } else if (requestedProviderId) {
+    if (isApiProviderId(requestedProviderId)) {
+      return {
+        ok: false,
+        error: `Invalid ACP providerId "${requestedProviderId}": expected a CLI ACP provider ID, not a Direct API provider.`,
+      };
+    }
+    candidateAcp = requestedProviderId as ProviderId;
+    candidateModel = requestedModel ?? (effectiveAcpRoot === candidateAcp ? rootAcpModel : undefined);
+  } else if (requestedModel && getCuratedCliRecipe(requestedModel)) {
+    candidateAcp = requestedModel as ProviderId;
+    candidateModel = effectiveAcpRoot === candidateAcp ? rootAcpModel : undefined;
+  } else {
+    candidateAcp = effectiveAcpRoot;
+    candidateModel = requestedModel ?? rootAcpModel;
+  }
+
+  if (candidateAcp) {
+    try {
+      assertAllowedCliProvider({ providerId: candidateAcp });
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+  if (candidateModel && allowedModels.length > 0 && !allowedModels.includes(candidateModel)) {
+    return {
+      ok: false,
+      error: `Requested subagent model "${candidateModel}" is not in subagentAllowedModels (${allowedModels.join(", ")}).`,
+    };
+  }
+  return {
+    ok: true,
+    providerId: candidateAcp,
+    modelId: allowedModels.length > 0 ? (candidateModel ?? allowedModels[0]) : candidateModel,
+  };
+}
+
 export async function resolveDirectSubagentProfile(params: {
   listApiProfiles: () => Promise<ApiProviderProfile[]>;
   getDefaultProviderId?: () => ProviderId | null | undefined;
@@ -306,6 +483,9 @@ export async function resolveDirectSubagentProfile(params: {
   hasForkHistory?: boolean;
   localOnly?: boolean;
   privacyModeEnabled?: boolean;
+  preferredProviderId?: ProviderId;
+  preferredModelId?: string | null;
+  privacyRoutedTargetAuthorized?: boolean;
 }): Promise<
   | { ok: true; profile: ApiProviderProfile; providerId: ProviderId; modelId: string }
   | { ok: false; error: string }
@@ -373,18 +553,19 @@ export async function resolveDirectSubagentProfile(params: {
       targetProfile: chosen,
       localOnly: params.localOnly,
       privacyModeEnabled: params.privacyModeEnabled,
+      privacyRoutedTargetAuthorized: params.privacyRoutedTargetAuthorized,
     });
     if (!scopeCheck.ok) return scopeCheck;
     return { ok: true, profile: chosen, providerId, modelId };
   };
 
-  // Pin to the parent Direct API profile whenever the parent is a Direct API agent/session
-  // (or whenever providerKind === "fork"), so neither requestedModel nor unavailable parent profiles
-  // can silently escape to an unrelated third-party cloud provider.
+  // Pin to the active routed/privacy Direct API profile (or parent Direct API profile) whenever present,
+  // so neither requestedModel nor unavailable parent profiles can silently escape to an unrelated cloud provider.
+  const effectiveParentProviderId = params.preferredProviderId ?? params.rootSession?.providerId;
   const pinnedParentProfileId = params.parentAgent?.profile
     ? params.parentAgent.profile.id
-    : params.rootSession && isApiProviderId(params.rootSession.providerId)
-      ? extractApiProfileId(params.rootSession.providerId)
+    : effectiveParentProviderId && isApiProviderId(effectiveParentProviderId)
+      ? extractApiProfileId(effectiveParentProviderId)
       : null;
 
   if (pinnedParentProfileId) {
@@ -407,7 +588,9 @@ export async function resolveDirectSubagentProfile(params: {
       }
       return validateResolved(exact, pinnedProviderId, params.requestedModel);
     }
-    const preferred = params.parentAgent?.modelId ?? params.rootSession?.modelId;
+    const preferred =
+      params.parentAgent?.modelId ??
+      (params.preferredModelId !== undefined ? params.preferredModelId : params.rootSession?.modelId);
     const model = pickModel(exact, preferred);
     if (!model) {
       return {

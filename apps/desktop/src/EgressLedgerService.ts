@@ -28,7 +28,32 @@ export interface RecordEgressInput {
   piiShieldCount?: number;
 }
 
-const VETTED_LOCAL_PII_UNMASK_TOOLS = new Set<string>([
+import {
+  LOOM_SEARCH_TOOL_NAME,
+  LOOM_WATCH_TOOL_NAME,
+  LOOM_WORK_TOOL_NAME,
+  LOOMI_PRESENT_TOOL_NAME,
+  LOOMI_SETTINGS_TOOL_NAME,
+} from "@veloom/shared/LoomTools.js";
+import {
+  ASK_USER_TOOL_NAME,
+  EXIT_PLAN_MODE_TOOL_NAME,
+  PRESENT_FILES_TOOL_NAME,
+  TODO_WRITE_TOOL_NAME,
+} from "./AgentWorkflowSchemas.js";
+import { AUDIO_TRANSCRIBE_TOOL_NAME } from "./AudioTranscribeTool.js";
+import { CREATE_GOAL_TOOL_NAME, GET_GOAL_TOOL_NAME, UPDATE_GOAL_TOOL_NAME } from "./GoalTools.js";
+import {
+  DOCUMENT_CONVERT_TOOL_NAME,
+  DOCUMENT_RECALCULATE_TOOL_NAME,
+  DOCUMENT_RENDER_TOOL_NAME,
+} from "./OfficeDocumentPaths.js";
+import { PDF_EDIT_TOOL_NAME, PDF_READ_TOOL_NAME } from "./PdfDocumentToolDefs.js";
+import { SAVE_PERSONAL_SKILL_TOOL_NAME } from "./PersonalSkillTool.js";
+import { OPEN_WORKBENCH_VIEW_TOOL_NAME } from "./WorkbenchFocusTool.js";
+
+export const VETTED_LOCAL_PII_UNMASK_TOOLS = new Set<string>([
+  "glob_project_files",
   "list_project_files",
   "read_project_file",
   "write_project_file",
@@ -48,21 +73,43 @@ const VETTED_LOCAL_PII_UNMASK_TOOLS = new Set<string>([
   "veloom_generate_pptx",
   "veloom_generate_mindmap",
   "veloom_generate_chart",
-  "veloom_pdf_inspect",
-  "veloom_pdf_extract_text",
-  "veloom_pdf_fill_form",
-  "veloom_pdf_annotate",
-  "veloom_pdf_merge",
-  "veloom_pdf_split",
-  "veloom_pdf_watermark",
+  DOCUMENT_RENDER_TOOL_NAME,
+  DOCUMENT_CONVERT_TOOL_NAME,
+  DOCUMENT_RECALCULATE_TOOL_NAME,
+  PDF_READ_TOOL_NAME,
+  PDF_EDIT_TOOL_NAME,
+  AUDIO_TRANSCRIBE_TOOL_NAME,
+  OPEN_WORKBENCH_VIEW_TOOL_NAME,
+  SAVE_PERSONAL_SKILL_TOOL_NAME,
   "veloom_git_inspect",
-  "todo_write",
-  "loom_search",
-  "loom_work",
-  "loom_watch",
+  TODO_WRITE_TOOL_NAME,
+  ASK_USER_TOOL_NAME,
+  EXIT_PLAN_MODE_TOOL_NAME,
+  PRESENT_FILES_TOOL_NAME,
+  LOOMI_PRESENT_TOOL_NAME,
+  LOOMI_SETTINGS_TOOL_NAME,
+  CREATE_GOAL_TOOL_NAME,
+  GET_GOAL_TOOL_NAME,
+  UPDATE_GOAL_TOOL_NAME,
+  LOOM_SEARCH_TOOL_NAME,
+  LOOM_WORK_TOOL_NAME,
+  LOOM_WATCH_TOOL_NAME,
+  "veloom_mail_list_accounts",
   "veloom_mail_search",
   "veloom_mail_read",
+  "veloom_calendar_list_sources",
   "veloom_calendar_list_events",
+  "veloom_subagent",
+  "veloom_subagent_fork",
+  "veloom_subagent_wait",
+  "veloom_send_agent_message",
+  "veloom_team_board",
+  "veloom_list_sessions",
+  "veloom_read_session",
+  "veloom_send_to_session",
+  "veloom_job_list",
+  "veloom_job_output",
+  "veloom_job_kill",
 ]);
 
 export function isUntrustedExternalEgressTool(toolName: string): boolean {
@@ -441,6 +488,7 @@ export function createDynamicToolPiiShield(params: {
   maskMessages: (messages: Array<{ content: string; materials?: Array<{ text: string }> }>) => number;
   maskToolOutput: (rawOut: string) => string;
   unmaskArgsForTool: (toolName: string, args: Record<string, unknown>) => Record<string, unknown>;
+  ensureShield: () => ReversiblePiiShield;
   pushStream: (chunk: string) => string;
   flushStream: () => string;
 } {
@@ -459,6 +507,9 @@ export function createDynamicToolPiiShield(params: {
   return {
     get shield() {
       return shield;
+    },
+    ensureShield() {
+      return ensureActive();
     },
     maskMessages(messages) {
       if (!shield) return 0;

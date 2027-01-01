@@ -1,16 +1,22 @@
 import type * as acp from "@agentclientprotocol/sdk";
-import { acpSteerStrategyToUiMode, detectAcpSteerStrategy, isApiProviderId } from "@veloom/acp-gateway";
+import { acpSteerStrategyToUiMode, detectAcpSteerStrategy } from "@veloom/acp-gateway";
+import type { DocumentScope } from "@veloom/shared/DocumentReader.js";
 import { evaluatePrivacySignals, isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 import { extractLegacySummaryFromBlocks, sanitizeBlocksForPersistence } from "@veloom/shared/Timeline.js";
 import type { PromptAttachment, TimelineBlock, TurnInboxItem } from "@veloom/shared/Types.js";
 import { writeAcpTurnAccess } from "./AcpTurnAccess.js";
-import { restoreChatImageAttachments } from "./ChatImageHistory.js";
-import { buildUserSteerMarkerBlocks } from "./DirectTurnSteer.js";
+import { bindDocumentScopes, restoreChatImageAttachments } from "./ChatImageHistory.js";
+import {
+  buildUserSteerMarkerBlocks,
+  mergeBoundDocumentScopes,
+  shouldInterruptSteerForPrivacyTarget,
+} from "./DirectTurnSteer.js";
 import { assertMindMapBranches } from "./DocumentPromptCompiler.js";
 import { buildPromptBlocks } from "./MainPromptBuilder.js";
 import { type LiveSessionEntry, type MainRuntime, sendEvent } from "./MainRuntime.js";
+import { collectSessionAuthorizedPaths } from "./MainTurnHelpers.js";
 import { assertProjectFileIdentities } from "./ProjectFileIdentity.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { assertVerifiedQuoteAttachments } from "./SelectionQuoteHost.js";
@@ -23,6 +29,7 @@ import {
   setAcpPiiUnmasker,
 } from "./TurnPrivacyRouter.js";
 import { veloomLogger } from "./VeloomLogger.js";
+import { hasLocalOnlyTurnMaterial } from "./WebSearchTurnRuntime.js";
 
 export interface ConcurrentPromptTracker {
   register: (promise: Promise<acp.PromptResponse>) => void;
@@ -121,6 +128,7 @@ export function createAcpActiveSteerHandler(
 
     let safeAttachments: PromptAttachment[] = [];
     const rawAttachments = item.attachments ?? [];
+    const privacyEnabled = isPrivacyModeEnabled(ctx.rt.cachedPreferences);
     if (rawAttachments.length > 0) {
       await assertProjectFileIdentities(rawAttachments, ctx.imageAccess);
       await assertMindMapBranches(rawAttachments, ctx.imageAccess);
@@ -129,7 +137,7 @@ export function createAcpActiveSteerHandler(
           chatDb: ctx.rt.db,
           loomDb: ctx.rt.loomCore?.loomDb,
           activeSessionId: ctx.sessionId,
-          externalModel: true,
+          externalModel: false,
         },
         rawAttachments
       );
@@ -138,11 +146,26 @@ export function createAcpActiveSteerHandler(
         false,
         true
       );
-      for (const att of safeAttachments) {
-        if (att.path) ctx.sessionAuthorizedPaths.add(att.path);
+      const boundScopes = await bindDocumentScopes(safeAttachments, ctx.imageAccess, []);
+      const existingScopes = new Map<string, DocumentScope>(ctx.entry.activeDocumentScopes ?? []);
+      const mergedScopes = mergeBoundDocumentScopes(existingScopes, boundScopes);
+      ctx.entry.activeDocumentScopes = mergedScopes;
+      const newlyAuthorized = collectSessionAuthorizedPaths(
+        ctx.rt,
+        safeAttachments,
+        [],
+        () => undefined,
+        mergedScopes
+      );
+      for (const authorizedPath of newlyAuthorized) {
+        ctx.sessionAuthorizedPaths.add(authorizedPath);
       }
     }
 
+    const hasLocalOnly =
+      privacyEnabled && safeAttachments.length > 0
+        ? await hasLocalOnlyTurnMaterial(ctx.rt, ctx.projectId, safeAttachments)
+        : false;
     const supplement = await ctx.entry.activeReplication?.supplement(safeAttachments);
     if (safeAttachments.length) await writeAcpTurnAccess(ctx.entry);
     const blocks = await buildPromptBlocks(ctx.rt, {
@@ -168,13 +191,34 @@ export function createAcpActiveSteerHandler(
       ctx.imageAccess.protectedFilePatterns
     );
     const steerTriggeredPrivacy =
-      isPrivacyModeEnabled(ctx.rt.cachedPreferences) &&
-      evaluatePrivacySignals({
-        texts: [item.text, ...collectAttachmentTexts(safeAttachments), ...steerBlockTexts],
-        matchedProtectedPaths: steerProtectedPaths,
-      }).isPrivate;
+      privacyEnabled &&
+      (hasLocalOnly ||
+        evaluatePrivacySignals({
+          texts: [item.text, ...collectAttachmentTexts(safeAttachments), ...steerBlockTexts],
+          matchedProtectedPaths: steerProtectedPaths,
+        }).isPrivate);
     if (steerTriggeredPrivacy) {
       markSessionPrivacyTainted(ctx.rt, ctx.sessionId);
+      if (
+        await shouldInterruptSteerForPrivacyTarget({
+          rt: ctx.rt,
+          currentProviderId: ctx.entry.providerId,
+          currentModelId: ctx.entry.configState?.currentModelId ?? null,
+        })
+      ) {
+        return "fallback_interrupt";
+      }
+    }
+    if (privacyEnabled && rawAttachments.length > 0) {
+      assertVerifiedQuoteAttachments(
+        {
+          chatDb: ctx.rt.db,
+          loomDb: ctx.rt.loomCore?.loomDb,
+          activeSessionId: ctx.sessionId,
+          externalModel: true,
+        },
+        rawAttachments
+      );
     }
     let activeUnmasker = getAcpPiiUnmasker(ctx.entry);
     if (!activeUnmasker && steerTriggeredPrivacy) {
@@ -185,16 +229,30 @@ export function createAcpActiveSteerHandler(
         thought: shield.createStreamUnmasker(),
       };
       setAcpPiiUnmasker(ctx.entry, activeUnmasker);
+      await writeAcpTurnAccess(ctx.entry);
+    }
+    let workingBlocks = blocks;
+    if (ctx.entry.activeBlockRawCloudImages || hasLocalOnly || Boolean(activeUnmasker?.shield)) {
+      const strippedImages = workingBlocks.filter((b) => b.type === "image").length;
+      if (strippedImages > 0) {
+        workingBlocks = [
+          ...workingBlocks.filter((b) => b.type !== "image"),
+          {
+            type: "text",
+            text: `[隐私保护：已拦截 ${strippedImages} 张未脱敏原图发往云端模型，请使用本机隐私模型或先在看图器中手动打码]`,
+          },
+        ];
+      }
     }
     const outboundBlocks = activeUnmasker?.shield
-      ? blocks.map((block) => {
+      ? workingBlocks.map((block) => {
           if (block.type === "text" && typeof block.text === "string" && block.text.length > 0) {
             const res = activeUnmasker!.shield!.mask(block.text);
             return res.replacedCount > 0 ? { ...block, text: res.text } : block;
           }
           return block;
         })
-      : blocks;
+      : workingBlocks;
 
     const commitToTimeline = (): boolean => {
       if (!inbox.remove(item.id)) return false;
@@ -331,16 +389,15 @@ export async function dispatchLiveAcpSteer(
   } catch {
     sess = null;
   }
-  if (!sess || isApiProviderId(sess.providerId)) return;
+  if (!sess) return;
+  const entry = rt.liveSessions.get(sessionId);
+  if (!entry?.inTurn) {
+    // Either running on Direct API or still launching CLI / creating ACP session.
+    return;
+  }
   const inbox = rt.turnInboxes?.get(sessionId);
   const targetItem = item ?? inbox?.snapshot().nextStep.find((entryItem) => entryItem.kind === "steer");
   if (!targetItem) return;
-
-  const entry = rt.liveSessions.get(sessionId);
-  if (!entry?.inTurn) {
-    // Still launching CLI / creating ACP session; onTurnEntered will dispatch once active.
-    return;
-  }
   if (entry.activeSteerHandler) {
     try {
       const outcome = await entry.activeSteerHandler(targetItem);

@@ -9,6 +9,7 @@ import {
   matterAttachmentHandle,
   matterSelectionKey,
 } from "@veloom/shared/MatterAttachment.js";
+import { isLocalOnlyModelEndpoint, isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
 import { parseReplicationCommand, replaySelection } from "@veloom/shared/Replication.js";
 import { checkTaskAccess, type TaskAccess } from "@veloom/shared/TaskAccess.js";
 import { MutableTimelineAccumulator } from "@veloom/shared/Timeline.js";
@@ -354,7 +355,7 @@ async function executeReservedChatTurn(
       chatDb: rt.db,
       loomDb: rt.loomCore?.loomDb,
       activeSessionId: sessionId,
-      externalModel: true,
+      externalModel: false,
     },
     handles
   );
@@ -484,6 +485,21 @@ async function executeReservedChatTurn(
     privacyDecision.routedToPrivacyModel && privacyDecision.targetOverride
       ? privacyDecision.targetOverride.profile
       : profile;
+  user.providerId = effectiveSess.providerId;
+  const isExternalTargetModel =
+    isPrivacyModeEnabled(rt.cachedPreferences) &&
+    (effectiveProfile ? !isLocalOnlyModelEndpoint(effectiveProfile.baseUrl) : true);
+  if (isExternalTargetModel) {
+    assertVerifiedQuoteAttachments(
+      {
+        chatDb: rt.db,
+        loomDb: rt.loomCore?.loomDb,
+        activeSessionId: sessionId,
+        externalModel: true,
+      },
+      handles
+    );
+  }
   // Never silently carry elevated TaskAccess (full/assist) to a different routed Privacy Model,
   // and always preserve restrictive TaskAccess flags (readOnly/noCommands/noExtensions/noDesktop).
   const effectiveAccess: TaskAccess | undefined =
@@ -677,7 +693,13 @@ async function executeReservedChatTurn(
     turnId,
     anchorMessageId: savedUserMessageId ?? retry?.messages[retry.fromIndex]?.id ?? null,
     enablePiiShield: privacyDecision.enablePiiShield,
-    blockRawCloudImages: Boolean(privacyDecision.hasLocalOnlyMaterial && privacyDecision.enablePiiShield),
+    blockRawCloudImages: Boolean(
+      privacyDecision.enablePiiShield &&
+        (privacyDecision.hasLocalOnlyMaterial ||
+          privacyDecision.reasons.includes("explicit_marked") ||
+          privacyDecision.reasons.includes("prior_privacy_turn") ||
+          turnOptions?.privacyProtected === true)
+    ),
     access: effectiveAccess,
     privacyTargetOverride:
       privacyDecision.routedToPrivacyModel && privacyDecision.targetOverride

@@ -88,10 +88,11 @@ export function createAcpHostWorkspaceToolHandler(
           name
         );
       }
-      if (typeof res.outputText !== "string" || res.outputText.length === 0) return res;
       let activeShield = getAcpPiiUnmasker(entry)?.shield;
       if (
         !activeShield &&
+        typeof res.outputText === "string" &&
+        res.outputText.length > 0 &&
         isPrivacyModeEnabled(rt.cachedPreferences) &&
         evaluatePrivacySignals({ texts: [res.outputText] }).isPrivate
       ) {
@@ -103,8 +104,19 @@ export function createAcpHostWorkspaceToolHandler(
           text: activeShield.createStreamUnmasker(),
           thought: activeShield.createStreamUnmasker(),
         });
+        void writeAcpTurnAccess(entry).catch(() => {});
       }
-      return activeShield ? { ...res, outputText: activeShield.mask(res.outputText).text } : res;
+      let nextRes = res;
+      if ((entry.activeBlockRawCloudImages || Boolean(activeShield)) && nextRes.images?.length) {
+        const note = `[隐私保护：已拦截 ${nextRes.images.length} 张动态读取的未脱敏原图发往外部 ACP 模型，请使用本机隐私模型或先手动打码]`;
+        nextRes = {
+          ...nextRes,
+          images: undefined,
+          outputText: [nextRes.outputText, note].filter(Boolean).join("\n\n"),
+        };
+      }
+      if (typeof nextRes.outputText !== "string" || nextRes.outputText.length === 0) return nextRes;
+      return activeShield ? { ...nextRes, outputText: activeShield.mask(nextRes.outputText).text } : nextRes;
     };
     const isLoomi =
       Boolean(input.isLoomi) ||

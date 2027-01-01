@@ -133,8 +133,12 @@ export function useLoomiReplication(
         current: () => ({ mode: "chat", key, draft }),
         run: async (request) => {
           if (!live || request.op !== "chat") return agent.run(request);
-          const { text, attachments } = request;
-          const result = await control(goal.sessionId, { text, attachments });
+          const { text, attachments, privacyProtected } = request;
+          const result = await control(goal.sessionId, {
+            text,
+            attachments,
+            ...(privacyProtected !== undefined ? { privacyProtected } : {}),
+          });
           if (!result.ok && result.error) agent.setError(result.error);
           return result.ok;
         },

@@ -4,6 +4,7 @@ import { extname } from "node:path";
 import type { ContentBlock } from "@agentclientprotocol/sdk";
 import { extractApiProfileId, isApiProviderId } from "@veloom/acp-gateway";
 import { readOffice } from "@veloom/shared/DocumentOffice.js";
+import { readSpreadsheet } from "@veloom/shared/DocumentSpreadsheet.js";
 import { readPdf } from "@veloom/shared/DocumentVisual.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import {
@@ -76,6 +77,20 @@ export function clearAllPrivacyTaintedSessions(rt: MainRuntime): void {
   privacyMarkedByRuntime.get(rt)?.clear();
 }
 
+function unmaskUnknownDeep(shield: ReversiblePiiShield, value: unknown, depth = 0): unknown {
+  if (depth > 8 || value == null) return value;
+  if (typeof value === "string") return value ? shield.unmask(value) : value;
+  if (Array.isArray(value)) return value.map((item) => unmaskUnknownDeep(shield, item, depth + 1));
+  if (typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = unmaskUnknownDeep(shield, v, depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
 export function applyAcpPiiUnmasker(entry: LiveSessionEntry, event: StreamEvent): StreamEvent | null {
   const activePiiUnmasker = acpPiiUnmaskerByEntry.get(entry);
   if (!entry.inTurn || !activePiiUnmasker) return event;
@@ -86,6 +101,24 @@ export function applyAcpPiiUnmasker(entry: LiveSessionEntry, event: StreamEvent)
   if (event.type === "thought_delta") {
     const restored = activePiiUnmasker.thought.push(event.text);
     return restored ? { ...event, text: restored } : null;
+  }
+  const shield = activePiiUnmasker.shield;
+  if (!shield) return event;
+  if (event.type === "tool_call") {
+    return {
+      ...event,
+      tool: unmaskUnknownDeep(shield, event.tool) as typeof event.tool,
+    };
+  }
+  if (event.type === "tool_call_update") {
+    return unmaskUnknownDeep(shield, event) as typeof event;
+  }
+  if (event.type === "plan_update") {
+    return {
+      ...event,
+      ...(event.entries ? { entries: unmaskUnknownDeep(shield, event.entries) as typeof event.entries } : {}),
+      ...(typeof event.markdown === "string" ? { markdown: shield.unmask(event.markdown) } : {}),
+    };
   }
   return event;
 }
@@ -152,7 +185,8 @@ const TEXT_PRIVACY_EXTS = new Set([
   ".rtf",
   ".eml",
 ]);
-const OFFICE_PRIVACY_EXTS = new Set([".docx", ".xlsx", ".xls", ".pptx", ".xlsm"]);
+const SPREADSHEET_PRIVACY_EXTS = new Set([".xlsx", ".xls", ".xlsm"]);
+const WORD_PPT_PRIVACY_EXTS = new Set([".docx", ".doc", ".pptx", ".ppt"]);
 
 function sampleHeadMidTail(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
@@ -197,6 +231,66 @@ async function readSampledTextFile(filePath: string, fileSize: number, maxChars:
  * privacy routing so strong PII inside attached spreadsheets/Word/PDF/text files triggers Privacy
  * Model routing and disables Web Search rather than leaking to the default cloud model.
  */
+const SPREADSHEET_CELL_LINE_RE = /^([A-Z]{1,3})(\d+):\s*(.+)$/;
+
+function enrichSpreadsheetPrivacyText(raw: string): string {
+  if (!raw) return "";
+  const lines = raw.split(/\r?\n/);
+  const out: string[] = [];
+  let headerRow: number | null = null;
+  let colHeaders = new Map<string, string>();
+  let currentRow: number | null = null;
+  let rowPairs: string[] = [];
+  const flushRow = () => {
+    if (rowPairs.length > 0) {
+      out.push(rowPairs.join("  "));
+      rowPairs = [];
+    }
+  };
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const match = SPREADSHEET_CELL_LINE_RE.exec(trimmed);
+    if (!match) {
+      flushRow();
+      if (trimmed.startsWith("[")) {
+        headerRow = null;
+        colHeaders = new Map();
+        currentRow = null;
+      }
+      out.push(trimmed);
+      continue;
+    }
+    const col = match[1]!;
+    const rowNum = Number(match[2]);
+    const rawVal = match[3]!;
+    const unquoted =
+      rawVal.length >= 2 && rawVal.startsWith('"') && rawVal.endsWith('"')
+        ? rawVal.slice(1, -1).trim()
+        : rawVal.trim();
+    if (headerRow === null && rowNum <= 5 && unquoted && !/^-?\d+(?:\.\d+)?$/.test(unquoted)) {
+      headerRow = rowNum;
+    }
+    if (headerRow !== null && rowNum === headerRow) {
+      if (unquoted && unquoted.length <= 48) colHeaders.set(col, unquoted);
+      out.push(trimmed);
+      continue;
+    }
+    if (currentRow !== rowNum) {
+      flushRow();
+      currentRow = rowNum;
+    }
+    const header = colHeaders.get(col);
+    if (header) {
+      rowPairs.push(`${header}: ${rawVal}`);
+    } else {
+      out.push(trimmed);
+    }
+  }
+  flushRow();
+  return out.join("\n");
+}
+
 export async function extractAttachmentPrivacySnippets(
   attachments: readonly PromptAttachment[],
   signal?: AbortSignal
@@ -211,7 +305,13 @@ export async function extractAttachmentPrivacySnippets(
       const info = await stat(att.path).catch(() => null);
       if (!info?.isFile() || info.size <= 0) continue;
       let snippet = "";
-      if (OFFICE_PRIVACY_EXTS.has(ext) && info.size <= 32 * 1024 * 1024) {
+      if (SPREADSHEET_PRIVACY_EXTS.has(ext) && info.size <= 32 * 1024 * 1024) {
+        const parsed = await readSpreadsheet({ filePath: att.path }, ext).catch(() => null);
+        snippet = sampleHeadMidTail(
+          enrichSpreadsheetPrivacyText(parsed?.text ?? ""),
+          MAX_PRIVACY_SNIPPET_PER_FILE_CHARS
+        );
+      } else if (WORD_PPT_PRIVACY_EXTS.has(ext) && info.size <= 32 * 1024 * 1024) {
         const parsed = await readOffice({ filePath: att.path }, ext).catch(() => null);
         snippet = sampleHeadMidTail(parsed?.text ?? "", MAX_PRIVACY_SNIPPET_PER_FILE_CHARS);
       } else if (ext === ".pdf" && info.size <= 32 * 1024 * 1024) {

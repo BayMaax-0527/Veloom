@@ -1,10 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
-  type ApiChatTurnMessage,
-  getCuratedCliRecipe,
-  isApiProviderId,
-  TurnInbox,
-} from "@veloom/acp-gateway";
+import { type ApiChatTurnMessage, isApiProviderId, TurnInbox } from "@veloom/acp-gateway";
 import {
   assertAllowedApiRequest,
   assertAllowedCliProvider,
@@ -33,7 +28,9 @@ import {
   type LaunchSubagentInput,
   makeSubagentPreview,
   prepareSubagentContinuationFromInbox,
+  resolveAcpSubagentTarget,
   resolveDirectSubagentProfile,
+  resolveSubagentPrivacyOverride,
   type SubagentAcpRunParams,
   type SubagentDirectRunParams,
   type SubagentServiceOptions,
@@ -329,7 +326,12 @@ export class SubagentService {
       const projectName = parentAgent?.projectName ?? project?.name ?? "Workspace";
 
       const parentConstraints: SubagentExecutionConstraints | undefined = parentAgent
-        ? { access: parentAgent.access, localOnly: parentAgent.localOnly }
+        ? {
+            access: parentAgent.access,
+            localOnly: parentAgent.localOnly,
+            preferredProviderId: parentAgent.providerId,
+            preferredModelId: parentAgent.modelId,
+          }
         : this.sessionConstraints.get(rootSessionId);
       const projectLocalOnly = rootSession?.projectId
         ? Boolean(await this.opts.isProjectLocalOnly?.(rootSession.projectId))
@@ -367,70 +369,51 @@ export class SubagentService {
               )
           : [];
 
+      const privacyRoute = await resolveSubagentPrivacyOverride({
+        opts: this.opts,
+        rootSessionId,
+        rootSession,
+        prompt,
+        prefixMessages,
+        effectiveLocalOnly,
+        preferredProviderId: effectiveConstraints?.preferredProviderId,
+        preferredModelId: effectiveConstraints?.preferredModelId,
+      });
+      if (!privacyRoute.ok) return { ok: false, error: privacyRoute.error };
+      let effectiveProviderKind: SubagentProviderKind = providerKind;
+      if (privacyRoute.overrideProviderId) {
+        if (isApiProviderId(privacyRoute.overrideProviderId) && effectiveProviderKind === "acp") {
+          effectiveProviderKind = "spawn";
+        } else if (
+          !isApiProviderId(privacyRoute.overrideProviderId) &&
+          effectiveProviderKind === "spawn" &&
+          !effectiveLocalOnly &&
+          this.opts.runAcpSubagent
+        ) {
+          effectiveProviderKind = "acp";
+        }
+      }
+
       let resolvedProviderId: ProviderId | undefined;
       let resolvedProfile: ApiProviderProfile | undefined;
       let resolvedModelId: string | undefined = requestedModel;
 
       const allowedModels = filterAllowedModelIds(this.opts.getAllowedModels?.());
-      if (providerKind === "acp") {
-        if (!this.opts.runAcpSubagent) {
-          return { ok: false, error: "ACP subagent runner is not available in this runtime." };
-        }
-        if (
-          effectiveLocalOnly ||
-          effectiveAccess?.noNetwork ||
-          effectiveAccess?.noCommands ||
-          effectiveAccess?.noExtensions ||
-          effectiveAccess?.noDesktop
-        ) {
-          return {
-            ok: false,
-            error:
-              "Cannot launch external ACP subagent under localOnly, noNetwork, noCommands, noExtensions, or noDesktop restrictions.",
-          };
-        }
-        const rootAcpProvider =
-          rootSession && !isApiProviderId(rootSession.providerId) ? rootSession.providerId : undefined;
-        const rootAcpModel =
-          rootAcpProvider && rootSession?.modelId && rootSession.modelId !== "default"
-            ? rootSession.modelId
-            : undefined;
-        let candidateAcp: ProviderId | undefined;
-        let candidateModel: string | undefined;
-
-        if (requestedProviderId) {
-          if (isApiProviderId(requestedProviderId)) {
-            return {
-              ok: false,
-              error: `Invalid ACP providerId "${requestedProviderId}": expected a CLI ACP provider ID, not a Direct API provider.`,
-            };
-          }
-          candidateAcp = requestedProviderId as ProviderId;
-          candidateModel = requestedModel ?? (rootAcpProvider === candidateAcp ? rootAcpModel : undefined);
-        } else if (requestedModel && getCuratedCliRecipe(requestedModel)) {
-          // Legacy shorthand: modelId passed a known ACP provider ID (e.g. "codex") without providerId
-          candidateAcp = requestedModel as ProviderId;
-          candidateModel = rootAcpProvider === candidateAcp ? rootAcpModel : undefined;
-        } else {
-          candidateAcp = rootAcpProvider;
-          candidateModel = requestedModel ?? rootAcpModel;
-        }
-
-        if (candidateAcp) {
-          try {
-            assertAllowedCliProvider({ providerId: candidateAcp });
-          } catch (err) {
-            return { ok: false, error: err instanceof Error ? err.message : String(err) };
-          }
-        }
-        if (candidateModel && allowedModels.length > 0 && !allowedModels.includes(candidateModel)) {
-          return {
-            ok: false,
-            error: `Requested subagent model "${candidateModel}" is not in subagentAllowedModels (${allowedModels.join(", ")}).`,
-          };
-        }
-        resolvedProviderId = candidateAcp;
-        resolvedModelId = allowedModels.length > 0 ? (candidateModel ?? allowedModels[0]) : candidateModel;
+      if (effectiveProviderKind === "acp") {
+        const acpTarget = resolveAcpSubagentTarget({
+          hasAcpRunner: Boolean(this.opts.runAcpSubagent),
+          effectiveLocalOnly,
+          effectiveAccess,
+          rootSession,
+          overrideProviderId: privacyRoute.overrideProviderId,
+          overrideModelId: privacyRoute.overrideModelId,
+          requestedProviderId,
+          requestedModel,
+          allowedModels,
+        });
+        if (!acpTarget.ok) return { ok: false, error: acpTarget.error };
+        resolvedProviderId = acpTarget.providerId;
+        resolvedModelId = acpTarget.modelId;
       } else {
         if (requestedModel && allowedModels.length > 0 && !allowedModels.includes(requestedModel)) {
           return {
@@ -443,13 +426,19 @@ export class SubagentService {
           getDefaultProviderId: this.opts.getDefaultProviderId,
           rootSession,
           parentAgent,
-          providerKind,
-          requestedModel,
+          providerKind: effectiveProviderKind,
+          requestedModel: privacyRoute.overrideProviderId ? undefined : requestedModel,
           allowedModels,
           historyScope,
           hasForkHistory: prefixMessages.length > 0,
           localOnly: effectiveLocalOnly,
           privacyModeEnabled: this.opts.isPrivacyModeEnabled ? this.opts.isPrivacyModeEnabled() : true,
+          preferredProviderId: privacyRoute.overrideProviderId ?? effectiveConstraints?.preferredProviderId,
+          preferredModelId:
+            privacyRoute.overrideProviderId !== undefined
+              ? privacyRoute.overrideModelId
+              : effectiveConstraints?.preferredModelId,
+          privacyRoutedTargetAuthorized: privacyRoute.privacyAuthorized,
         });
         if (!resolved.ok) return { ok: false, error: resolved.error };
         resolvedProviderId = resolved.providerId;
@@ -477,7 +466,7 @@ export class SubagentService {
         name,
         parentSessionId: input.parentSessionId,
         rootSessionId,
-        providerKind,
+        providerKind: effectiveProviderKind,
         role,
         providerId: resolvedProviderId,
         profile: resolvedProfile,

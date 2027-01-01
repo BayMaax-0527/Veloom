@@ -326,8 +326,16 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
     try {
       entryFactory = await prepareResolvedInboxEntry(claimed);
     } catch (error) {
-      options.inbox?.settleClaims(claimed.map((item) => item.id));
+      if (signal?.aborted) {
+        options.inbox?.returnClaims(claimed, "nextStep");
+      } else {
+        options.inbox?.settleClaims(claimed.map((item) => item.id));
+      }
       throw error;
+    }
+    if (signal?.aborted) {
+      options.inbox?.returnClaims(claimed, "nextStep");
+      return false;
     }
     if (!entryFactory) {
       options.inbox?.settleClaims(claimed.map((item) => item.id));

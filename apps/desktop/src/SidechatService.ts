@@ -653,7 +653,41 @@ export class SidechatService {
       }
     })();
     const hasHistory = thread.parentSnapshot.length > 0;
-    const parentProviderId = thread.providerId ?? parentSession?.providerId;
+    const privacyEnabled = this.opts.isPrivacyModeEnabled ? this.opts.isPrivacyModeEnabled() : true;
+    const tainted = Boolean(this.opts.isSessionPrivacyTainted?.(thread.parentSessionId));
+    const sidechatTexts = [
+      thread.quoteText ?? "",
+      ...thread.parentSnapshot.map((m) => m.content),
+      ...thread.messages.map((m) => m.content),
+    ].filter((s): s is string => typeof s === "string" && s.length > 0);
+    const needsPrivacy =
+      privacyEnabled &&
+      (localOnly ||
+        tainted ||
+        evaluatePrivacySignals({
+          texts: sidechatTexts,
+          hasLocalOnlyMaterial: localOnly,
+          priorTurnPrivacyMarked: tainted,
+        }).isPrivate);
+    let privacyOverride: { providerId: ProviderId; modelId: string | null } | null = null;
+    if (needsPrivacy && this.opts.resolvePrivacyTarget) {
+      const resolvedPrivacy = await this.opts.resolvePrivacyTarget(rawProfiles);
+      if (resolvedPrivacy?.configured && !resolvedPrivacy.target) {
+        return {
+          ok: false,
+          error: resolvedPrivacy.unavailableError || "隐私信息模型不可用，已阻止发送分支提问。",
+        };
+      }
+      if (resolvedPrivacy?.target) {
+        privacyOverride = {
+          providerId: resolvedPrivacy.target.providerId,
+          modelId: resolvedPrivacy.target.modelId,
+        };
+      }
+    }
+    const parentProviderId = privacyOverride?.providerId ?? thread.providerId ?? parentSession?.providerId;
+    const parentModelId =
+      privacyOverride !== null ? privacyOverride.modelId : (parentSession?.modelId ?? null);
 
     // Never silently fall back across providers when a parent provider is bound:
     // fail closed so local-only or recipient-locked history can never leak to an unrelated cloud provider.
@@ -673,7 +707,8 @@ export class SidechatService {
           targetProviderId: parentProviderId,
           targetProfile: exact,
           localOnly,
-          privacyModeEnabled: this.opts.isPrivacyModeEnabled ? this.opts.isPrivacyModeEnabled() : true,
+          privacyModeEnabled: privacyEnabled,
+          privacyRoutedTargetAuthorized: Boolean(privacyOverride),
         });
         if (!check.ok) return check;
         return {
@@ -682,7 +717,7 @@ export class SidechatService {
             kind: "direct",
             profile: exact,
             providerId: parentProviderId,
-            modelId: parentSession?.modelId || exact.defaultModel || exact.models[0] || null,
+            modelId: parentModelId || exact.defaultModel || exact.models[0] || null,
           },
         };
       }
