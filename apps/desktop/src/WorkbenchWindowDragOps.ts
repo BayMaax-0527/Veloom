@@ -569,7 +569,19 @@ export function executeWorkbenchRestoreLayout(
   let skippedCount = 0;
   const resolver = host.getDisplayResolver();
 
+  const knownProjectIds = host.rt.db?.listProjects
+    ? new Set(host.rt.db.listProjects().map((project) => project.id))
+    : null;
+
   for (const entry of layout.windows) {
+    if (isDetachedWorkbenchWindowId(entry.windowId) && host.detached.has(entry.windowId)) {
+      skippedCount += 1;
+      continue;
+    }
+    if (entry.projectId && knownProjectIds && !knownProjectIds.has(entry.projectId)) {
+      skippedCount += 1;
+      continue;
+    }
     if (host.detached.size >= host.maxDetachedWindows) {
       skippedCount += 1;
       continue;
@@ -580,10 +592,9 @@ export function executeWorkbenchRestoreLayout(
       continue;
     }
 
-    const candidateId: DetachedWorkbenchWindowId =
-      isDetachedWorkbenchWindowId(entry.windowId) && !host.detached.has(entry.windowId)
-        ? entry.windowId
-        : `det-${randomUUID().slice(0, 10)}`;
+    const candidateId: DetachedWorkbenchWindowId = isDetachedWorkbenchWindowId(entry.windowId)
+      ? entry.windowId
+      : `det-${randomUUID().slice(0, 10)}`;
     const safeBounds = resolveSafeWindowBounds({
       requestedBounds: entry.bounds,
       cascadeIndex: host.detached.size,

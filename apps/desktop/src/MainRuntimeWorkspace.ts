@@ -197,6 +197,11 @@ export function sendEvent(rt: MainRuntime, event: StreamEvent): void {
       targetIds = resolveScopedWorkbenchTargetIds(rt, { filePath: event.draft.filePath });
     } else if (event.type === "file_changed") {
       targetIds = resolveScopedWorkbenchTargetIds(rt, { filePath: event.filePath });
+    } else if (event.type === "workbench_focus") {
+      targetIds = resolveScopedWorkbenchTargetIds(rt, {
+        sessionId: event.sessionId,
+        filePath: event.path ?? event.projectRoot,
+      });
     } else if (event.type === "browser_download_updated") {
       targetIds = resolveScopedWorkbenchTargetIds(rt, { filePath: event.savePath });
     }

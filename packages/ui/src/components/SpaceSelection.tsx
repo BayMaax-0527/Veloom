@@ -1,5 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { classifyAttachmentKind } from "@veloom/shared/AttachmentTypes.js";
+import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
 import type { FileEntry } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 import styles from "./SpaceSelection.module.css";
@@ -12,22 +13,25 @@ function documentFile(file: FileEntry) {
 }
 
 export function spaceSelection(entries: FileEntry[], visible: FileEntry[]) {
-  const visiblePaths = new Set(visible.map((entry) => entry.path));
-  const paths = entries.map((entry) => entry.path);
+  const isProtectedInbox = (entry: FileEntry) => entry.isDirectory && entry.name === SPACE_INBOX_DIR_NAME;
+  const selectableVisible = visible.filter((entry) => !isProtectedInbox(entry));
+  const safeEntries = entries.filter((entry) => !isProtectedInbox(entry));
+  const visiblePaths = new Set(selectableVisible.map((entry) => entry.path));
+  const paths = safeEntries.map((entry) => entry.path);
   const hidden = new Set(paths.filter((path) => !visiblePaths.has(path)));
-  const files = entries.filter(documentFile);
-  const allVisible = visible.length > 0 && paths.length - hidden.size === visible.length;
+  const files = safeEntries.filter(documentFile);
+  const allVisible = selectableVisible.length > 0 && paths.length - hidden.size === selectableVisible.length;
   const checked = new Set(paths);
   return {
-    entries,
+    entries: safeEntries,
     paths,
     files,
     hidden,
     allVisible,
     toggleVisible: () =>
       allVisible
-        ? entries.filter((entry) => hidden.has(entry.path))
-        : [...entries, ...visible.filter((entry) => !checked.has(entry.path))],
+        ? safeEntries.filter((entry) => hidden.has(entry.path))
+        : [...safeEntries, ...selectableVisible.filter((entry) => !checked.has(entry.path))],
   };
 }
 

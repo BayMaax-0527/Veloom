@@ -246,6 +246,7 @@ export function useEmptySessionGuard(params: {
   clearDraftAttachments: (projectId: string | null, sessionId: string | null) => void;
   clearSessionRightPane?: (sessionId: string) => void;
   streamingSessionIds: ReadonlySet<string>;
+  sendingKey?: string | null;
 }) {
   const {
     activeProjectId,
@@ -261,6 +262,7 @@ export function useEmptySessionGuard(params: {
     clearDraftAttachments,
     clearSessionRightPane,
     streamingSessionIds,
+    sendingKey = null,
   } = params;
 
   const sessionsRef = useRef(sessions);
@@ -284,7 +286,7 @@ export function useEmptySessionGuard(params: {
     );
     if (!candidate) return;
     const hasDraft = sessionHasDraft(prev.projectId, prev.sessionId, readScopedDraft, hasDraftAttachments);
-    const isActiveTurn = streamingSessionIds.has(prev.sessionId);
+    const isActiveTurn = streamingSessionIds.has(prev.sessionId) || sendingKey === prev.sessionId;
     if (!isPureEmptyDefaultSession(candidate, { hasDraft, isActiveTurn })) return;
     setSessions((list) => list.filter((s) => s.id !== prev.sessionId));
     clearSessionDraft(prev.projectId, prev.sessionId);
@@ -307,6 +309,7 @@ export function useEmptySessionGuard(params: {
     clearSessionRightPane,
     setSessions,
     streamingSessionIds,
+    sendingKey,
   ]);
 
   const unsentDraftTitle = useMemo<string | null>(() => {

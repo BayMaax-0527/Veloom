@@ -191,6 +191,12 @@ export function WordDocPreview({
   const isDirty = editMode && unsavedCount > 0;
 
   useEffect(() => {
+    if (!editMode || unsavedCount > 0 || !revision || revisionRef.current === revision) return;
+    revisionRef.current = revision;
+    setDraftHistory(buildInitialWordDraft(blocks));
+  }, [blocks, editMode, revision, unsavedCount]);
+
+  useEffect(() => {
     onDirtyChangeRef.current?.(isDirty);
   }, [isDirty]);
 

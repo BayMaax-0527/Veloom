@@ -42,7 +42,8 @@ const EXCLUSIVE_CREATE_FLAGS =
   (constants.O_NONBLOCK ?? 0);
 
 const JUNK_EXACT_NAMES = new Set([".ds_store", "thumbs.db", "desktop.ini", "__macosx"]);
-const JUNK_DIR_NAMES = new Set([".git", "__macosx", ".assets"]);
+// Never strip `.assets` — Veloom stores Markdown images and dictation audio there.
+const JUNK_DIR_NAMES = new Set([".git", "__macosx"]);
 
 export interface BatchPackOriginHooks {
   recordOrigin?: RecordExport;

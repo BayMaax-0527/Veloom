@@ -4,6 +4,7 @@ import { buildInstalledPluginEntries } from "../components/PluginPresentation.js
 import { MarketplaceCatalog } from "../MarketplaceCatalog.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import type { AppNavTab } from "./AppTypes.js";
+import { useT } from "./UseLocale.js";
 
 export function useExtensionsState(params: {
   activeProjectPath: string | undefined;
@@ -11,6 +12,7 @@ export function useExtensionsState(params: {
   navTab: AppNavTab;
 }) {
   const { activeProjectPath, activeProjectPathRef, navTab } = params;
+  const { locale } = useT();
 
   const [catalog] = useState(() => new MarketplaceCatalog(getVeloomClient().extensions));
   const marketplace = React.useSyncExternalStore(catalog.subscribe, catalog.getSnapshot);
@@ -100,16 +102,15 @@ export function useExtensionsState(params: {
     }
   }, [navTab, catalog, reloadExtensions]);
 
-  const installedPluginEntries = useMemo(
-    () =>
-      buildInstalledPluginEntries({
-        plugins,
-        mcpServers,
-        catalog: marketplace.installedCatalog,
-        authProbes: pluginAuthProbes,
-      }),
-    [plugins, mcpServers, marketplace.installedCatalog, pluginAuthProbes]
-  );
+  const installedPluginEntries = useMemo(() => {
+    void locale;
+    return buildInstalledPluginEntries({
+      plugins,
+      mcpServers,
+      catalog: marketplace.installedCatalog,
+      authProbes: pluginAuthProbes,
+    });
+  }, [plugins, mcpServers, marketplace.installedCatalog, pluginAuthProbes, locale]);
 
   return {
     catalog,

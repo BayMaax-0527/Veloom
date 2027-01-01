@@ -115,7 +115,7 @@ export function PluginsInstalledGroupView({
 
   function renderInstalledCard(entry: InstalledPluginEntry) {
     const needsLogin = entry.enabled && entry.authState === "needs_login";
-    const needsConfig = entry.enabled && entry.authState === "needs_config";
+    const needsConfig = entry.enabled && (entry.authState === "needs_config" || entry.authState === "error");
     const scopeMeta = describeInstalledPluginScope(entry);
 
     return (

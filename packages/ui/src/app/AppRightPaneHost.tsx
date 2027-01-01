@@ -90,7 +90,12 @@ function WorkbenchMainHostBridge({ app }: { app: AppState }) {
     return subscribeWorkbenchFocus(() => {
       const current = appRef.current;
       if (current.navTab !== "chat") {
-        void current.nav.setNavTab("chat");
+        void Promise.resolve(current.nav.setNavTab("chat"))
+          .then((ok) => {
+            if (ok !== false) appRef.current.setShowRightPane(true);
+          })
+          .catch(() => {});
+        return;
       }
       current.setShowRightPane(true);
     });

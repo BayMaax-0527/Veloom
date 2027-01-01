@@ -151,6 +151,12 @@ export function PptLightweightEditor({
   const isDirty = unsavedCount > 0;
 
   useEffect(() => {
+    if (isDirty || !revision || revisionRef.current === revision) return;
+    revisionRef.current = revision;
+    setHistory(createInitialPptHistory(slides, slideIdx));
+  }, [isDirty, revision, slideIdx, slides]);
+
+  useEffect(() => {
     onDirtyChangeRef.current?.(isDirty);
   }, [isDirty]);
 

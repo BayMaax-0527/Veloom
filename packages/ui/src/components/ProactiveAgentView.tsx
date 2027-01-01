@@ -646,7 +646,8 @@ export function ProactiveAgentView(props: LoomiProps) {
   }, [returning]);
   const hasActiveSource =
     !!snapshot?.options.sources?.some((s) => !s.paused) || !!snapshot?.coverage.some((c) => !c.paused);
-  const ready = enabled && !snapshot.options.unavailable && hasActiveSource;
+  const modelUnavailable = Boolean(snapshot?.options.unavailable);
+  const ready = enabled && !modelUnavailable && hasActiveSource;
   async function update(operation?: "pause" | "resume") {
     setChanging(true);
     try {
@@ -662,10 +663,11 @@ export function ProactiveAgentView(props: LoomiProps) {
         ]);
         const activeNow =
           !!fresh?.options.sources?.some((s) => !s.paused) || !!fresh?.coverage.some((c) => !c.paused);
-        if (!activeNow) onSettings("sources");
+        if (fresh?.options.unavailable) onSettings("models");
+        else if (!activeNow) onSettings("sources");
         return;
       } else if (!ready) {
-        onSettings("sources");
+        onSettings(modelUnavailable ? "models" : "sources");
         return;
       } else await onRun();
       await Promise.all([agent.refresh(), onRefresh()]);
@@ -785,10 +787,14 @@ export function ProactiveAgentView(props: LoomiProps) {
             onClick={() =>
               agent.error || loadError
                 ? void Promise.all([agent.refresh(), onRefresh()])
-                : onSettings("sources")
+                : onSettings(modelUnavailable ? "models" : "sources")
             }
           >
-            {agent.error || loadError ? t("loomi.refresh") : t("loomi.viewScope")}
+            {agent.error || loadError
+              ? t("loomi.refresh")
+              : modelUnavailable
+                ? t("loomi.configureModels")
+                : t("loomi.viewScope")}
           </Button>
         </div>
       )}
@@ -855,9 +861,13 @@ export function ProactiveAgentView(props: LoomiProps) {
               variant="secondary"
               size="sm"
               disabled={changing || busy}
-              onClick={() => (enabled ? onSettings("sources") : void update())}
+              onClick={() => (enabled ? onSettings(modelUnavailable ? "models" : "sources") : void update())}
             >
-              {enabled ? t("loomi.chooseSources") : t("loomi.enableAction", { loomiName })}
+              {enabled
+                ? modelUnavailable
+                  ? t("loomi.configureModels")
+                  : t("loomi.chooseSources")
+                : t("loomi.enableAction", { loomiName })}
             </Button>
           )}
           {snapshot && enabled && ready && !busy && (

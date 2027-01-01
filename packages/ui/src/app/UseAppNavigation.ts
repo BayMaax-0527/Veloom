@@ -1,4 +1,10 @@
-import type { MessageRecord, ProjectRecord, PromptAttachment, SearchLocation } from "@veloom/shared";
+import type {
+  MessageRecord,
+  ProjectRecord,
+  PromptAttachment,
+  SearchLocation,
+  SessionRecord,
+} from "@veloom/shared";
 import { t } from "@veloom/shared/I18n.js";
 import { joinWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import type React from "react";
@@ -36,6 +42,7 @@ export interface UseAppNavigationParams {
   activeProjectId: string | null;
   setActiveProjectId: React.Dispatch<React.SetStateAction<string | null>>;
   setSearchQuery: React.Dispatch<React.SetStateAction<string>>;
+  sessions?: SessionRecord[];
   activeSessionId: string | null;
   setActiveSessionId: React.Dispatch<React.SetStateAction<string | null>>;
   setMessages: React.Dispatch<React.SetStateAction<MessageRecord[]>>;
@@ -509,7 +516,13 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     setMessageTarget(null);
     selectTab(destination.tab);
     if (destination.tab === "chat") {
-      setActiveSessionId(destination.sessionId);
+      const targetSessionId =
+        destination.sessionId && latestParamsRef.current.sessions
+          ? latestParamsRef.current.sessions.some((s) => s.id === destination.sessionId)
+            ? destination.sessionId
+            : null
+          : destination.sessionId;
+      setActiveSessionId(targetSessionId);
     } else if (destination.tab === "space") {
       setVisitedSpace(true);
       if (

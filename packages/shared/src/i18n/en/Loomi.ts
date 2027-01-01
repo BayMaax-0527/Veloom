@@ -68,6 +68,7 @@ export const EN_LOOMI = {
   "loomi.expandRight": "Expand right pane (⌘\\)",
   "loomi.firstHint": "Once enabled, tell me what to track and when to brief you.",
   "loomi.chooseSources": "Choose authorized sources",
+  "loomi.configureModels": "Configure models",
   "loomi.enableAction": "Enable {loomiName}",
   "loomi.organizeNow": "Organize authorized sources now",
   "loomi.startersAria": "Quick prompt examples",

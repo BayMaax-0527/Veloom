@@ -819,6 +819,7 @@ export interface PermissionRequestPayload {
   kind: string;
   summary: string;
   options: PermissionOption[];
+  lifecycleOwned?: boolean;
   cua?: {
     targetApp?: string;
     highRisk?: boolean;

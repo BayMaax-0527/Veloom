@@ -157,6 +157,7 @@ export async function requestDirectPermission(
     title: params.title,
     kind: params.kind,
     summary: params.summary,
+    ...(lifecycleSignal ? { lifecycleOwned: true } : {}),
     ...(params.cua ? { cua: params.cua } : {}),
     options: [
       ...(params.grantTask
