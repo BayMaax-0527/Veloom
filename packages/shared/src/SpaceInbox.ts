@@ -44,10 +44,17 @@ export function resolveSpaceInboxAbsPath(projectRoot: string): string {
   return `${trimmed}${sep}${SPACE_INBOX_DIR_NAME}`;
 }
 
+function isWindowsLikePath(rawPath: string): boolean {
+  return /^[A-Za-z]:[\\/]/.test(rawPath) || rawPath.startsWith("\\\\");
+}
+
 export function isPathInsideDir(targetPath: string, dirPath: string): boolean {
+  const caseInsensitive = isWindowsLikePath(targetPath) || isWindowsLikePath(dirPath);
   const normTarget = targetPath.replace(/\\/g, "/").replace(/\/+$/, "");
   const normDir = dirPath.replace(/\\/g, "/").replace(/\/+$/, "");
-  return normTarget === normDir || normTarget.startsWith(`${normDir}/`);
+  const t = caseInsensitive ? normTarget.toLowerCase() : normTarget;
+  const d = caseInsensitive ? normDir.toLowerCase() : normDir;
+  return t === d || t.startsWith(`${d}/`);
 }
 
 export function buildSpaceInboxRelativePath(fileName: string): string {

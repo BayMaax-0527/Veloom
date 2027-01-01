@@ -35,12 +35,16 @@ export function registerOfficeFormatsIpc(
     const safeRoot = await assertInside(projectRoot, projectRoot);
     const safeFile = await assertInside(filePath, safeRoot);
     const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
-    return extractWorkspaceZipToSubfolder(safeFile, safeRoot, {
+    const res = await extractWorkspaceZipToSubfolder(safeFile, safeRoot, {
       dataDir: rt.dataDir,
       allowedDataSubdirs: rt.db.listProjects().map((p) => p.path),
       protectedFilePatterns: policy?.protectedFilePatterns,
       assertInside,
     });
+    if (res.ok && res.targetDir) {
+      markAppWritten(rt, res.targetDir);
+    }
+    return res;
   });
 
   handle("veloom:files:mergeFilesToPdf", async (_e, input: MergeFilesToPdfInput) => {

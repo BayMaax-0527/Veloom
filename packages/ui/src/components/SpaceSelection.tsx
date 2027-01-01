@@ -1,7 +1,8 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { classifyAttachmentKind } from "@veloom/shared/AttachmentTypes.js";
-import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
 import type { FileEntry } from "@veloom/shared";
+import { classifyAttachmentKind } from "@veloom/shared/AttachmentTypes.js";
+import { isSpaceInboxRootDir } from "@veloom/shared/SpaceInbox.js";
+import { relativeWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import { useT } from "../app/UseLocale.js";
 import styles from "./SpaceSelection.module.css";
 
@@ -13,7 +14,7 @@ function documentFile(file: FileEntry) {
 }
 
 export function spaceSelection(entries: FileEntry[], visible: FileEntry[]) {
-  const isProtectedInbox = (entry: FileEntry) => entry.isDirectory && entry.name === SPACE_INBOX_DIR_NAME;
+  const isProtectedInbox = isSpaceInboxRootDir;
   const selectableVisible = visible.filter((entry) => !isProtectedInbox(entry));
   const safeEntries = entries.filter((entry) => !isProtectedInbox(entry));
   const visiblePaths = new Set(selectableVisible.map((entry) => entry.path));
@@ -86,7 +87,7 @@ export function MovePreview({ paths, root, hidden }: { paths: string[]; root: st
     <ul className={styles.paths}>
       {paths.map((path) => (
         <li key={path}>
-          {path.slice(root.length).replace(/^\/+/, "")}
+          {relativeWorkspacePath(path, root) ?? path}
           {hidden.has(path) && t("cc.spaceSel.hiddenTag")}
         </li>
       ))}

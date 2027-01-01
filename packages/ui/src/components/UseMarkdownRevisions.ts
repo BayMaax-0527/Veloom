@@ -141,6 +141,10 @@ export function useMarkdownRevisions({
     setRevisionExitModal(false);
   }, []);
 
+  const rebaseRevisionBase = useCallback((transform: (base: string) => string) => {
+    setRevisionBase((prev) => (prev === null ? null : transform(prev)));
+  }, []);
+
   return {
     revisionActive: revisionBase !== null,
     revisionExitModal,
@@ -152,6 +156,7 @@ export function useMarkdownRevisions({
     acceptAllRevisions,
     rejectAllRevisions,
     confirmExitRevision,
+    rebaseRevisionBase,
     handleExport,
   };
 }

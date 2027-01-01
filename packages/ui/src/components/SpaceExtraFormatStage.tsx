@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   ExternalLink,
+  EyeOff,
   FileArchive,
   FileSpreadsheet,
   FileText,
@@ -26,8 +27,12 @@ import {
   isHeicMediaExt,
   readImageDataUrlSafe,
 } from "./ExtraFormatTypes.js";
+import { pushFloatingToast } from "./FloatingToast.js";
+import { ImageAnnotateLightbox } from "./ImageAnnotateLightbox.js";
+import type { RasterizedImageResult } from "./ImageAnnotateTypes.js";
 import { ImageZoomStage } from "./ImageZoomStage.js";
 import { MediaPreviewStage } from "./MediaPreviewStage.js";
+import stageStyles from "./SpaceExtraFormatStage.module.css";
 import { formatBytes, type SpaceAskAiHandler, type SpaceFileCategory } from "./SpaceViewHelpers.js";
 
 export interface SpaceExtraFormatToolbarProps {
@@ -125,8 +130,11 @@ export interface SpaceExtraFormatStageProps {
   mediaZoom: number;
   location?: SearchLocation;
   effectiveLineSeq?: number;
+  annotateOpen?: boolean;
+  onAnnotateOpenChange?: (open: boolean) => void;
   onChangeMediaZoom: React.Dispatch<React.SetStateAction<number>>;
   onRefreshFiles: () => Promise<void>;
+  onStatusMessage?: (message: string | null) => void;
   onAskAiInChat: SpaceAskAiHandler;
 }
 
@@ -138,11 +146,17 @@ export function SpaceExtraFormatStage({
   mediaZoom,
   location,
   effectiveLineSeq,
+  annotateOpen,
+  onAnnotateOpenChange,
   onChangeMediaZoom,
   onRefreshFiles,
+  onStatusMessage,
   onAskAiInChat,
 }: SpaceExtraFormatStageProps) {
   const { t } = useT();
+  const [localAnnotateOpen, setLocalAnnotateOpen] = useState(false);
+  const isAnnotateOpen = annotateOpen ?? localAnnotateOpen;
+  const setAnnotateOpen = onAnnotateOpenChange ?? setLocalAnnotateOpen;
   const isArchive = isArchiveFileExt(openFile.ext);
   const isHeic = isHeicMediaExt(openFile.ext);
   const isImage = !isSvg && isExtendedImageExt(openFile.ext);
@@ -233,6 +247,34 @@ export function SpaceExtraFormatStage({
 
     const imageSrc = isHeic ? heicImage!.dataUrl : buildLocalMediaUrl(projectRoot, openFile.path);
     const metaSize = isHeic && heicImage ? heicImage.size : openFile.size;
+    const imageMime = isHeic && heicImage ? heicImage.mimeType : "image/png";
+
+    const handleSaveAnnotatedImage = async (result: RasterizedImageResult) => {
+      const saveImageAsset = getVeloomClient()?.files?.saveImageAsset;
+      if (typeof saveImageAsset !== "function") {
+        onStatusMessage?.(t("cm.annotate.saveFailed"));
+        return;
+      }
+      const extMatch = result.mimeType.includes("jpeg")
+        ? ".jpg"
+        : result.mimeType.includes("webp")
+          ? ".webp"
+          : ".png";
+      const stem = openFile.name.replace(/\.[^.]+$/, "") || "image";
+      try {
+        const saved = await saveImageAsset({
+          projectRoot,
+          fileName: `${stem}-annotated${extMatch}`,
+          mimeType: result.mimeType,
+          dataBase64: result.dataUrl,
+          documentPath: openFile.path,
+        });
+        await onRefreshFiles();
+        pushFloatingToast(t("mr.source.imageSavedTo", { path: saved.relativePath }), { tone: "success" });
+      } catch (err) {
+        onStatusMessage?.(err instanceof Error ? err.message : t("cm.annotate.saveFailed"));
+      }
+    };
 
     return (
       <div className="dp-image-view">
@@ -247,12 +289,37 @@ export function SpaceExtraFormatStage({
             {openFile.ext.replace(/^\./, "").toUpperCase()}
             {metaSize > 0 ? ` · ${formatBytes(metaSize)}` : ""}
           </span>
-          <span className="vl-viewer-statusbar-right">
-            {isImage
-              ? t("sf.stage.mediaReadOnly", { pct: Math.round(mediaZoom * 100) })
-              : t("sf.common.readOnlyPreview")}
+          <span className={`vl-viewer-statusbar-right ${stageStyles.statusActions}`}>
+            {isImage && annotateOpen === undefined && (
+              <button
+                type="button"
+                className="vl-modal-text-btn"
+                data-testid="space-image-annotate-btn"
+                onClick={() => setAnnotateOpen(true)}
+              >
+                <EyeOff size={12} aria-hidden="true" />
+                <span>{t("cm.annotate.toolRedact")}</span>
+              </button>
+            )}
+            <span>
+              {isImage
+                ? t("sf.stage.mediaReadOnly", { pct: Math.round(mediaZoom * 100) })
+                : t("sf.common.readOnlyPreview")}
+            </span>
           </span>
         </footer>
+        {isImage && isAnnotateOpen && (
+          <ImageAnnotateLightbox
+            src={imageSrc}
+            alt={openFile.name}
+            mode="compose"
+            mimeType={imageMime}
+            onClose={() => setAnnotateOpen(false)}
+            onSaveComposeEdit={(result) => {
+              void handleSaveAnnotatedImage(result);
+            }}
+          />
+        )}
       </div>
     );
   }

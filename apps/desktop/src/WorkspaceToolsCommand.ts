@@ -609,7 +609,7 @@ export async function walkProjectFiles(
       acc.push({
         name: entry.name,
         path: fullPath,
-        relativePath: relative(rootDir, fullPath),
+        relativePath: relative(rootDir, fullPath).replaceAll("\\", "/"),
         isDirectory: false,
         size,
         ext: extname(entry.name).toLowerCase(),

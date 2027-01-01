@@ -15,6 +15,7 @@ import { inboxEntries, inboxRevision, type InboxTarget } from "./QuickInboxPromo
 import { registerBackupIpc } from "./BackupIpc.js";
 import { generateChatWord } from "./ChatWordExport.js";
 import type { MainRuntime } from "./MainRuntime.js";
+import { markAppWritten } from "./MainRuntimeWorkspace.js";
 import { enrichQuickInboxInputWithMediaTranscripts } from "./MediaTranscriptIngest.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 import { hasLocalOnlyTurnMaterial } from "./WebSearchTurnRuntime.js";
@@ -70,7 +71,11 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
             join(SPACE_INBOX_DIR_NAME, defaultName),
             buf
           );
-          return { ok: true, savedPath: targetPath, relativePath: relative(project.path, targetPath) };
+          return {
+            ok: true,
+            savedPath: targetPath,
+            relativePath: relative(project.path, targetPath).replaceAll("\\", "/"),
+          };
         } catch (err) {
           return { ok: false, error: err instanceof Error ? err.message : String(err) };
         }
@@ -197,7 +202,16 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
         input: enrichedInput,
         ownerPrincipal: null,
       });
-      if (result.ok) rt.loomCore.captureSaved(input.domainScope ?? "work", result.entryId);
+      if (result.ok) {
+        if (workspace?.path && Array.isArray(result.recordedFiles)) {
+          for (const rec of result.recordedFiles) {
+            if (rec.projectRelativePath) {
+              markAppWritten(rt, join(workspace.path, rec.projectRelativePath));
+            }
+          }
+        }
+        rt.loomCore.captureSaved(input.domainScope ?? "work", result.entryId);
+      }
       return result;
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -273,6 +287,7 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
           date,
           selection: { ...selection, target },
         });
+        markAppWritten(rt, saved.path);
         return { ok: true, ...saved };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };

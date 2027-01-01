@@ -4,6 +4,7 @@ import {
   type MindMapNode,
   reviseMindMapText,
 } from "@veloom/shared/Mindmap.js";
+import { basenameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useT } from "../../app/UseLocale.js";
 import { tryGetVeloomClient } from "../../services/VeloomClient.js";
@@ -558,7 +559,7 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
         const finalized = flushTypingToDoc();
         const res = await exportMindMapToFile(finalized, format, { projectRoot, filePath });
         if (res.ok && res.savedPath) {
-          setNotice(t("ms.mm.exportedNotice", { name: res.savedPath.split("/").pop() ?? "" }));
+          setNotice(t("ms.mm.exportedNotice", { name: basenameWorkspacePath(res.savedPath) }));
         } else if (!res.canceled && res.error) {
           setNotice(t("ms.mm.exportFailedNotice", { error: res.error }));
         }

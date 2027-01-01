@@ -1,7 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { constants } from "node:fs";
-import { copyFile, cp, mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, join, relative, resolve } from "node:path";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { basename, extname, join, relative, resolve } from "node:path";
 import type {
   ActiveCanvasState,
   DraftResolutionInput,
@@ -12,17 +11,14 @@ import type {
 import { isHeicImageExt } from "@veloom/shared/AttachmentTypes.js";
 import { projectCanvasFile } from "@veloom/shared/CanvasState.js";
 import {
-  createTextFile,
-  isExistingFile,
   projectFileIdentity,
   readEditableText,
-  renameProjectItem,
   resolveProjectPath,
   saveEditableText,
 } from "@veloom/shared/ProjectFiles.js";
-import { isBlockedSensitiveHostPath } from "@veloom/shared/SecurityRules.js";
 import { writeStateJson } from "@veloom/shared/StateFiles.js";
-import { canonicalPathsEqualSync } from "@veloom/shared/WinFsHelpers.js";
+import { toProjectRelativePosixPath } from "@veloom/shared/WinFsHelpers.js";
+import { isDetachedWorkbenchWindowId } from "@veloom/shared/WorkbenchWindowTypes.js";
 import { dialog, type IpcMainInvokeEvent, shell } from "electron";
 import { z } from "zod";
 import { chooseChatAttachmentPaths } from "./ChatAttachmentPicker.js";
@@ -33,9 +29,9 @@ import {
   promoteCliScreenshotToProject,
   readCliScreenshotDataUrl,
 } from "./CliToolMediaStore.js";
-import { sanitizeExternalHttpUrl } from "./CrashGuardPolicy.js";
 import { saveImageAssetToProject } from "./DocumentPromptCompiler.js";
 import { MAX_HEIC_SOURCE_BYTES, transcodeHeicFileToJpegBuffer } from "./HeicImageIntake.js";
+import { registerWorkspaceFileMutationIpc } from "./MainIpcWorkspaceFiles.js";
 import {
   assertInsideProject,
   draftProjectRoot,
@@ -56,7 +52,7 @@ import { registerOfficeEditIpc } from "./OfficeEditIpc.js";
 import { registerOfficeFormatsIpc } from "./OfficeFormatsIpc.js";
 import { readOfficePreviewData } from "./OfficePreview.js";
 import { type GenerateOfficeRequest, writeOfficeDeliverableToProject } from "./OfficeWorkspaceOps.js";
-import { registerPdfWorkbenchIpc } from "./PdfWorkbenchIpc.js";
+import { recordWindowPickedLocalPaths, registerPdfWorkbenchIpc } from "./PdfWorkbenchIpc.js";
 import {
   applyGitHunk,
   commitGitChanges,
@@ -67,7 +63,6 @@ import {
   stageGitFile,
   unstageGitFile,
 } from "./ProjectDevtools.js";
-import { moveProjectItems } from "./ProjectMoves.js";
 import { fetchPublicImageDataUrl } from "./RemoteImagePrefetch.js";
 import {
   assertDetachedWindowProjectRoot,
@@ -131,7 +126,9 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
         list.push({
           name: entry.name,
           path: fullPath,
-          relativePath: relative(projectRoot, fullPath),
+          relativePath:
+            toProjectRelativePosixPath(projectRoot, fullPath) ??
+            relative(projectRoot, fullPath).replaceAll("\\", "/"),
           isDirectory: entry.isDirectory(),
           size,
           ext: entry.isDirectory() ? "" : extname(entry.name).toLowerCase(),
@@ -298,248 +295,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     { argsSchema: z.tuple([z.string().min(1), z.string().min(1), z.string(), z.string()]) }
   );
 
-  handleWb(
-    "veloom:files:createText",
-    async (_e, filePath: string, projectRoot: string, content: string) => {
-      const safeFile = await assertInside(filePath, projectRoot, true);
-      try {
-        await createTextFile(safeFile, content);
-      } catch (error) {
-        if (isExistingFile(error)) throw new Error("目标名称已存在");
-        throw error;
-      }
-      return { ok: true };
-    },
-    { argsSchema: z.tuple([z.string().min(1), z.string().min(1), z.string()]) }
-  );
-
-  handleWb(
-    "veloom:files:createDir",
-    async (_e, dirPath: string, projectRoot: string) => {
-      const safeDir = await assertInside(dirPath, projectRoot, true);
-      try {
-        await mkdir(safeDir);
-      } catch (error) {
-        if (isExistingFile(error)) throw new Error("目标名称已存在");
-        throw error;
-      }
-      return { ok: true };
-    },
-    { argsSchema: twoPathsArgs }
-  );
-
-  handleWb(
-    "veloom:files:renameItem",
-    async (_e, oldPath: string, newName: string, projectRoot: string) => {
-      const newPath = await renameProjectItem(checkedRegisteredRoot(projectRoot), oldPath, newName);
-      return { ok: true, newPath };
-    },
-    { argsSchema: z.tuple([z.string().min(1), z.string().min(1), z.string().min(1)]) }
-  );
-
-  handleWb(
-    "veloom:files:moveItems",
-    (_e, sourcePaths: string[], targetDir: string, projectRoot: string) =>
-      moveProjectItems(checkedRegisteredRoot(projectRoot), sourcePaths, targetDir),
-    { argsSchema: z.tuple([z.array(z.string().min(1)), z.string().min(1), z.string().min(1)]) }
-  );
-
-  handleWb(
-    "veloom:files:duplicateItem",
-    async (_e, sourcePath: string, projectRoot: string) => {
-      const root = checkedRegisteredRoot(projectRoot);
-      const safeSource = await assertInside(sourcePath, root, false);
-      if (canonicalPathsEqualSync(safeSource, root)) {
-        throw new Error("不能复制项目根目录");
-      }
-      const info = await stat(safeSource);
-      const parent = dirname(safeSource);
-      const base = basename(safeSource);
-      const ext = info.isDirectory() ? "" : extname(base);
-      const stem = ext ? base.slice(0, -ext.length) : base;
-      let dest = join(parent, `${stem}-副本${ext}`);
-      let suffix = 2;
-      while (
-        await stat(dest)
-          .then(() => true)
-          .catch(() => false)
-      ) {
-        dest = join(parent, `${stem}-副本${suffix}${ext}`);
-        suffix += 1;
-      }
-      const safeDest = await assertInside(dest, root, true);
-      if (info.isDirectory()) {
-        await cp(safeSource, safeDest, { recursive: true, force: false, errorOnExist: true });
-      } else {
-        await copyFile(safeSource, safeDest, constants.COPYFILE_EXCL);
-      }
-      return { ok: true, newPath: safeDest };
-    },
-    { argsSchema: twoPathsArgs }
-  );
-
-  handleWb(
-    "veloom:files:deleteItem",
-    async (_e, targetPath: string, projectRoot: string) => {
-      const root = checkedRegisteredRoot(projectRoot);
-      const safeTarget = await assertInside(targetPath, root);
-      if (canonicalPathsEqualSync(safeTarget, root)) {
-        throw new Error("不能删除项目根目录");
-      }
-      await shell.trashItem(safeTarget);
-      return { ok: true };
-    },
-    { argsSchema: twoPathsArgs }
-  );
-
-  handleWb(
-    "veloom:files:importFiles",
-    async (_e, targetDir: string, projectRoot: string) => {
-      const result = await dialog.showOpenDialog({
-        title: "导入文件到当前空间",
-        properties: ["openFile", "multiSelections"],
-      });
-      if (result.canceled || result.filePaths.length === 0) {
-        return { imported: [] };
-      }
-      const safeTargetDir = await assertInside(targetDir, projectRoot);
-      const imported: string[] = [];
-      for (const src of result.filePaths) {
-        const base = basename(src);
-        const ext = extname(base);
-        const stem = ext ? base.slice(0, -ext.length) : base;
-        for (let suffix = 0; ; suffix += 1) {
-          const dest = join(safeTargetDir, suffix === 0 ? base : `${stem}-${suffix}${ext}`);
-          try {
-            await copyFile(src, dest, constants.COPYFILE_EXCL);
-            imported.push(dest);
-            break;
-          } catch (error) {
-            if (!isExistingFile(error)) throw error;
-          }
-        }
-      }
-      return { imported };
-    },
-    { argsSchema: twoPathsArgs }
-  );
-
-  handleWb(
-    "veloom:files:revealInFinder",
-    async (e, targetPath: string, projectRoot: string) => {
-      assertDetachedWindowProjectRoot(rt, e, projectRoot);
-      const senderWindowId = resolveIpcSenderWindowId(rt, e);
-      try {
-        const safeTarget = await assertInside(targetPath, projectRoot);
-        shell.showItemInFolder(safeTarget);
-        return { ok: true };
-      } catch (err) {
-        if (senderWindowId !== "main") throw err;
-        const real = await realpath(targetPath);
-        if (!rt.authorizedChatLocalPaths.has(real)) {
-          throw new Error("目标路径不在当前项目或已授权本地附件范围内");
-        }
-        shell.showItemInFolder(real);
-        return { ok: true };
-      }
-    },
-    { argsSchema: twoPathsArgs }
-  );
-
-  handleWb(
-    "veloom:files:openExternalUrl",
-    async (_e, rawUrl: string) => {
-      const safeUrl = sanitizeExternalHttpUrl(rawUrl);
-      if (!safeUrl) return { ok: false };
-      try {
-        await shell.openExternal(safeUrl);
-        return { ok: true };
-      } catch {
-        return { ok: false };
-      }
-    },
-    { argsSchema: z.tuple([z.string()]), scope: "all-windows" }
-  );
-
-  handleWb(
-    "veloom:files:saveExportFile",
-    async (
-      _e,
-      params: {
-        defaultFileName: string;
-        filters?: Array<{ name: string; extensions: string[] }>;
-        dataBase64?: string;
-        textContent?: string;
-      }
-    ) => {
-      try {
-        const res = await dialog.showSaveDialog({
-          title: "导出文件",
-          defaultPath: basename(params.defaultFileName || "export") || "export",
-          filters: params.filters,
-        });
-        if (res.canceled || !res.filePath) {
-          return { ok: false, canceled: true };
-        }
-        if (isBlockedSensitiveHostPath({ realTargetPath: res.filePath, dataDir: rt.dataDir }).blocked) {
-          return { ok: false, error: "已拒绝写入受保护目录中的文件" };
-        }
-        if (typeof params.dataBase64 === "string") {
-          await writeFile(res.filePath, Buffer.from(params.dataBase64, "base64"));
-        } else {
-          await writeFile(res.filePath, params.textContent ?? "", "utf8");
-        }
-        return { ok: true, savedPath: res.filePath };
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) };
-      }
-    }
-  );
-
-  handleWb("veloom:files:exportHtmlToPdf", async (_e, params: { defaultFileName: string; html: string }) => {
-    const safeName = basename(params.defaultFileName || "document.pdf") || "document.pdf";
-    const res = await dialog.showSaveDialog({
-      title: "导出 PDF 文档",
-      defaultPath: safeName.toLowerCase().endsWith(".pdf") ? safeName : `${safeName}.pdf`,
-      filters: [{ name: "PDF 文档", extensions: ["pdf"] }],
-    });
-    if (res.canceled || !res.filePath) {
-      return { ok: false, canceled: true };
-    }
-    try {
-      const { printHtmlToPdfBuffer } = await import("./IsolatedPdfPrint.js");
-      const pdfBytes = await printHtmlToPdfBuffer(String(params.html ?? ""));
-      await writeFile(res.filePath, pdfBytes);
-      return { ok: true, savedPath: res.filePath };
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
-    }
-  });
-
-  handleWb(
-    "veloom:files:exportHtmlToPng",
-    async (_e, params: { defaultFileName: string; html: string; width?: number }) => {
-      const safeName = basename(params.defaultFileName || "document.png") || "document.png";
-      const res = await dialog.showSaveDialog({
-        title: "导出高清长图 (PNG)",
-        defaultPath: safeName.toLowerCase().endsWith(".png") ? safeName : `${safeName}.png`,
-        filters: [{ name: "PNG 图片", extensions: ["png"] }],
-      });
-      if (res.canceled || !res.filePath) {
-        return { ok: false, canceled: true };
-      }
-      try {
-        const { captureHtmlToPngBuffer } = await import("./IsolatedPdfPrint.js");
-        const pngBytes = await captureHtmlToPngBuffer(String(params.html ?? ""), {
-          width: params.width,
-        });
-        await writeFile(res.filePath, pngBytes);
-        return { ok: true, savedPath: res.filePath };
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) };
-      }
-    }
-  );
+  registerWorkspaceFileMutationIpc(rt, handleWb, { checkedRegisteredRoot, assertInside });
 
   handleWb(
     "veloom:files:serveHtmlPreview",
@@ -665,15 +421,22 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     if (result.canceled || result.filePaths.length === 0) {
       return { attachments: [], warnings: [] };
     }
+    const senderWindowId = resolveIpcSenderWindowId(rt, event);
+    const isDetached = Boolean(senderWindowId && isDetachedWorkbenchWindowId(senderWindowId));
+    const authorizedLocalPaths = isDetached ? new Set<string>() : rt.authorizedChatLocalPaths;
     const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
-    return inspectHostPathsForChat({
+    const inspected = await inspectHostPathsForChat({
       rawPaths: result.filePaths,
       projectRoot: projectRoot ?? null,
-      authorizedLocalPaths: rt.authorizedChatLocalPaths,
+      authorizedLocalPaths,
       dataDir: rt.dataDir,
       allowedDataSubdirs: rt.db.listProjects().map((p) => p.path),
       protectedFilePatterns: policy?.protectedFilePatterns,
     });
+    if (isDetached) {
+      recordWindowPickedLocalPaths(event.sender, authorizedLocalPaths);
+    }
+    return inspected;
   });
 
   handleMain(

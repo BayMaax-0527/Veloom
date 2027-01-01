@@ -10,7 +10,17 @@ export async function applyWorkbenchDraft(
 ): Promise<DraftResolution | null> {
   const files = getVeloomClient().files;
   const draftId = draft.draftId;
-  if (draft.kind !== "office") return files.applyDraft(draftId, projectRoot);
+  if (draft.kind !== "office") {
+    if (!unsaved) return files.applyDraft(draftId, projectRoot);
+    const discardAndApply = await confirmAction({
+      title: t("dr.draft.unsaved"),
+      description: t("cm.doc.externalConflictMsg"),
+      confirmLabel: t("cc.preview.discardConfirm"),
+      cancelLabel: t("sf.officeEdit.keepEditing"),
+      tone: "danger",
+    });
+    return discardAndApply ? files.applyDraft(draftId, projectRoot) : null;
+  }
   if (!unsaved) {
     const result = await files.applyDraft(draftId, projectRoot);
     if (result.ok || !result.conflict) return result;

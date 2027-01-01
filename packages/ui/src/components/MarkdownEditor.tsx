@@ -10,8 +10,8 @@ import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { type DraftEditMode, useEditorDraft } from "./EditorDrafts.js";
 import type { ToolbarActionItem } from "./EditorTools.js";
 import { useFloatingToast } from "./FloatingToast.js";
-import { canIngestDocToLoomi, runIngestMarkdownToLoomi } from "./MediaTranscribeActions.js";
 import { MarkdownEditorSurface } from "./MarkdownEditorSurface.js";
+import { canIngestDocToLoomi, runIngestMarkdownToLoomi } from "./MediaTranscribeActions.js";
 import {
   type MarkdownDocAudioBarHandle,
   MarkdownDocAudioOverlay,
@@ -200,6 +200,7 @@ function MarkdownEditorDocument({
   const fileImageInputRef = useRef<HTMLInputElement | null>(null);
   const editorRootRef = useRef<HTMLDivElement | null>(null);
   const lastPushAtRef = useRef<number>(0);
+  const rebaseRevisionBaseRef = useRef<((transform: (base: string) => string) => void) | null>(null);
 
   usePreviewReadingPosition(previewRef, managed?.id ?? documentFilePath, compact, mode);
 
@@ -221,6 +222,7 @@ function MarkdownEditorDocument({
     source.current = value;
     if (!previouslyClean && currentDraft.current !== value) return;
     currentDraft.current = value;
+    rebaseRevisionBaseRef.current?.(() => value);
     setDraft(value);
     setPast([]);
     setFuture([]);
@@ -367,6 +369,7 @@ function MarkdownEditorDocument({
     acceptAllRevisions,
     rejectAllRevisions,
     confirmExitRevision,
+    rebaseRevisionBase,
     handleExport,
   } = useMarkdownRevisions({
     draft,
@@ -380,6 +383,7 @@ function MarkdownEditorDocument({
     commitChange,
     flashToast,
   });
+  rebaseRevisionBaseRef.current = rebaseRevisionBase;
 
   const sourceOps = useMarkdownSourceOps({
     draft,
@@ -672,6 +676,15 @@ function MarkdownEditorDocument({
               source.current = nextContent;
               currentDraft.current = nextContent;
               recovery.forget(nextContent);
+              // Keep accepted AI draft out of Manual Revision Mode diffs so Revert All never undoes it.
+              rebaseRevisionBase((prevBase) => {
+                if (!aiDraft.originalText) return nextContent;
+                try {
+                  return applyTextReplacement(prevBase, aiDraft.originalText, aiDraft.replacement);
+                } catch {
+                  return prevBase === latestText ? nextContent : prevBase;
+                }
+              });
               setPast((p) => [...p.slice(-59), latestText]);
               setFuture([]);
               setDraft(nextContent);

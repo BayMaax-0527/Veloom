@@ -74,7 +74,7 @@ export function registerOfficeEditIpc(
               return {
                 ok: !incomplete,
                 path: safeCopy,
-                relativePath: relative(safeRoot, safeCopy),
+                relativePath: relative(safeRoot, safeCopy).replaceAll("\\", "/"),
                 appliedOps: res.appliedOps,
                 summary: res.summary,
                 ...(currentRev ? { revision: currentRev } : {}),
@@ -93,7 +93,7 @@ export function registerOfficeEditIpc(
               return {
                 ok: !incomplete,
                 path: safeCopy,
-                relativePath: relative(safeRoot, safeCopy),
+                relativePath: relative(safeRoot, safeCopy).replaceAll("\\", "/"),
                 appliedOps: res.appliedOps,
                 summary: res.summary,
                 ...(currentRev ? { revision: currentRev } : {}),
@@ -113,7 +113,7 @@ export function registerOfficeEditIpc(
               return {
                 ok: fullyApplied,
                 path: safeCopy,
-                relativePath: relative(safeRoot, safeCopy),
+                relativePath: relative(safeRoot, safeCopy).replaceAll("\\", "/"),
                 appliedOps: applied,
                 warnings,
                 ...(currentRev ? { revision: currentRev } : {}),
@@ -141,7 +141,7 @@ export function registerOfficeEditIpc(
             return {
               ok: fullyApplied,
               path: safeCopy,
-              relativePath: relative(safeRoot, safeCopy),
+              relativePath: relative(safeRoot, safeCopy).replaceAll("\\", "/"),
               appliedOps: res.appliedOps,
               warnings,
               ...(currentRev ? { revision: currentRev } : {}),

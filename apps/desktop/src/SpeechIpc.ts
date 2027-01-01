@@ -15,6 +15,7 @@ import { isBlockedSensitiveHostPath } from "@veloom/shared/SecurityRules.js";
 import { session, systemPreferences } from "electron";
 import { z } from "zod";
 import { assertInsideProject, electronFetch, type MainRuntime, registeredRoot } from "./MainRuntime.js";
+import { markAppWritten } from "./MainRuntimeWorkspace.js";
 import { sendAppNavigate } from "./MainWindow.js";
 import {
   ingestMarkdownRecordToLoomi,
@@ -469,7 +470,7 @@ export function registerSpeechIpc(rt: MainRuntime): void {
       const controller = new AbortController();
       if (key) fileJobs.set(key, controller);
       try {
-        return await transcribeWorkspaceMediaToMarkdown(
+        const res = await transcribeWorkspaceMediaToMarkdown(
           mediaHost,
           input,
           (progress) => {
@@ -482,6 +483,10 @@ export function registerSpeechIpc(rt: MainRuntime): void {
           },
           controller.signal
         );
+        if (res.ok && res.markdownPath) {
+          markAppWritten(rt, res.markdownPath);
+        }
+        return res;
       } finally {
         if (key && fileJobs.get(key) === controller) fileJobs.delete(key);
       }

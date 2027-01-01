@@ -6,6 +6,8 @@ import {
   moveProjectEntryExclusive,
   resolveProjectPath,
 } from "@veloom/shared/ProjectFiles.js";
+import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
+import { pathsEqual } from "@veloom/shared/WinFsHelpers.js";
 
 interface MovedItem {
   from: string;
@@ -26,7 +28,10 @@ export async function moveProjectItems(
   const sources = new Map<string, Stats>();
   for (const path of sourcePaths) {
     const source = await realpath(await resolveProjectPath(root, path));
-    if (source === root) throw new Error("不能移动项目根目录");
+    if (pathsEqual(source, root)) throw new Error("不能移动项目根目录");
+    if (pathsEqual(source, join(root, SPACE_INBOX_DIR_NAME))) {
+      throw new Error(`不能移动「${SPACE_INBOX_DIR_NAME}」根目录`);
+    }
     if (sources.has(source)) continue;
     const info = await lstat(source);
     if (!info.isFile() && !info.isDirectory()) throw new Error("仅支持移动普通文件和目录");

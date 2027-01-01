@@ -1,4 +1,5 @@
 import type { FileEntry, PromptAttachment } from "@veloom/shared";
+import { isSpaceInboxRootDir } from "@veloom/shared/SpaceInbox.js";
 import {
   ancestorDirsWithinRoot,
   basenameWorkspacePath,
@@ -38,6 +39,7 @@ import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { FileActionMenu, type FileMenuAnchor, FileMenuButton, type FileMenuItem } from "./FileActionMenu.js";
+import { subscribeFileChanged } from "./FileChangeBus.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import {
   isTranscribableMediaExt,
@@ -163,6 +165,11 @@ export function WorkspaceFileTree({
     projectRoot,
     onCreatedMarkdown: (mdPath) => {
       if (projectRoot) handleSelectFileEntry(buildFileEntryFromPath(mdPath, projectRoot));
+    },
+    onRefreshedFiles: () => {
+      setSearchRevision((value) => value + 1);
+      const root = projectRootRef.current;
+      if (root) void loadDirRef.current(root, showHiddenRef.current);
     },
   });
 
@@ -312,7 +319,18 @@ export function WorkspaceFileTree({
     void refreshTreeRef.current();
   }, [showHidden]);
 
-  // Refresh affected directory when external disk changes happen
+  // Refresh affected directory when external disk changes happen (multi-file safe)
+  useEffect(() => {
+    return subscribeFileChanged((changedPath) => {
+      const root = projectRootRef.current;
+      if (!changedPath || !root || !isPathEqualOrWithinRoot(changedPath, root)) return;
+      const parent = dirnameWorkspacePath(changedPath);
+      if (parent && (sameWorkspacePath(parent, root) || expandedDirsRef.current[parent])) {
+        void loadDirRef.current(parent, showHiddenRef.current);
+      }
+    });
+  }, []);
+
   const fileChangedSeq = fileChangedSignal?.seq;
   const fileChangedPathRef = useRef(fileChangedSignal?.filePath ?? null);
   fileChangedPathRef.current = fileChangedSignal?.filePath ?? null;
@@ -443,6 +461,7 @@ export function WorkspaceFileTree({
     const trimmedName = renameDraft.trim();
     const target = renamingEntry;
     setRenamingEntry(null);
+    if (isSpaceInboxRootDir(target)) return;
     if (!trimmedName || trimmedName === target.name) return;
     const flushed = (await flushAllAutoSaves("workbench")) && (await flushAllAutoSaves("space"));
     if (!flushed) {
@@ -465,7 +484,7 @@ export function WorkspaceFileTree({
   }
 
   async function handleDeleteEntry(entry: FileEntry) {
-    if (!projectRoot) return;
+    if (!projectRoot || isSpaceInboxRootDir(entry)) return;
     await deleteWorkspaceTreeEntry({
       projectRoot,
       entry,
@@ -751,18 +770,23 @@ export function WorkspaceFileTree({
             ? [null, ...mediaTranscribeActions({ runner: transcribeRunner, filePath: entry.path, t })]
             : []),
         ];
+    const isProtectedInboxRoot = isSpaceInboxRootDir(entry);
     return [
       ...actions,
       ...batchPack.buildContextMenuItems(entry, []),
       null,
-      {
-        label: t("sf.common.rename"),
-        icon: <Pencil size={14} />,
-        run: () => {
-          setRenamingEntry(entry);
-          setRenameDraft(entry.name);
-        },
-      },
+      ...(!isProtectedInboxRoot
+        ? [
+            {
+              label: t("sf.common.rename"),
+              icon: <Pencil size={14} />,
+              run: () => {
+                setRenamingEntry(entry);
+                setRenameDraft(entry.name);
+              },
+            },
+          ]
+        : []),
       {
         label: t("sf.tree.copyRelativePath"),
         icon: <Copy size={14} />,
@@ -776,13 +800,17 @@ export function WorkspaceFileTree({
         icon: <FolderOpen size={14} />,
         run: () => void getVeloomClient().files.revealInFinder(entry.path, rootPath),
       },
-      null,
-      {
-        label: t("sf.common.moveToTrash"),
-        icon: <Trash2 size={14} />,
-        danger: true,
-        run: () => void handleDeleteEntry(entry),
-      },
+      ...(!isProtectedInboxRoot
+        ? [
+            null,
+            {
+              label: t("sf.common.moveToTrash"),
+              icon: <Trash2 size={14} />,
+              danger: true,
+              run: () => void handleDeleteEntry(entry),
+            },
+          ]
+        : []),
     ];
   }
 

@@ -10,6 +10,7 @@ import {
   parseMindMapJson,
   serializeMindMapToPlaybook,
 } from "@veloom/shared/Mindmap.js";
+import { basenameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { DocumentAiStatusCapsule } from "./DocumentAiStatusCapsule.js";
@@ -861,7 +862,7 @@ function UnreadableMap({ filePath, projectRoot, onReload, onBack }: MindMapCanva
     setBusy(true);
     try {
       const copy = await getVeloomClient().files.duplicateItem(filePath, projectRoot);
-      setMessage(t("cm.mindmap.savedCopyNotice", { name: copy.newPath.split("/").pop() ?? "" }));
+      setMessage(t("cm.mindmap.savedCopyNotice", { name: basenameWorkspacePath(copy.newPath) }));
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {

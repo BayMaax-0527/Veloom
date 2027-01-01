@@ -2,6 +2,13 @@ import type { FileEntry } from "@veloom/shared";
 import { MINDMAP_DEFAULT_EXT, stripMindMapExt } from "@veloom/shared/AttachmentTypes.js";
 import { t } from "@veloom/shared/I18n.js";
 import { createDefaultMindMap } from "@veloom/shared/Mindmap.js";
+import {
+  basenameWorkspacePath,
+  isPathEqualOrWithinRoot,
+  joinWorkspacePath,
+  relativeWorkspacePath,
+  sameWorkspacePath,
+} from "@veloom/shared/WorkspacePath.js";
 import { publishProjectPathChange } from "../app/ProjectPathChanges.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
@@ -105,10 +112,10 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
         // Creating a folder from the Unsorted Files tab always targets the project root.
         const baseDir = isInboxTab
           ? projectRoot
-          : currentDir && currentDir.startsWith(projectRoot)
+          : currentDir && isPathEqualOrWithinRoot(currentDir, projectRoot)
             ? currentDir
             : projectRoot;
-        const target = `${baseDir.replace(/[\\/]+$/, "")}/${safe}`;
+        const target = joinWorkspacePath(baseDir, safe);
         await getVeloomClient().files.createDir(target, projectRoot);
         setCreateModal(null);
         setCreateName("");
@@ -120,7 +127,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
       const baseDir =
         isInboxTab && inboxDirPath
           ? inboxDirPath
-          : currentDir && currentDir.startsWith(projectRoot)
+          : currentDir && isPathEqualOrWithinRoot(currentDir, projectRoot)
             ? currentDir
             : projectRoot;
       if (isInboxTab && inboxDirPath) {
@@ -129,7 +136,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
 
       if (createModal === "markdown") {
         const fileName = safe.endsWith(".md") ? safe : `${safe}.md`;
-        const fullPath = `${baseDir.replace(/[\\/]+$/, "")}/${fileName}`;
+        const fullPath = joinWorkspacePath(baseDir, fileName);
         const title = fileName.replace(/\.md$/i, "");
         const starter = `# ${title}\n\n`;
         await getVeloomClient().files.createText(fullPath, projectRoot, starter);
@@ -137,7 +144,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
         setCreateName("");
         onTreeMutated?.();
         await refreshFiles();
-        const rel = fullPath.slice(projectRoot.length).replace(/^[\\/]+/, "");
+        const rel = relativeWorkspacePath(fullPath, projectRoot) ?? fileName;
         await openEntry(
           {
             name: fileName,
@@ -156,7 +163,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
         const fileName = safe.toLowerCase().endsWith(MINDMAP_DEFAULT_EXT)
           ? safe
           : `${safe}${MINDMAP_DEFAULT_EXT}`;
-        const fullPath = `${baseDir.replace(/[\\/]+$/, "")}/${fileName}`;
+        const fullPath = joinWorkspacePath(baseDir, fileName);
         const title = stripMindMapExt(fileName);
         const doc = createDefaultMindMap(title);
         const rawJson = JSON.stringify(doc, null, 2);
@@ -165,7 +172,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
         setCreateName("");
         onTreeMutated?.();
         await refreshFiles();
-        const rel = fullPath.slice(projectRoot.length).replace(/^[\\/]+/, "");
+        const rel = relativeWorkspacePath(fullPath, projectRoot) ?? fileName;
         await openEntry(
           {
             name: fileName,
@@ -240,7 +247,28 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
 
   async function handleDelete(entry: FileEntry) {
     if (!projectRoot) return;
+    const target = entry.isDirectory
+      ? t("sf.tree.trashFolderTarget", { name: entry.name })
+      : t("sf.tree.trashFileTarget", { name: entry.name });
+    if (
+      !(await confirmAction({
+        title: t("sf.tree.trashConfirmTitle"),
+        description: t("sf.tree.trashConfirmDesc", { target }),
+        confirmLabel: t("sf.common.moveToTrash"),
+        tone: "danger",
+      }))
+    ) {
+      return;
+    }
     try {
+      if (entry.isDirectory) {
+        await flushWorkspaceAutoSaves();
+      } else {
+        const ok =
+          (await flushAllAutoSaves(`workbench:${entry.path}`)) &&
+          (!openFile || !sameWorkspacePath(openFile.path, entry.path) || (await flushAllAutoSaves("space")));
+        if (!ok) throw new Error(t("cm.spaceMut.saveRightPaneFirst"));
+      }
       await getVeloomClient().files.deleteItem(entry.path, projectRoot);
       notifyDeleted(entry.path, entry.isDirectory);
       clearSelected(new Set([entry.path]));
@@ -259,7 +287,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
     try {
       const res = await getVeloomClient().files.duplicateItem(entry.path, projectRoot);
       if (res.ok) {
-        setStatusMessage(t("cm.spaceMut.duplicatedItem", { name: res.newPath.split("/").pop() ?? "" }));
+        setStatusMessage(t("cm.spaceMut.duplicatedItem", { name: basenameWorkspacePath(res.newPath) }));
         onTreeMutated?.();
         await refreshFiles();
       }
@@ -299,7 +327,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
           setStatusMessage(t("cm.spaceMut.moveFailed", { message: res.error }));
         } else {
           const destinations = res.moved
-            .map((item) => item.to.slice(projectRoot.length + 1))
+            .map((item) => relativeWorkspacePath(item.to, projectRoot) ?? item.to)
             .join(t("cm.common.listSep"));
           setStatusMessage(
             t("cm.spaceMut.movedPartialError", {
@@ -391,7 +419,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
           setStatusMessage(t("cm.spaceMut.moveFailed", { message: res.error }));
         } else {
           const destinations = res.moved
-            .map((item) => item.to.slice(projectRoot.length + 1))
+            .map((item) => relativeWorkspacePath(item.to, projectRoot) ?? item.to)
             .join(t("cm.common.listSep"));
           setStatusMessage(
             t("cm.spaceMut.movedPartialError", {
@@ -404,10 +432,9 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
         return res.moved.length > 0;
       }
       if (res.moved.length === 0) return false;
-      const destLabel =
-        targetDir === projectRoot
-          ? (projectRoot.split(/[\\/]/).filter(Boolean).pop() ?? targetDir)
-          : targetDir.slice(projectRoot.length).replace(/^[\\/]+/, "");
+      const destLabel = sameWorkspacePath(targetDir, projectRoot)
+        ? basenameWorkspacePath(projectRoot) || targetDir
+        : (relativeWorkspacePath(targetDir, projectRoot) ?? targetDir);
       const toastMsg =
         res.moved.length === 1
           ? t("sf.catalog.movedToDir", { dest: destLabel })
@@ -445,7 +472,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
           t("cm.spaceMut.trashConfirmDesc", { count: selectedPaths.length }),
           ...selectedPaths.map(
             (path) =>
-              path.slice(projectRoot.length).replace(/^\/+/, "") +
+              (relativeWorkspacePath(path, projectRoot) ?? path) +
               (hiddenPaths.has(path) ? t("cm.spaceMut.hiddenSuffix") : "")
           ),
         ].join("\n"),
@@ -488,7 +515,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
     const baseDir =
       isInboxTab && inboxDirPath
         ? inboxDirPath
-        : currentDir && currentDir.startsWith(projectRoot)
+        : currentDir && isPathEqualOrWithinRoot(currentDir, projectRoot)
           ? currentDir
           : projectRoot;
     try {

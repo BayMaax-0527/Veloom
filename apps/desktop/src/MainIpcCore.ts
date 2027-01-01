@@ -43,6 +43,7 @@ import { registerUsabilityIpc } from "./MainIpcUsability.js";
 import {
   assertInsideProject,
   buildCliSpawnEnv,
+  markAppWritten,
   clearTurnPermissions,
   closeLiveSession,
   type MainRuntime,
@@ -428,6 +429,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
             const targetPath = join(archiveDir, suffix === 0 ? defaultName : `${stem}-${suffix}.md`);
             try {
               await createTextFile(targetPath, markdown);
+              markAppWritten(rt, targetPath);
               return { ok: true, savedPath: targetPath };
             } catch (error) {
               if (!isExistingFile(error)) throw error;

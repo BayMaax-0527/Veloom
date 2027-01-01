@@ -32,7 +32,7 @@ import { findAndFocusDetachedFile, useSpaceDetachedWindowSync } from "./SpaceDet
 import { useSpaceOfficeHandlers } from "./SpaceOfficeActions.js";
 import { spaceSelection } from "./SpaceSelection.js";
 import { SpaceViewCatalog } from "./SpaceViewCatalog.js";
-import { SpaceViewEditorStage, type SpaceAskAiHandler } from "./SpaceViewEditorStage.js";
+import { type SpaceAskAiHandler, SpaceViewEditorStage } from "./SpaceViewEditorStage.js";
 import {
   buildRequestedFileEntry,
   buildSpaceBreadcrumbs,
@@ -432,12 +432,19 @@ export function SpaceView({
       if (sameWorkspacePath(openFile?.path, entry.path) && reason === "open") return true;
       if (reason === "open") {
         const preCheckSeq = readSequence.current;
+        const activeLocation = sameWorkspacePath(localLinkTarget?.filePath, entry.path)
+          ? localLinkTarget?.location
+          : sameWorkspacePath(searchTarget?.filePath, entry.path)
+            ? searchTarget?.location
+            : undefined;
         const detached = await findAndFocusDetachedFile({
           projectId: project?.id ?? null,
           projectRoot,
           filePath: entry.path,
           fileName: entry.name,
           focusIfFound: true,
+          targetLine: activeLocation?.kind === "line" ? activeLocation.line : undefined,
+          location: activeLocation,
           toastScope: "app",
         });
         if (detached.found) return false;
@@ -537,6 +544,8 @@ export function SpaceView({
       project?.id,
       projectRoot,
       openFile,
+      localLinkTarget,
+      searchTarget,
       returnToDirectory,
       handleSelectTopTab,
       confirmDiscardSpaceEdits,
@@ -668,11 +677,12 @@ export function SpaceView({
   function toggleSelectPath(filePath: string) {
     const entry = visibleEntries.find((candidate) => candidate.path === filePath);
     if (!entry) return;
-    setSelectedEntries((prev) =>
-      prev.some((item) => item.path === filePath)
-        ? prev.filter((item) => item.path !== filePath)
-        : [...prev, entry]
-    );
+    const exists = selectedEntries.some((item) => item.path === filePath);
+    const next = exists
+      ? selectedEntries.filter((item) => item.path !== filePath)
+      : [...selectedEntries, entry];
+    setSelectedEntries(next);
+    if (!exists && !selectionMode) setSelectionMode(true);
   }
 
   const breadcrumbs = useMemo(() => buildSpaceBreadcrumbs(project, currentDir), [project, currentDir]);

@@ -14,7 +14,11 @@ import type {
 } from "@veloom/shared/LoomLite.js";
 import { parseMindMapJson, serializeMindMapToPlaybook } from "@veloom/shared/Mindmap.js";
 import { projectFileIdentity, readEditableText, resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
-import { sanitizeWindowsSafeFilename } from "@veloom/shared/WinFsHelpers.js";
+import {
+  normalizePathForCompare,
+  pathsEqual,
+  sanitizeWindowsSafeFilename,
+} from "@veloom/shared/WinFsHelpers.js";
 import { dialog, shell } from "electron";
 import { inspectHostPathsForChat } from "./ChatAttachments.js";
 import { bindDocumentScopes, restoreChatImageAttachments } from "./ChatImageHistory.js";
@@ -69,7 +73,7 @@ export async function isSelectedFileForSender(sender: object, rawPath: string): 
     if (
       item &&
       now - item.selectedAt <= SELECTION_TTL_MS &&
-      item.real === targetReal &&
+      pathsEqual(item.real, targetReal) &&
       item.identity === targetIdentity
     ) {
       return true;
@@ -80,7 +84,7 @@ export async function isSelectedFileForSender(sender: object, rawPath: string): 
     if (
       item &&
       now - item.selectedAt <= SELECTION_TTL_MS &&
-      item.real === targetReal &&
+      pathsEqual(item.real, targetReal) &&
       item.identity === targetIdentity
     ) {
       return true;
@@ -130,21 +134,25 @@ export async function revokeSelectedFiles(sender: object, paths: readonly string
   for (const raw of paths) {
     const trimmed = typeof raw === "string" ? raw.trim() : "";
     if (!trimmed) continue;
-    targetRawPaths.add(trimmed);
-    targetRawPaths.add(resolve(trimmed));
+    targetRawPaths.add(normalizePathForCompare(trimmed));
+    targetRawPaths.add(normalizePathForCompare(resolve(trimmed)));
     const real = await realpath(trimmed).catch(() => null);
-    if (real) targetRealPaths.add(real);
+    if (real) targetRealPaths.add(normalizePathForCompare(real));
   }
   if (targetRawPaths.size === 0) return 0;
   let removed = 0;
   for (const [key, entryPromise] of [...selected.entries()]) {
-    if (targetRawPaths.has(key) || targetRawPaths.has(resolve(key))) {
+    if (
+      targetRawPaths.has(normalizePathForCompare(key)) ||
+      targetRawPaths.has(normalizePathForCompare(resolve(key)))
+    ) {
       selected.delete(key);
       removed += 1;
       continue;
     }
     const resolved = await entryPromise.catch(() => null);
-    if (resolved && (targetRealPaths.has(resolved.real) || targetRawPaths.has(resolved.real))) {
+    const resolvedKey = resolved ? normalizePathForCompare(resolved.real) : null;
+    if (resolvedKey && (targetRealPaths.has(resolvedKey) || targetRawPaths.has(resolvedKey))) {
       selected.delete(key);
       removed += 1;
     }
@@ -455,7 +463,9 @@ export async function handleProduct(
   const current = async () => {
     const [actual] = await writtenProducts(rt, project, [file]);
     check(
-      actual?.filePath === file && actual.digest === digest && load().p.digest === digest,
+      Boolean(actual?.filePath && pathsEqual(actual.filePath, file)) &&
+        actual.digest === digest &&
+        load().p.digest === digest,
       "文件已变化，无法使用旧版"
     );
   };

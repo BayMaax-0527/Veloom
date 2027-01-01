@@ -9,24 +9,33 @@ import { publishWorkbenchFocus } from "./WorkbenchFocusEvents.js";
 export interface OfficeDraftBannerProps {
   projectRoot: string;
   drafts: readonly CanvasDraftRecord[];
+  /** Include pending non-Office text drafts (used for .csv/.tsv Table mode so AI edits stay visible). */
+  includeTextDrafts?: boolean;
+  /** Optional action to switch into source editor view for reviewing text drafts inline. */
+  onSwitchToSource?: () => void;
   onApplyDraft: (draft: CanvasDraftRecord) => Promise<void>;
   onRejectDraft: (draftId: string) => Promise<void>;
 }
 
 /**
  * Thin top review banner mounted above Office previews (.xlsx / .docx / .pptx) when pending
- * AI office drafts exist. Points directly to the unified code-style Red/Green Diff in Right Workbench.
+ * AI office drafts exist (and optionally .csv/.tsv text drafts in Table mode). Points directly
+ * to the unified code-style Red/Green Diff in Right Workbench.
  */
 export function OfficeDraftBanner({
   projectRoot,
   drafts,
+  includeTextDrafts = false,
+  onSwitchToSource,
   onApplyDraft,
   onRejectDraft,
 }: OfficeDraftBannerProps) {
   const { t } = useT();
   const [busy, setBusy] = useState<"apply" | "reject" | null>(null);
   const [selectedId, setSelectedId] = useState<string>();
-  const officeDrafts = drafts.filter((d) => d.status === "pending" && d.kind === "office");
+  const officeDrafts = drafts.filter(
+    (d) => d.status === "pending" && (d.kind === "office" || (includeTextDrafts && d.kind !== "mindmap"))
+  );
   if (officeDrafts.length === 0) return null;
 
   const primary = officeDrafts.find((d) => d.draftId === selectedId) ?? officeDrafts[0]!;
@@ -64,6 +73,17 @@ export function OfficeDraftBanner({
         )}
       </div>
       <div className={styles.actions}>
+        {primary.kind !== "office" && onSwitchToSource && (
+          <button
+            type="button"
+            className="vl-modal-pill-btn"
+            disabled={busy !== null}
+            data-testid="office-draft-switch-source"
+            onClick={onSwitchToSource}
+          >
+            <span>{t("cm.doc.sourceEdit")}</span>
+          </button>
+        )}
         <button
           type="button"
           className="vl-modal-pill-btn"

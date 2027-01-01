@@ -4,6 +4,7 @@ import { expandPromptTemplate, type PromptTemplateItem } from "@veloom/shared/Pr
 import { type ReplayItem, replaySelection } from "@veloom/shared/Replication.js";
 import type { ExternalSelectionSnapshot } from "@veloom/shared/Types.js";
 import { isPluginCompatibleWithEngine } from "@veloom/shared/Types.js";
+import { isPathWithinRoot } from "@veloom/shared/WorkspacePath.js";
 import {
   ArrowUp,
   Check,
@@ -39,10 +40,10 @@ import { pushFloatingToast } from "./FloatingToast.js";
 import { disposeImageAnnotateDraft } from "./ImageAnnotateTypes.js";
 import styles from "./LoomiComposer.module.css";
 import {
+  appendLoomiImages,
   attachFiles,
   isHeicImageFile,
   type LoomiComposerDrafts,
-  appendLoomiImages,
   setFileRole,
   useLoomiReplicationInputs,
 } from "./LoomiComposerAttachments.js";
@@ -655,11 +656,7 @@ export function LoomiComposer({
                   />
                 );
               const { path } = item;
-              const inside =
-                project &&
-                path
-                  .replaceAll("\\", "/")
-                  .startsWith(project.path.replaceAll("\\", "/").replace(/\/+$/, "") + "/");
+              const inside = Boolean(project && isPathWithinRoot(path, project.path));
               const copy = project && copies[path] === project.id;
               return (
                 <div className={styles.file} key={path}>

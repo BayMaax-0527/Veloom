@@ -3,6 +3,7 @@ import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { join, normalize } from "node:path";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import { normalizePathForCompare } from "@veloom/shared/WinFsHelpers.js";
 
 export const MAX_DEEP_LINK_URL_BYTES = 8 * 1024;
 export const MAX_DEEP_LINK_PROMPT_CHARS = 4_000;
@@ -62,7 +63,8 @@ export function parseVeloomDeepLink(rawUrl: string): VeloomDeepLinkAction | null
 
 export function resolveLocalCliEndpoint(dataDir: string, platform = process.platform): string {
   if (platform === "win32") {
-    const hash = createHash("sha256").update(dataDir).digest("hex").slice(0, 16);
+    const normalized = normalizePathForCompare(dataDir, "win32");
+    const hash = createHash("sha256").update(normalized).digest("hex").slice(0, 16);
     return `\\\\.\\pipe\\veloom-cli-${hash}`;
   }
   return join(dataDir, "veloom-cli.sock");

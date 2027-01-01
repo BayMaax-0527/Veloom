@@ -191,6 +191,8 @@ export async function findAndFocusDetachedFile(params: {
   filePath: string;
   fileName?: string;
   focusIfFound?: boolean;
+  targetLine?: number;
+  location?: SearchLocation;
   toastScope?: ToastScope;
   showToast?: boolean;
 }): Promise<WorkbenchFindDetachedFileResult> {
@@ -199,12 +201,15 @@ export async function findAndFocusDetachedFile(params: {
     return { found: false };
   }
   try {
-    const res = await workbench.findDetachedFile({
+    const request = {
       projectId: params.projectId ?? null,
       projectRoot: params.projectRoot ?? null,
       filePath: params.filePath,
       focusIfFound: params.focusIfFound,
-    });
+      ...(params.targetLine !== undefined ? { targetLine: params.targetLine } : {}),
+      ...(params.location !== undefined ? { location: params.location } : {}),
+    } as Parameters<typeof workbench.findDetachedFile>[0];
+    const res = await workbench.findDetachedFile(request);
     if (!res || res.found !== true || !res.windowId) {
       return { found: false };
     }
@@ -431,18 +436,68 @@ export function useSpaceDetachedWindowSync(params: {
     });
   }, [openFile, projectRoot, dirtyRef, manualDirtyEditorRef, exitOpenFileImmediately]);
 
+  const peerConflictHandledRef = useRef<string | null>(null);
+  const peerConflictInFlightRef = useRef(false);
+
   useEffect(() => {
+    peerConflictHandledRef.current = null;
     if (!openFile || !projectRoot) return;
     const onStateUpdated = tryGetVeloomClient()?.workbench?.onStateUpdated;
     if (typeof onStateUpdated !== "function") return;
-    return onStateUpdated((payload) => {
-      if (dirtyRef.current) return;
-      const holdingWindow = findDetachedWindowHoldingFile(payload?.windows, projectRoot, openFile.path);
-      if (!holdingWindow) return;
-      exitOpenFileImmediately();
-      onInfoToast(translate("sf.space.movedToDetachedWindow", { name: openFile.name }));
+    const targetPath = openFile.path;
+    const targetName = openFile.name;
+    let active = true;
+    const unsub = onStateUpdated((payload) => {
+      if (!active) return;
+      const holdingWindow = findDetachedWindowHoldingFile(payload?.windows, projectRoot, targetPath);
+      if (!holdingWindow) {
+        peerConflictHandledRef.current = null;
+        return;
+      }
+      if (!dirtyRef.current) {
+        peerConflictHandledRef.current = null;
+        exitOpenFileImmediately();
+        onInfoToast(translate("sf.space.movedToDetachedWindow", { name: targetName }));
+        return;
+      }
+      const conflictKey = `${holdingWindow}::${workspacePathCompareKey(targetPath)}`;
+      if (peerConflictInFlightRef.current || peerConflictHandledRef.current === conflictKey) return;
+      peerConflictHandledRef.current = conflictKey;
+      peerConflictInFlightRef.current = true;
+      const isManual = manualDirtyEditorRef.current;
+      void (async () => {
+        try {
+          if (!isManual && (await flushAllAutoSaves("space")) && !dirtyRef.current) {
+            if (!active) return;
+            exitOpenFileImmediately();
+            onInfoToast(translate("sf.space.movedToDetachedWindow", { name: targetName }));
+            return;
+          }
+          const discardAndExit = await confirmAction({
+            title: translate("sf.space.manualDirtyDetachTitle"),
+            description: translate("sf.space.manualDirtyDetachDesc", { name: targetName }),
+            confirmLabel: translate("sf.space.manualDirtyDetachConfirm"),
+            tone: "danger",
+          });
+          if (!active) return;
+          if (discardAndExit) {
+            clearEditorDraft(targetPath, "md");
+            clearEditorDraft(targetPath, "map");
+            exitOpenFileImmediately();
+            onInfoToast(translate("sf.space.movedToDetachedWindow", { name: targetName }));
+          } else {
+            onInfoToast(translate("sf.space.manualDirtyDetachTitle"));
+          }
+        } finally {
+          peerConflictInFlightRef.current = false;
+        }
+      })();
     });
-  }, [openFile, projectRoot, dirtyRef, exitOpenFileImmediately, onInfoToast]);
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [openFile, projectRoot, dirtyRef, manualDirtyEditorRef, exitOpenFileImmediately, onInfoToast]);
 
   const handleOpenEntryInDetachedWindow = useCallback(
     (entry: FileEntry) => {

@@ -15,10 +15,14 @@ import type {
 } from "@veloom/shared";
 import { t } from "@veloom/shared/I18n.js";
 import { applyStreamEventToBlocks } from "@veloom/shared/Timeline.js";
+import { isPathWithinRoot, sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getVeloomClient } from "../services/VeloomClient.js";
+import { publishFileChanged } from "../components/FileChangeBus.js";
+import { publishProjectFileDeleted } from "../components/SpaceViewHelpers.js";
 import { publishWorkbenchFocus } from "../components/WorkbenchFocusEvents.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import type { AppNavTab, InlineAiTaskState, LiveTurnState } from "./AppTypes.js";
+import { publishProjectPathChange } from "./ProjectPathChanges.js";
 import { fetchTranscript, resolveSharedMessagesFetchSeqRef } from "./UseWorkspaceBootstrap.js";
 
 const BROWSER_OPEN_BURST_WINDOW_MS = 5_000;
@@ -191,7 +195,11 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       const { params: cur, messagesFetchSeqRef: fetchSeqRef } = latestRef.current;
 
       if (ev.type === "draft_proposed") {
-        if (ev.draft.projectRoot !== cur.activeProjectPathRef.current) return;
+        const root = cur.activeProjectPathRef.current;
+        const matchesProject = ev.draft.projectRoot
+          ? sameWorkspacePath(ev.draft.projectRoot, root)
+          : Boolean(ev.draft.filePath && root && isPathWithinRoot(ev.draft.filePath, root));
+        if (!matchesProject) return;
         cur.setDrafts((prev) => [ev.draft, ...prev.filter((d) => d.draftId !== ev.draft.draftId)]);
         if (!cur.navTabRef || cur.navTabRef.current === "chat") {
           if (cur.setChatRightPaneOpen) cur.setChatRightPaneOpen(true);
@@ -206,12 +214,21 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "draft_updated") {
-        cur.setDrafts((prev) => prev.map((d) => (d.draftId === ev.draft.draftId ? ev.draft : d)));
+        const root = cur.activeProjectPathRef.current;
+        const matchesProject = ev.draft.projectRoot
+          ? sameWorkspacePath(ev.draft.projectRoot, root)
+          : Boolean(ev.draft.filePath && root && isPathWithinRoot(ev.draft.filePath, root));
+        if (!matchesProject) return;
+        cur.setDrafts((prev) =>
+          prev.some((d) => d.draftId === ev.draft.draftId)
+            ? prev.map((d) => (d.draftId === ev.draft.draftId ? ev.draft : d))
+            : [ev.draft, ...prev]
+        );
         return;
       }
 
       if (ev.type === "workbench_focus") {
-        if (ev.projectRoot !== cur.activeProjectPathRef.current) return;
+        if (!sameWorkspacePath(ev.projectRoot, cur.activeProjectPathRef.current)) return;
         if (!cur.navTabRef || cur.navTabRef.current === "chat") {
           if (cur.setChatRightPaneOpen) cur.setChatRightPaneOpen(true, ev.sessionId);
           else cur.setShowRightPane(true);
@@ -261,7 +278,20 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "file_changed") {
+        publishFileChanged(ev.filePath);
         setFileChangedSignal((prev) => ({ filePath: ev.filePath, seq: (prev?.seq ?? 0) + 1 }));
+        return;
+      }
+
+      if (ev.type === "project_path_changed") {
+        for (const c of ev.changes) {
+          publishProjectPathChange({ root: ev.projectRoot, from: c.from, to: c.to, directory: true });
+        }
+        return;
+      }
+
+      if (ev.type === "project_file_deleted") {
+        publishProjectFileDeleted({ root: ev.projectRoot, path: ev.path, directory: true });
         return;
       }
 

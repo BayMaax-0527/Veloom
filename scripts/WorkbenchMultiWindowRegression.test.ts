@@ -758,10 +758,15 @@ test("SurfaceIpc & WorkbenchWindowIpc: detached workbench allows chat surface, r
     chatCalls += 1;
     return { revision: 2, changes: {}, canShare: true };
   };
-  (rt.loomCore as unknown as { surface: () => unknown }).surface = () => {
+  (rt.loomCore as unknown as { surface: () => unknown; surfacePolicy: () => unknown }).surface = () => {
     loomiCalls += 1;
     return { revision: 3, changes: {}, canShare: false };
   };
+  (rt.loomCore as unknown as { surfacePolicy: () => unknown }).surfacePolicy = () => ({
+    outboundBlocked: false,
+    chatLocalOnly: false,
+    rules: "",
+  });
   const bindPopupReply = registerSurfaceIpc(rt);
   registerWorkbenchWindowIpc(rt);
   hub.syncMainGroup(syncReq([prevTab("p1"), prevTab("p2")], "p1"));
@@ -770,21 +775,17 @@ test("SurfaceIpc & WorkbenchWindowIpc: detached workbench allows chat surface, r
   const call = (ch: string, ev: IpcMainInvokeEvent, ...args: unknown[]) =>
     Promise.resolve(bridge.ipcHandlers.get(ch)!(ev, ...args));
   const digest = "a".repeat(64);
-  const chatReq = {
-    owner: { kind: "chat", sessionId: "s1", messageId: "m1", blockId: "b1" },
-    slot: 0,
-    digest,
-  };
+  const req = { owner: { kind: "chat", sessionId: "s1", messageId: "m1", blockId: "b1" }, slot: 0, digest };
   const loomiReq = { owner: { kind: "loomi", turnId: "turn-1", domain: "work" }, slot: 0, digest };
-  const promoReq = { ...chatReq, title: "T", domain: "work" };
-
-  eq(((await call("veloom:surface:state", det1Ev!, chatReq)) as { revision: number }).revision, 2);
+  const promoReq = { ...req, title: "T", domain: "work" };
+  eq(((await call("veloom:surface:state", det1Ev!, req)) as { revision: number }).revision, 2);
   eq(chatCalls, 1);
-  eq(((await call("veloom:surface:state", det1Ev!, loomiReq)) as { revision: number }).revision, 3);
-  eq(loomiCalls, 1);
+  // Detached window without a bound Loomi artifact tab cannot read unbound Loomi turns (P2-R1-C-P0-1).
+  await rej(() => call("veloom:surface:state", det1Ev!, loomiReq), /无权跨边界访问|未授权窗口|无权访问/);
+  eq(loomiCalls, 0);
   bindPopupReply(loomiWin.webContents as unknown as Electron.WebContents, "turn-1");
   eq(((await call("veloom:surface:state", loomiEv!, loomiReq)) as { revision: number }).revision, 3);
-  await rej(() => call("veloom:surface:state", loomiEv!, chatReq), /仅可访问本窗口当前回复/);
+  await rej(() => call("veloom:surface:state", loomiEv!, req), /仅可访问本窗口当前回复/);
   await rej(() => call("veloom:surface:promote", loomiEv!, promoReq), /未授权窗口/);
   eq(await call("veloom:surface:promote", det1Ev!, promoReq), true);
 

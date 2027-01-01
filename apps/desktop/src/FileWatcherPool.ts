@@ -1,6 +1,7 @@
 import { watch as fsWatch, type FSWatcher } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import type { StreamEvent } from "@veloom/shared/Types.js";
+import { canonicalPathsEqualSync, toProjectRelativePosixPath } from "@veloom/shared/WinFsHelpers.js";
 
 export interface PooledFileWatcher {
   watcher: FSWatcher;
@@ -227,4 +228,134 @@ export function watchPooledProjectFile(
   } catch {
     // ignore fsWatch unsupported path
   }
+}
+
+export interface SuspendedWatchersHandle {
+  /** Re-attach watchers after rename/move, remapping any path under `fromPath` to `toPath`. */
+  rebase: (changes: ReadonlyArray<{ from: string; to: string }>) => void;
+  /** Re-attach all suspended watchers at their original paths (e.g. when rename/move/delete failed). */
+  restore: () => void;
+  /** Drop watchers for deleted paths while re-attaching any sibling watchers from the same directory group. */
+  discard: () => void;
+}
+
+interface SavedWatcherEntry {
+  filePath: string;
+  refCount: number;
+  onDetectedChange: (normalizedPath: string) => void;
+}
+
+function isSameOrInsideWatcherPath(candidatePath: string, targetPath: string): boolean {
+  if (canonicalPathsEqualSync(candidatePath, targetPath)) return true;
+  return toProjectRelativePosixPath(targetPath, candidatePath) !== null;
+}
+
+function remapWatcherPath(filePath: string, fromPath: string, toPath: string): string | null {
+  if (canonicalPathsEqualSync(filePath, fromPath)) return toPath;
+  const rel = toProjectRelativePosixPath(fromPath, filePath);
+  if (!rel) return null;
+  const sep = toPath.includes("\\") && !toPath.includes("/") ? "\\" : "/";
+  const trimmedTo = toPath.replace(/[\\/]+$/, "");
+  return `${trimmedTo}${sep}${sep === "\\" ? rel.replaceAll("/", "\\") : rel}`;
+}
+
+/**
+ * Releases active directory watchers (`fs.watch`) at or under `targetPath` before rename/move/delete
+ * so Windows `ReadDirectoryChangesW` handles never block folder operations with `EPERM`/`EBUSY`.
+ */
+export function suspendWatchersUnderPath(host: FileWatcherHost, targetPath: string): SuspendedWatchersHandle {
+  const normalizedTarget = normalizeWatcherPath(targetPath);
+  const watchers = ensureWatcherMap(host);
+  const dirGroups = dirWatchersByHost.get(host);
+  const saved = new Map<string, SavedWatcherEntry>();
+
+  const captureAndCloseEntry = (key: string, onDetectedChange: (p: string) => void) => {
+    const entry = watchers.get(key);
+    if (!entry) return;
+    if (entry.timer) clearTimeout(entry.timer);
+    if (!saved.has(key)) {
+      saved.set(key, {
+        filePath: entry.filePath,
+        refCount: entry.refCount,
+        onDetectedChange,
+      });
+    }
+    watchers.delete(key);
+  };
+
+  if (dirGroups) {
+    for (const [dirKey, group] of [...dirGroups.entries()]) {
+      const sampleFile = group.files.values().next().value?.normalized;
+      const groupDir = sampleFile ? dirname(sampleFile) : dirKey;
+      const dirAffected = isSameOrInsideWatcherPath(groupDir, normalizedTarget);
+      if (dirAffected) {
+        for (const [fileKey, target] of [...group.files.entries()]) {
+          captureAndCloseEntry(fileKey, target.onDetectedChange);
+        }
+        dirGroups.delete(dirKey);
+        try {
+          group.watcher.close();
+        } catch {
+          // ignore watcher close error
+        }
+        continue;
+      }
+      for (const [fileKey, target] of [...group.files.entries()]) {
+        if (isSameOrInsideWatcherPath(target.normalized, normalizedTarget)) {
+          captureAndCloseEntry(fileKey, target.onDetectedChange);
+          group.files.delete(fileKey);
+        }
+      }
+      if (group.files.size === 0) {
+        dirGroups.delete(dirKey);
+        try {
+          group.watcher.close();
+        } catch {
+          // ignore watcher close error
+        }
+      }
+    }
+  }
+  host.activeFileWatcher = watchers.values().next().value ?? null;
+
+  let settled = false;
+  const reattach = (filePath: string, entry: SavedWatcherEntry) => {
+    for (let i = 0; i < entry.refCount; i += 1) {
+      watchPooledProjectFile(host, filePath, entry.onDetectedChange);
+    }
+  };
+
+  return {
+    restore: () => {
+      if (settled) return;
+      settled = true;
+      for (const entry of saved.values()) {
+        reattach(entry.filePath, entry);
+      }
+    },
+    rebase: (changes) => {
+      if (settled) return;
+      settled = true;
+      for (const entry of saved.values()) {
+        let nextPath = entry.filePath;
+        for (const change of changes) {
+          const remapped = remapWatcherPath(entry.filePath, change.from, change.to);
+          if (remapped) {
+            nextPath = remapped;
+            break;
+          }
+        }
+        reattach(nextPath, entry);
+      }
+    },
+    discard: () => {
+      if (settled) return;
+      settled = true;
+      for (const entry of saved.values()) {
+        if (!isSameOrInsideWatcherPath(entry.filePath, normalizedTarget)) {
+          reattach(entry.filePath, entry);
+        }
+      }
+    },
+  };
 }

@@ -5,6 +5,7 @@ import { lstat, mkdir, rename, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { isCaseInsensitivePlatform, normalizePathForCompare } from "./WinFsHelpers.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -36,9 +37,20 @@ export function isInsideOsTmpdir(targetPath: string): boolean {
     // target may only exist via parent realpath
   }
   const tmpRoots = collectOsTmpRoots();
-  return candidates.some((abs) =>
-    tmpRoots.some((rootDir) => abs.startsWith(`${rootDir}/`) || abs.startsWith(`${rootDir}\\`))
-  );
+  const caseInsensitive = isCaseInsensitivePlatform();
+  return candidates.some((abs) => {
+    const cmpAbs = caseInsensitive
+      ? normalizePathForCompare(abs).replaceAll("\\", "/")
+      : abs.replaceAll("\\", "/");
+    return tmpRoots.some((rootDir) => {
+      const cmpRoot = (
+        caseInsensitive
+          ? normalizePathForCompare(rootDir).replaceAll("\\", "/")
+          : rootDir.replaceAll("\\", "/")
+      ).replace(/\/+$/, "");
+      return cmpAbs.startsWith(`${cmpRoot}/`);
+    });
+  });
 }
 
 function isAutomatedTestRuntime(): boolean {

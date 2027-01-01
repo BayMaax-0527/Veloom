@@ -1,4 +1,3 @@
-import { isPathWithinRoot, sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import type {
   CanvasDraftRecord,
   EnterKeyMode,
@@ -8,27 +7,28 @@ import type {
   SearchLocation,
   SidechatThread,
 } from "@veloom/shared";
+import { isPathWithinRoot, sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import { useT } from "../app/UseLocale.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { DocumentPreviewTab } from "./DocumentPreviewTab.js";
 import { ErrorBoundary } from "./ErrorBoundary.js";
 import { RightTerminalTab } from "./LazyDocumentEditors.js";
+import { LoomiMattersPanel } from "./LoomiMattersPanel.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
+import { PlanPreviewTab } from "./PlanPreviewTab.js";
 import { RightBrowserTab, sanitizeSafeHttpUrl } from "./RightBrowserTab.js";
 import { RightChangesTab } from "./RightChangesTab.js";
 import { ArtifactPreviewTab } from "./RightWorkbenchArtifacts.js";
 import { RightWorkbenchGuide } from "./RightWorkbenchGuide.js";
-import { PlanPreviewTab } from "./PlanPreviewTab.js";
-import type { ActivePreviewSelectionScope } from "./ScopedPreviewSelection.js";
-import { SidechatTab } from "./SidechatTab.js";
-import { SubagentTab } from "./SubagentTab.js";
 import {
   buildFileEntryFromPath,
   type RightTabItem,
   type RightWorkbenchSubagentCollabProps,
 } from "./RightWorkbenchTypes.js";
-import { LoomiMattersPanel } from "./LoomiMattersPanel.js";
+import type { ActivePreviewSelectionScope } from "./ScopedPreviewSelection.js";
+import { SidechatTab } from "./SidechatTab.js";
+import { SubagentTab } from "./SubagentTab.js";
 import { WorkspaceFileTree } from "./WorkspaceFileTree.js";
 
 interface RightWorkbenchTabBodyProps {
@@ -395,6 +395,7 @@ export function RightWorkbenchTabBody({
                 onOpenInSpace={onOpenInSpace}
                 onAskAiForSelection={onAskAiForSelection}
                 onAttachFileToChat={onAttachFileToChat}
+                onAttachImageToChat={onAttachImageToChat}
                 onRegisterActivePreviewSelection={isTabActive ? onRegisterActivePreviewSelection : undefined}
               />
             </ErrorBoundary>

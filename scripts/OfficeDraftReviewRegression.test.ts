@@ -261,7 +261,8 @@ test("A second acceptance of the same Office file conflicts, can be saved separa
     const { draftId } = JSON.parse(result.outputText);
     return (await readCanvasDrafts(draftsDir)).find((d) => d.draftId === draftId)!;
   };
-  const drafts = [await stage("10", "20"), await stage("June", "July")];
+  // Overlapping same-span drafts cannot rebase cleanly: the second conflicts fail-closed.
+  const drafts = [await stage("10", "20"), await stage("10", "30")];
   const revisions = await Promise.all(drafts.map((d) => readFile(d.officeMeta!.stagedPath)));
   const results = await Promise.all(
     drafts.map((d) => resolveCanvasDraft(rt, { projectRoot: root, draftId: d.draftId, status: "applied" }))

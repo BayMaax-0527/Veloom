@@ -704,6 +704,16 @@ export type StreamEvent =
       anchor?: string;
     }
   | { type: "file_changed"; filePath: string }
+  | {
+      type: "project_path_changed";
+      projectRoot: string;
+      changes: Array<{ from: string; to: string }>;
+    }
+  | {
+      type: "project_file_deleted";
+      projectRoot: string;
+      path: string;
+    }
   | { type: "browser_open_url"; url: string }
   | {
       type: "personal_skill_review_request";

@@ -26,8 +26,10 @@ export function useWorkbenchFocusBridge(params: {
     targetLine?: number,
     location?: SearchLocation
   ) => void;
+  /** Optional gate so detached windows only claim `view: "file"` focus for files they host. */
+  shouldHandleFile?: (filePath: string) => boolean;
 }): void {
-  const { projectRoot, openOrFocusChanges, openFileInTab } = params;
+  const { projectRoot, openOrFocusChanges, openFileInTab, shouldHandleFile } = params;
   const prevRootRef = useRef(projectRoot);
   useEffect(() => {
     if (prevRootRef.current && prevRootRef.current !== projectRoot) clearWorkbenchFocusState();
@@ -43,6 +45,7 @@ export function useWorkbenchFocusBridge(params: {
     } else if (req.view === "changes_git") {
       openOrFocusChanges("git");
     } else if (req.view === "file" && req.path && projectRoot && isPathWithinRoot(req.path, projectRoot)) {
+      if (shouldHandleFile && !shouldHandleFile(req.path)) return;
       consumePendingWorkbenchFocus();
       const target = req.anchor ? resolveCitationLocation(req.path, req.anchor.trim()) : undefined;
       openFileInTab(

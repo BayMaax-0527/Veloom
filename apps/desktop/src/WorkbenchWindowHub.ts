@@ -44,13 +44,14 @@ import type { BrowserWindow, IpcMainInvokeEvent } from "electron";
 import type { MainRuntime } from "./MainRuntime.js";
 import { releaseWindowFileWatchers } from "./MainRuntimeWorkspace.js";
 import { isWindowMainFrame } from "./SecureIpc.js";
+import {
+  reconcileHubGroupsPathChanges,
+  removeDeletedPathFromHubGroups,
+  type WorkbenchPathChange,
+} from "./WorkbenchPathSync.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { veloomLogger } from "./VeloomLogger.js";
-import {
-  canFlushDetachedWindowRenderer,
-  executeDetachedWindowUserClose,
-  hasCrossProjectTabConflict,
-} from "./WorkbenchCloseGuard.js";
+import { canFlushDetachedWindowRenderer, executeDetachedWindowUserClose } from "./WorkbenchCloseGuard.js";
 import {
   type DetachedFileOpsHost,
   executeFindDetachedFile,
@@ -71,6 +72,8 @@ import {
   WorkbenchDragCoordinator,
 } from "./WorkbenchDragCoordinator.js";
 import {
+  buildHubDropZoneCandidates,
+  executeHubMergeTabs,
   executeWorkbenchDragEnd,
   executeWorkbenchDragMove,
   executeWorkbenchDragStart,
@@ -83,7 +86,6 @@ import {
 import {
   boundsEqual,
   buildGroupFromSyncRequest,
-  buildWorkbenchDropZoneCandidates,
   buildWorkbenchStatePayload,
   buildWorkbenchWindowSummaries,
   type DetachedWindowRecord,
@@ -93,7 +95,6 @@ import {
   isHeadlessSmokeEnv,
   isRuntimeDarkTheme,
   isWholeDetachedWindowTabSet,
-  mergeTabsDeduplicated,
   pickNextActiveTabId,
   pickPreferredTabId,
   readElectronCursorScreenPoint,
@@ -626,81 +627,20 @@ export class WorkbenchWindowHub {
   }
 
   mergeTabs(request: WorkbenchMergeRequest): WorkbenchMergeResult {
-    if (request.sourceWindowId === request.targetWindowId) {
-      return { ok: false, errorCode: "same_window", error: "Source and target windows must differ" };
-    }
-    const sourceGroup = this.getGroup(request.sourceWindowId);
-    if (!sourceGroup) {
-      return { ok: false, errorCode: "source_not_found", error: "Source workbench window not found" };
-    }
-    const targetGroup = this.getGroup(request.targetWindowId);
-    if (!targetGroup) {
-      return { ok: false, errorCode: "target_not_found", error: "Target workbench window not found" };
-    }
-
-    const { movedTabs, remainingTabs, firstRemovedIdx } = extractMovableTabs(
-      sourceGroup.tabs,
-      new Set(request.tabIds)
+    return executeHubMergeTabs(
+      {
+        rt: this.rt,
+        mainGroup: this.mainGroup,
+        getGroup: (id) => this.getGroup(id),
+        storeTransferSnapshots: (map, targetId) => this.transferCache.store(map, targetId),
+        bumpRevision: () => this.bumpRevision(),
+        destroyDetachedWindow: (id) => this.destroyDetachedWindow(id),
+        focusWindow: (id) => this.focusWindow(id),
+        broadcastStateUpdate: (reason, opts) => this.broadcastStateUpdate(reason, opts),
+        buildStatePayload: (id, reason, opts) => this.buildStatePayload(id, reason, opts),
+      },
+      request
     );
-    if (movedTabs.length === 0) {
-      return { ok: false, errorCode: "no_tabs", error: "No movable tabs found" };
-    }
-    if (hasCrossProjectTabConflict(sourceGroup, targetGroup, movedTabs)) {
-      return {
-        ok: false,
-        errorCode: "invalid_request",
-        error: "Cannot merge project tabs into a window bound to a different project",
-      };
-    }
-
-    this.transferCache.store(request.transferSnapshots, request.targetWindowId);
-    const rev = this.bumpRevision();
-    const prevActive = sourceGroup.activeTabId;
-    sourceGroup.tabs = remainingTabs;
-    sourceGroup.activeTabId = pickNextActiveTabId(remainingTabs, prevActive, firstRemovedIdx);
-    sourceGroup.revision = rev;
-
-    targetGroup.tabs = mergeTabsDeduplicated(targetGroup.tabs, movedTabs, request.insertIndex);
-    targetGroup.activeTabId = pickPreferredTabId(
-      targetGroup.tabs,
-      request.activateTabId,
-      movedTabs.some((tab) => tab.id === prevActive) ? prevActive : undefined,
-      movedTabs[movedTabs.length - 1]?.id
-    );
-    targetGroup.revision = rev;
-
-    transferTerminalTabsOwnership(
-      this.rt,
-      movedTabs,
-      request.sourceWindowId,
-      request.targetWindowId,
-      request.transferSnapshots
-    );
-
-    let closedSourceWindow = false;
-    if (
-      isDetachedWorkbenchWindowId(request.sourceWindowId) &&
-      sourceGroup.tabs.filter(isDetachableWorkbenchTab).length === 0
-    ) {
-      closedSourceWindow = this.destroyDetachedWindow(request.sourceWindowId);
-    }
-
-    this.focusWindow(request.targetWindowId);
-    const collapseMainPane =
-      request.sourceWindowId === "main" && this.mainGroup.tabs.filter(isDetachableWorkbenchTab).length === 0;
-    this.broadcastStateUpdate("merge", {
-      expandMainPane: request.targetWindowId === "main",
-      collapseMainPane: collapseMainPane || undefined,
-    });
-    return {
-      ok: true,
-      targetWindowId: request.targetWindowId,
-      closedSourceWindow,
-      state: this.buildStatePayload(request.targetWindowId, "merge", {
-        expandMainPane: request.targetWindowId === "main",
-        collapseMainPane: collapseMainPane || undefined,
-      }),
-    };
   }
 
   dockWindowToMain(windowId: WorkbenchWindowId, options?: WorkbenchDockOptions): WorkbenchDockResult {
@@ -802,25 +742,13 @@ export class WorkbenchWindowHub {
     sourceWindowId: WorkbenchWindowId;
     tabIds: readonly string[];
   }) {
-    const candidates = buildWorkbenchDropZoneCandidates({
+    return buildHubDropZoneCandidates({
       mainWindow: this.rt.mainWindow,
       detached: this.detached,
       focusOrder: this.focusOrder,
-      getDropZones: (id) => this.dragCoordinator.getDropZones(id),
-    });
-    if (!dragContext) return candidates;
-    const sourceGroup = this.getGroup(dragContext.sourceWindowId);
-    if (!sourceGroup) return candidates;
-    const draggedIdSet = new Set(dragContext.tabIds);
-    const draggedTabs = sourceGroup.tabs.filter((tab) => draggedIdSet.has(tab.id));
-    if (draggedTabs.length === 0) return candidates;
-    return candidates.map((candidate) => {
-      if (candidate.windowId === dragContext.sourceWindowId) return candidate;
-      const targetGroup = this.getGroup(candidate.windowId);
-      if (targetGroup && hasCrossProjectTabConflict(sourceGroup, targetGroup, draggedTabs)) {
-        return { ...candidate, droppable: false };
-      }
-      return candidate;
+      dragCoordinator: this.dragCoordinator,
+      getGroup: (id) => this.getGroup(id),
+      dragContext,
     });
   }
 
@@ -910,6 +838,28 @@ export class WorkbenchWindowHub {
     });
   }
 
+  reconcilePathChanges(projectRoot: string, changes: readonly WorkbenchPathChange[]): boolean {
+    const any = reconcileHubGroupsPathChanges(
+      this.mainGroup,
+      this.detached.values(),
+      projectRoot,
+      changes,
+      () => this.bumpRevision()
+    );
+    if (any && !this.disposed && !this.rt.isQuitting) this.broadcastStateUpdate("sync");
+    return any;
+  }
+  reconcilePathDeleted(projectRoot: string, deletedPath: string): boolean {
+    const any = removeDeletedPathFromHubGroups(
+      this.mainGroup,
+      this.detached.values(),
+      projectRoot,
+      deletedPath,
+      () => this.bumpRevision()
+    );
+    if (any && !this.disposed && !this.rt.isQuitting) this.broadcastStateUpdate("sync");
+    return any;
+  }
   closeAllDetachedWindows(): number {
     this.cancelDrag();
     const ids = Array.from(this.detached.keys());

@@ -296,7 +296,8 @@ function broadcastAfterFileOpen(
 
 export function executeFindDetachedFile(
   host: DetachedFileOpsHost,
-  request: WorkbenchFindDetachedFileRequest
+  request: WorkbenchFindDetachedFileRequest,
+  nowMs: number = Date.now()
 ): WorkbenchFindDetachedFileResult {
   const filePath = request.filePath.trim();
   if (!filePath) return { found: false };
@@ -310,8 +311,17 @@ export function executeFindDetachedFile(
   if (!match) return { found: false };
   if (request.focusIfFound) {
     const { record, tab } = match;
-    if (record.group.activeTabId !== tab.id) {
+    const hasJump = request.targetLine !== undefined || request.location !== undefined;
+    const switchedTab = record.group.activeTabId !== tab.id;
+    if (switchedTab) {
       record.group.activeTabId = tab.id;
+    }
+    if (hasJump) {
+      if (request.targetLine !== undefined) tab.targetLine = request.targetLine;
+      if (request.location !== undefined) tab.location = structuredClone(request.location);
+      tab.lineSeq = Math.max(nowMs, (tab.lineSeq ?? 0) + 1);
+    }
+    if (switchedTab || hasJump) {
       record.group.revision = host.bumpRevision();
       host.pushStateToWindow(record.windowId, "open_file");
       host.pushStateToWindow("main", "sync");

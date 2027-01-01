@@ -1,0 +1,9 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .statusActions {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-2);
+  }
+}

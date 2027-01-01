@@ -12,14 +12,17 @@ import type {
   WorkbenchForwardTargetSessionMode,
   WorkbenchStateUpdatePayload,
 } from "@veloom/shared/WorkbenchWindowTypes.js";
-import { sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
+import { isPathWithinRoot, sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { publishProjectPathChange } from "../app/ProjectPathChanges.js";
 import { applySidechatStreamEvent } from "../app/UseAgentPowerTools.js";
 import { syncDocumentLocale, useT } from "../app/UseLocale.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { ConfirmDialogHost } from "./ConfirmDialog.js";
 import styles from "./DetachedWorkbenchWindow.module.css";
+import { publishFileChanged } from "./FileChangeBus.js";
 import { FloatingToastViewport, pushFloatingToast, ToastScopeProvider } from "./FloatingToast.js";
+import { publishProjectFileDeleted } from "./SpaceViewHelpers.js";
 import {
   RightWorkbenchPane,
   type WorkbenchDockSyncApi,
@@ -223,16 +226,34 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
         return;
       }
       if (ev.type === "file_changed") {
+        publishFileChanged(ev.filePath);
         setFileChangedSignal({ filePath: ev.filePath, seq: ++fileChangeSeqRef.current });
         return;
       }
-      if (ev.type === "draft_proposed") {
-        if (ev.draft.projectRoot !== groupCtxRef.current.projectRoot) return;
-        setDrafts((prev) => [ev.draft, ...prev.filter((d) => d.draftId !== ev.draft.draftId)]);
+      if (ev.type === "project_path_changed") {
+        for (const c of ev.changes) {
+          publishProjectPathChange({ root: ev.projectRoot, from: c.from, to: c.to, directory: true });
+        }
         return;
       }
-      if (ev.type === "draft_updated") {
-        setDrafts((prev) => prev.map((d) => (d.draftId === ev.draft.draftId ? ev.draft : d)));
+      if (ev.type === "project_file_deleted") {
+        publishProjectFileDeleted({ root: ev.projectRoot, path: ev.path, directory: true });
+        return;
+      }
+      if (ev.type === "draft_proposed" || ev.type === "draft_updated") {
+        const root = groupCtxRef.current.projectRoot;
+        const matchesProject = ev.draft.projectRoot
+          ? sameWorkspacePath(ev.draft.projectRoot, root)
+          : Boolean(ev.draft.filePath && root && isPathWithinRoot(ev.draft.filePath, root));
+        if (!matchesProject) return;
+        setDrafts((prev) => {
+          if (ev.type === "draft_proposed") {
+            return [ev.draft, ...prev.filter((d) => d.draftId !== ev.draft.draftId)];
+          }
+          return prev.some((d) => d.draftId === ev.draft.draftId)
+            ? prev.map((d) => (d.draftId === ev.draft.draftId ? ev.draft : d))
+            : [ev.draft, ...prev];
+        });
         return;
       }
       if (ev.type === "workbench_focus") {
@@ -594,28 +615,35 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
     );
   }, [windowId]);
 
-  const handleOpenSidechat = useCallback(async (replaceGuideId?: string) => {
-    const sid = groupCtxRef.current.activeSessionId;
-    const createSidechat = tryGetVeloomClient()?.agent?.createSidechat;
-    if (!sid || typeof createSidechat !== "function") return;
-    try {
-      const res = await createSidechat({ parentSessionId: sid });
-      if (res?.ok && res.thread) {
-        setSidechats((prev) =>
-          prev.some((item) => item.id === res.thread!.id) ? prev : [...prev, res.thread!]
-        );
-        setRequestedSidechat({
-          sidechatId: res.thread.id,
-          sessionId: sid,
-          title: res.thread.title,
-          replaceGuideId,
-          seq: Date.now(),
-        });
+  const handleOpenSidechat = useCallback(
+    async (replaceGuideId?: string) => {
+      const sid = groupCtxRef.current.activeSessionId;
+      const createSidechat = tryGetVeloomClient()?.agent?.createSidechat;
+      if (!sid) {
+        pushFloatingToast(t("apt.sidechat.noSessionToast"), { scope: "right", tone: "info" });
+        return;
       }
-    } catch {
-      // ignore sidechat creation failure
-    }
-  }, []);
+      if (typeof createSidechat !== "function") return;
+      try {
+        const res = await createSidechat({ parentSessionId: sid });
+        if (res?.ok && res.thread) {
+          setSidechats((prev) =>
+            prev.some((item) => item.id === res.thread!.id) ? prev : [...prev, res.thread!]
+          );
+          setRequestedSidechat({
+            sidechatId: res.thread.id,
+            sessionId: sid,
+            title: res.thread.title,
+            replaceGuideId,
+            seq: Date.now(),
+          });
+        }
+      } catch {
+        // ignore sidechat creation failure
+      }
+    },
+    [t]
+  );
 
   // Chrome-aligned detached window keyboard shortcuts:
   // Cmd/Ctrl+W closes active tab, Cmd/Ctrl+Shift+W closes window, Cmd/Ctrl+T opens new tab,

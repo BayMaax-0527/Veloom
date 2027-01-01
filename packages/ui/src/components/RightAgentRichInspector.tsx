@@ -8,6 +8,7 @@ import type {
   LiteTableView,
 } from "@veloom/shared/LoomLite";
 import type { CalendarFeedConfig } from "@veloom/shared/OfficeConnectorTypes";
+import { isPathWithinRoot } from "@veloom/shared/WorkspacePath.js";
 import { Calendar, Code2, Copy, Download, FileSpreadsheet, FileText, GitBranch, Mail } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
@@ -724,9 +725,7 @@ export function ArtifactInspector({
     (project === undefined ||
       (project &&
         (!artifact.projectId || artifact.projectId === project.id) &&
-        artifact.filePath
-          .replaceAll("\\", "/")
-          .startsWith(project.path.replaceAll("\\", "/").replace(/\/+$/, "") + "/")))
+        isPathWithinRoot(artifact.filePath, project.path)))
   );
   const isMap = artifact.kind === "mindmap";
   const isHtml = artifact.kind === "html";

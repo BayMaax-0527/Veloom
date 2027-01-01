@@ -1,3 +1,5 @@
+import type { ActiveCanvasState, FileEntry } from "@veloom/shared";
+import { isChartFileName, isMarkdownExt, isMindMapFileName } from "@veloom/shared/AttachmentTypes.js";
 import { formatLocaleDateTime, t } from "@veloom/shared/I18n.js";
 import { isSpaceInboxRootDir } from "@veloom/shared/SpaceInbox.js";
 import {
@@ -9,8 +11,7 @@ import {
   stripTrailingSeparators,
   workspacePathCompareKey,
 } from "@veloom/shared/WorkspacePath.js";
-import { isChartFileName, isMarkdownExt, isMindMapFileName } from "@veloom/shared/AttachmentTypes.js";
-import type { ActiveCanvasState, FileEntry } from "@veloom/shared";
+import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { isExtendedMediaExt, isExtendedOfficeDocExt, isExtendedSpreadsheetExt } from "./ExtraFormatTypes.js";
 import type { PromptAttachmentDocScope } from "./ScopedPreviewSelection.js";
 
@@ -127,6 +128,23 @@ export interface ProjectFileDeletedEvent {
 }
 
 export const PROJECT_FILE_DELETED_EVENT = "veloom:project-file-deleted";
+const PROJECT_FILE_DELETED_CHANNEL = "veloom:project-file-deleted";
+const WINDOW_EVENT_ORIGIN_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+let deleteChannel: BroadcastChannel | null | undefined;
+
+function getDeleteBroadcastChannel(): BroadcastChannel | null {
+  if (deleteChannel !== undefined) return deleteChannel;
+  if (typeof BroadcastChannel === "undefined") {
+    deleteChannel = null;
+    return null;
+  }
+  try {
+    deleteChannel = new BroadcastChannel(PROJECT_FILE_DELETED_CHANNEL);
+  } catch {
+    deleteChannel = null;
+  }
+  return deleteChannel;
+}
 
 export function matchesDeletedPath(targetPath: string, detail: ProjectFileDeletedEvent): boolean {
   return detail.directory
@@ -135,8 +153,14 @@ export function matchesDeletedPath(targetPath: string, detail: ProjectFileDelete
 }
 
 export function publishProjectFileDeleted(detail: ProjectFileDeletedEvent): void {
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent<ProjectFileDeletedEvent>(PROJECT_FILE_DELETED_EVENT, { detail }));
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent<ProjectFileDeletedEvent>(PROJECT_FILE_DELETED_EVENT, { detail }));
+  }
+  try {
+    getDeleteBroadcastChannel()?.postMessage({ origin: WINDOW_EVENT_ORIGIN_ID, detail });
+  } catch {
+    // Ignore cross-window broadcast failures (e.g. closed channel in tear-down).
+  }
 }
 
 export function subscribeProjectFileDeleted(listener: (detail: ProjectFileDeletedEvent) => void): () => void {
@@ -146,7 +170,38 @@ export function subscribeProjectFileDeleted(listener: (detail: ProjectFileDelete
     if (detail && detail.root && detail.path) listener(detail);
   };
   window.addEventListener(PROJECT_FILE_DELETED_EVENT, handler);
-  return () => window.removeEventListener(PROJECT_FILE_DELETED_EVENT, handler);
+
+  let bc: BroadcastChannel | null = null;
+  if (typeof BroadcastChannel !== "undefined") {
+    try {
+      bc = new BroadcastChannel(PROJECT_FILE_DELETED_CHANNEL);
+      bc.addEventListener("message", (event: MessageEvent) => {
+        const payload = event.data as { origin?: string; detail?: ProjectFileDeletedEvent } | null;
+        if (!payload || payload.origin === WINDOW_EVENT_ORIGIN_ID) return;
+        const detail = payload.detail;
+        if (detail && detail.root && detail.path) listener(detail);
+      });
+    } catch {
+      bc = null;
+    }
+  }
+
+  // Forward optional main-process cross-window deletion push hook when available.
+  const filesApi = tryGetVeloomClient()?.files as
+    | { onProjectFileDeleted?: (cb: (detail: ProjectFileDeletedEvent) => void) => () => void }
+    | undefined;
+  const unsubIpc =
+    typeof filesApi?.onProjectFileDeleted === "function"
+      ? filesApi.onProjectFileDeleted((detail) => {
+          if (detail && detail.root && detail.path) listener(detail);
+        })
+      : undefined;
+
+  return () => {
+    window.removeEventListener(PROJECT_FILE_DELETED_EVENT, handler);
+    bc?.close();
+    unsubIpc?.();
+  };
 }
 
 export function pauseMediaElementsIn(root: HTMLElement | null): void {

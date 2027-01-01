@@ -444,7 +444,12 @@ if (projectRoot && canOfferOfficeTools()) {
     const buf = await generate();
     const path = await createUniqueProjectFile(projectRoot, absPath, buf);
     if (approvalEndpoint) await notifyOfficeFileWritten(approvalEndpoint, path);
-    return { ok: true, path, relativePath: relative(projectRoot, path), bytes: buf.byteLength };
+    return {
+      ok: true,
+      path,
+      relativePath: relative(projectRoot, path).replaceAll("\\", "/"),
+      bytes: buf.byteLength,
+    };
   };
 
   server.registerTool(

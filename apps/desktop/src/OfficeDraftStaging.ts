@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { copyFile, mkdir, readFile, stat } from "node:fs/promises";
+import { copyFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import type { ApiToolExecResult } from "@veloom/acp-gateway";
 import type {
@@ -535,6 +535,7 @@ export async function applyStagedOfficeDraft(params: {
   draftsDir: string;
   dataDir?: string;
   saveAsCopy?: boolean;
+  lockAlreadyHeld?: boolean;
 }): Promise<{ revision: string; copyPath?: string }> {
   const { draft, targetPath, draftsDir } = params;
   const meta = draft.officeMeta;
@@ -546,7 +547,7 @@ export async function applyStagedOfficeDraft(params: {
   if (!stagedStat || !stagedStat.isFile()) {
     throw new Error("Office 草稿暂存副本已丢失或已处理，请重新生成修订");
   }
-  const written = await withPathWriteLock(targetPath, async () => {
+  const runApply = async () => {
     const expected = meta.baseRevision || draft.baseRevision;
     if (params.saveAsCopy) {
       const bytes = await readFile(stagedPath);
@@ -566,7 +567,8 @@ export async function applyStagedOfficeDraft(params: {
       if ((await computeFileSha256(targetPath)) !== expected) throw new OfficeDraftConflict();
     });
     return { revision };
-  });
+  };
+  const written = params.lockAlreadyHeld ? await runApply() : await withPathWriteLock(targetPath, runApply);
   await moveToSystemTrash(stagedPath).catch(() => {});
   return written;
 }
@@ -577,25 +579,32 @@ export async function rebaseStagedOfficeDraft(params: {
   draftsDir: string;
   dataDir?: string | null;
   protectedFilePatterns?: readonly string[];
+  lockAlreadyHeld?: boolean;
 }): Promise<CanvasDraftRecord | null> {
   const { draft, targetPath, draftsDir } = params;
   const meta = draft.officeMeta;
   if (!meta?.tool || !Array.isArray(meta.ops) || meta.ops.length === 0) return null;
+  const ops = meta.ops;
   const targetExt = extname(targetPath).toLowerCase().replace(/^\./, "") || meta.format;
   const stagingDir = join(draftsDir, "office");
   await mkdir(stagingDir, { recursive: true });
   const newStagedPath = join(stagingDir, `${draft.draftId}-r${randomUUID().slice(0, 8)}.${targetExt}`);
   const oldStagedPath = meta.stagedPath;
-  try {
-    const newBaseRevision = await computeFileSha256(targetPath);
-    await copyFile(targetPath, newStagedPath);
+  const runRebase = async () => {
+    // Read & hash once into the staged buffer so hash and copied bytes can never diverge (zero TOCTOU).
+    const sourceBytes = await readFile(targetPath);
+    const newBaseRevision = createHash("sha256").update(sourceBytes).digest("hex");
+    await writeFile(newStagedPath, sourceBytes);
     const res =
       meta.tool === "veloom_edit_xlsx"
-        ? await editXlsxInPlace(newStagedPath, meta.ops as XlsxEditOp[])
+        ? await editXlsxInPlace(newStagedPath, ops as XlsxEditOp[])
         : meta.tool === "veloom_edit_docx"
-          ? await editDocxInPlace(newStagedPath, meta.ops as DocxEditOp[])
-          : await editPptxInPlace(newStagedPath, meta.ops as PptxEditOp[]);
-    if (!res.written || res.appliedOps === 0) {
+          ? await editDocxInPlace(newStagedPath, ops as DocxEditOp[])
+          : await editPptxInPlace(newStagedPath, ops as PptxEditOp[]);
+    const appliedOps = res.appliedOps ?? 0;
+    const hasSkipped = "skippedOps" in res && Array.isArray(res.skippedOps) && res.skippedOps.length > 0;
+    // Fail-closed: if any op fails to replay cleanly, abort rebase so the draft surfaces a conflict instead of silently dropping ops.
+    if (!res.written || appliedOps !== ops.length || hasSkipped) {
       await moveToSystemTrash(newStagedPath).catch(() => {});
       return null;
     }
@@ -628,6 +637,9 @@ export async function rebaseStagedOfficeDraft(params: {
       await moveToSystemTrash(assertSafeStagedOfficePath(draftsDir, oldStagedPath)).catch(() => {});
     }
     return updated;
+  };
+  try {
+    return params.lockAlreadyHeld ? await runRebase() : await withPathWriteLock(targetPath, runRebase);
   } catch {
     await moveToSystemTrash(newStagedPath).catch(() => {});
     return null;

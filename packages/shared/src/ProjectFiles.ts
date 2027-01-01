@@ -19,6 +19,7 @@ import { basename, dirname, extname, isAbsolute, join, resolve, sep } from "node
 
 import { parseMindMapJson } from "./Mindmap.js";
 import { moveToQuarantineTrashDirSync, moveToSystemTrash } from "./SafeTrash.js";
+import { SPACE_INBOX_DIR_NAME } from "./SpaceInbox.js";
 import {
   assertValidFilenameSegment,
   isDirectCanonicalMatchAsync,
@@ -283,6 +284,9 @@ export async function renameProjectItem(
 ): Promise<string> {
   const source = await resolveProjectPath(rootPath, sourcePath);
   if (pathsEqual(source, resolve(rootPath))) throw new Error("不能重命名项目根目录");
+  if (pathsEqual(source, join(resolve(rootPath), SPACE_INBOX_DIR_NAME))) {
+    throw new Error(`不能重命名「${SPACE_INBOX_DIR_NAME}」根目录`);
+  }
   const cleaned = assertValidFilenameSegment(newName);
   const parent = dirname(source);
   const destination = join(parent, cleaned);

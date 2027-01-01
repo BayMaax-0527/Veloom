@@ -5,7 +5,12 @@ import type {
   WorkbenchDropTargetState,
   WorkbenchForwardToChatPayload,
 } from "@veloom/shared/WorkbenchWindowTypes.js";
-import { basenameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
+import {
+  basenameWorkspacePath,
+  isAbsoluteWorkspacePath,
+  isPathWithinRoot,
+  joinWorkspacePath,
+} from "@veloom/shared/WorkspacePath.js";
 import { PanelRightOpen } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -13,13 +18,13 @@ import { confirmAction } from "../components/ConfirmDialog.js";
 import detachedStyles from "../components/DetachedWorkbenchWindow.module.css";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import { RightWorkbenchPane } from "../components/RightWorkbenchPane.js";
-import { clearWorkbenchFocusState, subscribeWorkbenchFocus } from "../components/WorkbenchFocusEvents.js";
 import {
   mapAppNavTabToWorkbenchMainNavTab,
   mergeIncomingWorkbenchTabs,
   resolveEdgeDockPreviewLabel,
   type WorkbenchDockTargetSessionParams,
 } from "../components/WorkbenchDockRoutingHelpers.js";
+import { clearWorkbenchFocusState, subscribeWorkbenchFocus } from "../components/WorkbenchFocusEvents.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { addReference } from "./AppTypes.js";
 import { RightAgentWorkTab } from "./LazyAppViews.js";
@@ -572,25 +577,36 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
                   project={activeProject}
                   loomiName={loomiName}
                   onOpenFile={(filePath, location) => {
-                    const normRoot = activeProject?.path
-                      ? activeProject.path.replaceAll("\\", "/").replace(/\/+$/, "")
-                      : null;
-                    const rawNorm = filePath.replaceAll("\\", "/");
-                    const isAbs = /^(?:\/|[A-Za-z]:\/)/.test(rawNorm);
+                    const projectRoot = activeProject?.path ?? null;
                     const resolvedPath =
-                      !isAbs && normRoot && !rawNorm.includes("..")
-                        ? `${normRoot}/${rawNorm.replace(/^\.\//, "")}`
+                      projectRoot && !isAbsoluteWorkspacePath(filePath) && !filePath.includes("..")
+                        ? joinWorkspacePath(projectRoot, filePath)
                         : filePath;
-                    const normFile = resolvedPath.replaceAll("\\", "/");
-                    const rootPrefix = normRoot ? `${normRoot}/` : null;
-                    if (rootPrefix && normFile.startsWith(rootPrefix)) {
-                      agent.focus(
-                        agent.selection?.productId ? { ...agent.selection, inWorkbench: true } : undefined
-                      );
-                      setShowRightPane(true);
-                      setRequestedFilePath(resolvedPath);
-                      setRequestedFileLine(null);
-                      setRequestedFileLocation(location ?? null);
+                    if (projectRoot && isPathWithinRoot(resolvedPath, projectRoot)) {
+                      const openLocal = () => {
+                        agent.focus(
+                          agent.selection?.productId ? { ...agent.selection, inWorkbench: true } : undefined
+                        );
+                        setShowRightPane(true);
+                        setRequestedFilePath(resolvedPath);
+                        setRequestedFileLine(null);
+                        setRequestedFileLocation(location ?? null);
+                      };
+                      const findDetached = tryGetVeloomClient()?.workbench?.findDetachedFile;
+                      if (typeof findDetached === "function") {
+                        void findDetached({
+                          projectId: activeProject?.id ?? null,
+                          projectRoot,
+                          filePath: resolvedPath,
+                          focusIfFound: true,
+                        })
+                          .then((res) => {
+                            if (!res?.found) openLocal();
+                          })
+                          .catch(() => openLocal());
+                      } else {
+                        openLocal();
+                      }
                     } else {
                       agent.setError(t("ah.rightPane.fileOutsideProject"));
                     }

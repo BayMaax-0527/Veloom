@@ -1,5 +1,6 @@
 import type { PdfAnnotationItem, PdfRegionRect, SearchLocation } from "@veloom/shared";
 import { t as translate } from "@veloom/shared/I18n.js";
+import { basenameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import { ArrowLeft, Check, Edit3, FileText, GalleryVertical, Loader2, Square } from "lucide-react";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
@@ -15,7 +16,6 @@ import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.
 import { useFloatingToast } from "./FloatingToast.js";
 import type { PdfWatermarkLivePreview } from "./PdfEditOverlays.js";
 import { type PdfFitMode, PdfPageCanvasItem, type PdfSelectMode } from "./PdfPageCanvasItem.js";
-import { buildPdfPagesDocScope, type PromptAttachmentDocScope } from "./ScopedPreviewSelection.js";
 import { PdfPageThumbRail } from "./PdfPageThumbRail.js";
 import {
   buildPdfToolbarItems,
@@ -34,6 +34,7 @@ import {
   resolveBrowserPdfJsAssetOptions,
 } from "./PdfPreviewHelpers.js";
 import { PdfRightInspectorHost } from "./PdfRightInspectorHost.js";
+import { buildPdfPagesDocScope, type PromptAttachmentDocScope } from "./ScopedPreviewSelection.js";
 import { usePdfDraftOverlays } from "./UsePdfDraftOverlays.js";
 import { usePdfSearch } from "./UsePdfSearch.js";
 import { type PdfEditPanel, usePdfWorkbench } from "./UsePdfWorkbench.js";
@@ -611,7 +612,7 @@ export function PdfPreview({
             title={filePath || relativePath}
           >
             <FileText size={14} />
-            <strong>{fileName || relativePath.split("/").pop() || relativePath}</strong>
+            <strong>{fileName || basenameWorkspacePath(relativePath) || relativePath}</strong>
           </span>
           <span className="vl-right-header-meta">
             <FileText size={13} />
