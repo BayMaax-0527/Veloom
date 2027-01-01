@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import type React from "react";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 
 const IMAGE_EXTS = new Set([
@@ -159,7 +160,8 @@ export function FileTreeCreateBox({
           value={newItemName}
           onChange={(e) => onNameChange(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.nativeEvent.isComposing) onSubmit();
+            if (isImeComposing(e)) return;
+            if (e.key === "Enter") onSubmit();
             if (e.key === "Escape") onCancel();
           }}
           autoFocus

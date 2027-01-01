@@ -18,6 +18,7 @@ import {
 import { pausedRestore, runtimeArchive, saveUserArchive } from "./BackupRuntime.js";
 import { invalidateCoreAcpProviderCache } from "./CoreAcpCache.js";
 import { closeCoreAcpPool } from "./CoreAcpModel.js";
+import { dismissStartupRecoveryNotice, readStartupRecoveryNotice } from "./DatabaseSchema.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import {
   applyPreferencesSideEffects,
@@ -636,4 +637,11 @@ export function registerBackupIpc(rt: MainRuntime): void {
     },
     { scope: "all-windows" }
   );
+
+  handle("veloom:settings:getStartupRecoveryNotice", () => readStartupRecoveryNotice(rt.dataDir));
+  handle("veloom:settings:dismissStartupRecoveryNotice", async () => {
+    const ok = await dismissStartupRecoveryNotice(rt.dataDir);
+    return { ok };
+  });
+  handle("veloom:lifecycle:rendererReady", () => ({ ok: true }));
 }

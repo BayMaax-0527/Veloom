@@ -113,17 +113,7 @@ export async function handleAcpPermissionRequest(
   rawParams: acp.RequestPermissionRequest,
   reqSignal?: AbortSignal
 ): Promise<acp.RequestPermissionResponse> {
-  const {
-    rt,
-    sessionId,
-    providerId,
-    projectPath,
-    entry,
-    getClientSessionId,
-    officeGuard,
-    mcpTracker,
-    toolTracker,
-  } = ctx;
+  const { rt, sessionId, projectPath, entry, getClientSessionId, officeGuard, mcpTracker, toolTracker } = ctx;
   const enriched = toolTracker?.enrichPermissionRequest(rawParams);
   const params = enriched?.params ?? rawParams;
   const changedPaths = enriched?.changedPaths;
@@ -355,10 +345,9 @@ export async function handleAcpPermissionRequest(
     t("rt.stage.waitingPermission", { title: verdict.title })
   );
   const syncBadge = () => {
-    const count = (rt.pendingPermissions?.size ?? 0) + (rt.pendingElicitations?.size ?? 0);
     void import("./MainRuntimeSystem.js")
       .then((sys) => {
-        sys.updatePendingAttentionBadge?.(count);
+        sys.syncAppAttentionBadge?.(rt);
       })
       .catch(() => {});
   };
@@ -523,6 +512,13 @@ export async function handleAcpElicitationRequest(
     "waiting_permission",
     t("rt.stage.waitingInput", { title: payload.title })
   );
+  const syncBadge = () => {
+    void import("./MainRuntimeSystem.js")
+      .then((sys) => {
+        sys.syncAppAttentionBadge?.(rt);
+      })
+      .catch(() => {});
+  };
   const reply = new Promise<ElicitationDecisionPayload>((resolveDecision) => {
     if (cancelSignal?.aborted) {
       sendEvent(rt, { type: "elicitation_resolved", sessionId: eventSessionId, requestId });
@@ -531,6 +527,7 @@ export async function handleAcpElicitationRequest(
     }
     const onAbort = () => {
       if (rt.pendingElicitations.delete(requestId)) {
+        syncBadge();
         rt.sessionWorkflows?.clearApprovalPending(eventSessionId, requestId);
         sendEvent(rt, { type: "elicitation_resolved", sessionId: eventSessionId, requestId });
         resolveDecision({ action: "cancel" });
@@ -542,10 +539,12 @@ export async function handleAcpElicitationRequest(
       elicitationId: payload.elicitationId,
       resolve: (value) => {
         cancelSignal?.removeEventListener("abort", onAbort);
+        syncBadge();
         rt.sessionWorkflows?.clearApprovalPending(eventSessionId, requestId);
         resolveDecision(value);
       },
     });
+    syncBadge();
     rt.sessionWorkflows?.setApprovalPending(eventSessionId, requestId, payload.title);
   });
   sendEvent(rt, { type: "elicitation_request", sessionId: eventSessionId, request: payload });

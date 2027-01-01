@@ -211,15 +211,31 @@ export function SettingsModal({
   };
 
   const handleJumpHit = (entry: SettingsSearchEntry) => {
-    requestAnimationFrame(() =>
-      panelRef.current
-        ?.querySelector(`[data-setting-id="${entry.id}"]`)
-        ?.scrollIntoView?.({ block: "center" })
-    );
     handleNavigate(entry.section, {
       providersTab:
-        entry.modelsTab === "usage" ? "usage" : entry.modelsTab === "channels" ? "acp" : undefined,
+        entry.modelsTab === "usage"
+          ? "usage"
+          : entry.modelsTab === "api"
+            ? "api"
+            : entry.modelsTab === "acp" || entry.modelsTab === "channels"
+              ? "acp"
+              : undefined,
     });
+    const scrollToTarget = (attempt: number) => {
+      const target = panelRef.current?.querySelector<HTMLElement>(`[data-setting-id="${entry.id}"]`);
+      if (!target) {
+        if (attempt < 2) requestAnimationFrame(() => scrollToTarget(attempt + 1));
+        return;
+      }
+      if (target instanceof HTMLDetailsElement) target.open = true;
+      let parent: HTMLElement | null = target.parentElement;
+      while (parent && parent !== panelRef.current) {
+        if (parent instanceof HTMLDetailsElement) parent.open = true;
+        parent = parent.parentElement;
+      }
+      target.scrollIntoView?.({ block: "center" });
+    };
+    requestAnimationFrame(() => scrollToTarget(0));
   };
 
   return (

@@ -1,5 +1,6 @@
 import type React from "react";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { isImeComposing } from "../../app/ImeGuard.js";
 import {
   activeEditor$,
   applyFormat$,
@@ -101,7 +102,7 @@ function VisualSearchBar({ onClose }: { onClose: () => void }) {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+            if (e.key === "Enter" && !isImeComposing(e)) {
               e.preventDefault();
               if (synced && total > 0) (e.shiftKey ? search.prev : search.next)();
             }
@@ -154,7 +155,7 @@ function VisualSearchBar({ onClose }: { onClose: () => void }) {
             value={replacement}
             onChange={(e) => setReplacement(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing && synced && total > 0) {
+              if (e.key === "Enter" && !isImeComposing(e) && synced && total > 0) {
                 e.preventDefault();
                 search.replace(replacement);
               }
@@ -483,7 +484,7 @@ export function RichEditorChrome() {
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (
-        e.isComposing ||
+        isImeComposing(e) ||
         !(e.target instanceof Node) ||
         !bridge.containerRef.current?.getClientRects().length
       ) {

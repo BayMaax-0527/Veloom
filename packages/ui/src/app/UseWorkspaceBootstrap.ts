@@ -14,6 +14,7 @@ import type React from "react";
 import { useEffect, useRef } from "react";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { DEFAULT_ORG, DEFAULT_PREFERENCES } from "./AppTypes.js";
+import { sessionsListSeqRef, upsertSessionRecordsCache } from "./ChatSharedState.js";
 import { partitionPrunableEmptySessions } from "./EmptySessionGuard.js";
 import { loadPersistedWorkspace, loadSessionDraft } from "./WorkspaceSessionStorage.js";
 
@@ -277,6 +278,7 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
       cur.setSessions((prev) => prev.filter((s) => s.projectId === activeProjectId));
     }
     const filteringByQuery = Boolean(searchQuery.trim());
+    const listSeq = ++sessionsListSeqRef.current;
     let cancelled = false;
     void (async () => {
       try {
@@ -285,7 +287,7 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
           sessionsApi.list(activeProjectId, searchQuery),
           sessionsApi.getOrganization(activeProjectId),
         ]);
-        if (cancelled) return;
+        if (cancelled || listSeq !== sessionsListSeqRef.current) return;
         const live = latestRef.current.params;
         let list = rawList;
         if (!filteringByQuery) {
@@ -323,6 +325,7 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
             void sessionsApi.delete(empty.id).catch(() => {});
           }
         }
+        upsertSessionRecordsCache(list);
         live.setSessions(list);
         live.setOrganization(org);
         const jumpTarget = live.pendingJumpSessionIdRef.current;
@@ -341,8 +344,8 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
           const persistedSessionId = loadPersistedWorkspace().lastSessionByProject?.[activeProjectId];
           live.setActiveSessionId((c) => {
             if (c && list.some((s) => s.id === c)) return c;
-            // Do not kick the user out of an open chat session just because sidebar search filtered the list
-            if (!projectChanged && filteringByQuery && c) return c;
+            // Never switch away from an open session or New Chat draft (c === null) when only searchQuery changed.
+            if (!projectChanged) return c;
             if (persistedSessionId && list.some((s) => s.id === persistedSessionId))
               return persistedSessionId;
             return list[0]?.id ?? null;

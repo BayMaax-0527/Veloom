@@ -343,6 +343,9 @@ export const ZH_SETTINGS_PROVIDERS = {
   "sp.speech.officialVerified": "官方源校验通过",
   "sp.speech.notDownloadedDesc": "尚未下载 · 预计下载约 {size}（按需下载并校验哈希）",
   "sp.speech.uninstall": "卸载",
+  "sp.speech.uninstallConfirmTitle": "卸载离线语音模型包？",
+  "sp.speech.uninstallConfirmDesc":
+    "将把已下载的约 255 MB 离线语音包移入系统废纸篓，之后如需使用需重新下载。",
   "sp.speech.downloadInstall": "下载安装",
   "sp.speech.sourceDisclosureLabel": "下载源与组件校验清单",
   "sp.speech.currentSource": "当前源：{source}",

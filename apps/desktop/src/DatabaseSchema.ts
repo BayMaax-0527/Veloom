@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, posix as posixPath, resolve, win32 as win32Path } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { renameSyncWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
 import { veloomLogger } from "./VeloomLogger.js";
 
@@ -54,6 +55,17 @@ export function readStartupRecoveryNotice(dataDir: string): StartupRecoveryNotic
     return null;
   } catch {
     return null;
+  }
+}
+
+export async function dismissStartupRecoveryNotice(dataDir: string): Promise<boolean> {
+  const target = getStartupRecoveryNoticePath(dataDir);
+  if (!existsSync(target)) return false;
+  try {
+    await moveToSystemTrash(target);
+    return true;
+  } catch {
+    return false;
   }
 }
 

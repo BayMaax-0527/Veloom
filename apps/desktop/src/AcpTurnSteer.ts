@@ -14,6 +14,7 @@ import { type LiveSessionEntry, type MainRuntime, sendEvent } from "./MainRuntim
 import { assertProjectFileIdentities } from "./ProjectFileIdentity.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { assertVerifiedQuoteAttachments } from "./SelectionQuoteHost.js";
+import { attachInboxItemAccess, getInboxItemAccess } from "./SessionAccessSnapshot.js";
 import {
   collectAttachmentTexts,
   collectMatchedProtectedPaths,
@@ -99,7 +100,16 @@ export function createAcpActiveSteerHandler(
   const runSingle = async (item: TurnInboxItem): Promise<"handled" | "fallback_interrupt"> => {
     const isSteerWindowClosed = () =>
       ctx.signal.aborted || !ctx.entry.inTurn || ctx.concurrentTracker.isClosed();
-    if (ctx.isRetry || isSteerWindowClosed()) return "fallback_interrupt";
+    // Never abort an in-place retry turn on a busy steer; demote it to `nextTurn` so the retry commits cleanly.
+    if (ctx.isRetry) {
+      const inbox = ctx.rt.turnInboxes?.get(ctx.sessionId);
+      if (inbox?.remove(item.id)) {
+        const demoted = inbox.followup(item.text, item.source ?? "user", item.attachments, item.replay);
+        attachInboxItemAccess(demoted, getInboxItemAccess(item));
+      }
+      return "handled";
+    }
+    if (isSteerWindowClosed()) return "fallback_interrupt";
     const inbox = ctx.rt.turnInboxes?.get(ctx.sessionId);
     if (!inbox?.snapshot().nextStep.some((s) => s.id === item.id)) {
       return "handled";

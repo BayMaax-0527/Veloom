@@ -269,7 +269,7 @@ export function LoomiBackground({
   const hint = settingsHint(t, loomi?.options, name);
   return (
     <>
-      <div className="vl-settings-row">
+      <div className="vl-settings-row" data-setting-id="loomi-background">
         <div>
           <div className="vl-setting-label">{t("sc.loomi.bgLabel", { name })}</div>
           <p>{t("sc.loomi.bgDesc")}</p>
@@ -303,7 +303,7 @@ export function LoomiReminderRows({ loomi }: { loomi?: LoomiSettings }) {
   };
   return (
     <>
-      <div className="vl-settings-row">
+      <div className="vl-settings-row" data-setting-id="loomi-reminders">
         <div>
           <div className="vl-setting-label">{t("sc.loomi.reminderCadenceLabel")}</div>
           <p>{digestTime ? t("sc.loomi.reminderDigestDesc") : t("sc.loomi.reminderTimelyDesc")}</p>

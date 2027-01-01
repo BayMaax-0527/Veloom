@@ -1,6 +1,6 @@
 import type * as acp from "@agentclientprotocol/sdk";
-import { inspectNativeSearchCapability } from "@veloom/acp-gateway/ApiNativeSearch.js";
 import { runApiTurn } from "@veloom/acp-gateway";
+import { inspectNativeSearchCapability } from "@veloom/acp-gateway/ApiNativeSearch.js";
 import type {
   ApiProviderProfile,
   PromptAttachment,
@@ -9,14 +9,12 @@ import type {
   UsageInfo,
 } from "@veloom/shared";
 
+import { stripInternalProtocolTags } from "./InternalProtocolText.js";
+
 const AUTO_TITLE_TIMEOUT_MS = 12_000;
 const AUTO_TITLE_DEFAULT_MAX_LENGTH = 36;
 const FALLBACK_TITLE_DEFAULT_MAX_LENGTH = 28;
 const EXCERPT_MAX_CHARS = 600;
-
-const COMPLETE_VELOOM_TAG_RE = /<veloom_[a-z0-9_]+(?:\s+[^>]*)?>[\s\S]*?<\/veloom_[a-z0-9_]+>/gi;
-const TRAILING_VELOOM_OPEN_RE = /<veloom_[a-z0-9_]*(?:\s+[^>]*)?>?[\s\S]*$/i;
-const STRAY_VELOOM_CLOSE_RE = /<\/veloom_[a-z0-9_]*>?/gi;
 
 const WRAPPER_PAIRS: ReadonlyArray<readonly [string, string]> = [
   ['"', '"'],
@@ -39,10 +37,7 @@ const AUTO_TITLE_SYSTEM_PROMPT = [
 ].join("\n");
 
 export function stripVeloomWrapperTags(raw: string): string {
-  return raw
-    .replace(COMPLETE_VELOOM_TAG_RE, " ")
-    .replace(TRAILING_VELOOM_OPEN_RE, "")
-    .replace(STRAY_VELOOM_CLOSE_RE, " ");
+  return stripInternalProtocolTags(raw);
 }
 
 function normalizeForComparison(text: string): string {

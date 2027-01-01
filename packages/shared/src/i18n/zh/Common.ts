@@ -191,6 +191,9 @@ export const ZH_COMMON = {
   "sidebar.newChatInProject": "在「{name}」新建对话",
   "sidebar.hideProject": "从列表中隐藏该项目",
   "sidebar.hideProjectAria": "隐藏项目 {name}",
+  "sidebar.hideProjectConfirmTitle": "移除项目「{name}」？",
+  "sidebar.hideProjectConfirmDesc":
+    "将从列表中隐藏该项目，并立即中止其运行中的对话、停用其定时任务、关闭相关终端与草稿。",
   "sidebar.groupActions": "分组操作",
   "sidebar.renameGroup": "重命名分组",
   "sidebar.deleteGroup": "删除分组",

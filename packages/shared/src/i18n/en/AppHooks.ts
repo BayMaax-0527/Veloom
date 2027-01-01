@@ -26,6 +26,7 @@ export const EN_APP_HOOKS = {
   "ah.chat.regenerate": "Regenerate",
   "ah.chat.backupBranchCreated": "Original conversation backed up as a branch before resending",
   "ah.chat.compactFailed": "Failed to compact context",
+  "ah.chat.compactBusyToast": "A reply is streaming or compacting — please wait and try again",
   "ah.chat.compactedExtractive":
     "Condensed {count} past message(s) into an extractive summary (no available model detected; text was not rewritten)",
   "ah.chat.compactedSummary": "Compacted {count} past message(s) into a concise summary",

@@ -1,4 +1,3 @@
-import type { ReplicationFile } from "./ReplicationFiles.js";
 import { randomUUID } from "node:crypto";
 import type { TurnInbox } from "@veloom/acp-gateway";
 import type {
@@ -16,11 +15,12 @@ import {
   MAX_GOAL_ROUNDS_CAP,
   parseGoalSlashCommand,
   parsePersistedGoal,
-  readReplicationFiles,
   parseSuspendedGoals,
+  readReplicationFiles,
   serializeGoalForDb,
   VALID_GOAL_STATUSES,
 } from "./GoalDriverHelpers.js";
+import type { ReplicationFile } from "./ReplicationFiles.js";
 
 export {
   BLOCKED_CHECK_FLOOR,
@@ -567,14 +567,22 @@ export class GoalDriver {
   }
 
   disposeAll(): void {
-    const sessionIds = new Set([...this.pendingWaits.keys(), ...this.pendingQueuedRounds.keys()]);
-    for (const sessionId of sessionIds) this.cancelPendingRound(sessionId, { replayNotices: false });
+    const affectedSessions = new Set([
+      ...this.pendingWaits.keys(),
+      ...this.pendingQueuedRounds.keys(),
+      ...this.armedSessions,
+      ...this.cache.keys(),
+    ]);
+    for (const sessionId of affectedSessions) this.cancelPendingRound(sessionId, { replayNotices: false });
     this.armedSessions.clear();
     this.armedSince.clear();
     this.cache.clear();
     this.suspended.clear();
     this.inputs.clear();
     this.cancelledRoundItemIds.clear();
+    for (const sessionId of affectedSessions) {
+      this.emit(sessionId, null);
+    }
   }
 
   // Loomi owns its live request rather than a chat-session dispatcher.

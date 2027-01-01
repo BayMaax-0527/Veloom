@@ -22,6 +22,11 @@ import { publishProjectFileDeleted } from "../components/SpaceViewHelpers.js";
 import { publishWorkbenchFocus } from "../components/WorkbenchFocusEvents.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import type { AppNavTab, InlineAiTaskState, LiveTurnState } from "./AppTypes.js";
+import {
+  sessionsListSeqRef,
+  upsertSessionRecordCache,
+  upsertSessionRecordsCache,
+} from "./ChatSharedState.js";
 import { publishProjectPathChange } from "./ProjectPathChanges.js";
 import { fetchTranscript, resolveSharedMessagesFetchSeqRef } from "./UseWorkspaceBootstrap.js";
 
@@ -265,6 +270,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "session_updated") {
+        upsertSessionRecordCache(ev.session);
         cur.setSessions((prev) => prev.map((s) => (s.id === ev.session.id ? ev.session : s)));
         return;
       }
@@ -297,7 +303,27 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
 
       if (ev.type === "browser_open_url") {
         if (!isSafeBrowserOpenUrl(ev.url)) return;
-        const hasActiveTurn = Object.keys(liveTurnsRef.current).length > 0;
+        const scopedEv = ev as typeof ev & {
+          sessionId?: string;
+          projectId?: string;
+          source?: "bridge" | "webview";
+        };
+        const matchesActiveProject = !scopedEv.projectId || scopedEv.projectId === cur.activeProjectId;
+        const matchesActiveSession = scopedEv.sessionId
+          ? scopedEv.sessionId === cur.activeSessionRef.current
+          : Boolean(cur.activeSessionRef.current && cur.activeSessionRef.current in liveTurnsRef.current);
+        if (!matchesActiveProject) {
+          return;
+        }
+        if (scopedEv.sessionId && !matchesActiveSession) {
+          return;
+        }
+        const hasActiveTurn = matchesActiveSession
+          ? Boolean(cur.activeSessionRef.current && cur.activeSessionRef.current in liveTurnsRef.current)
+          : Object.keys(liveTurnsRef.current).length > 0;
+        if (cur.navTabRef && cur.navTabRef.current !== "chat" && !matchesActiveSession) {
+          return;
+        }
         if (cur.navTabRef && cur.navTabRef.current !== "chat" && !hasActiveTurn) {
           return;
         }
@@ -592,13 +618,27 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
             (b) => b.type === "web_grounding" && !b.grounding.persistAllowed
           );
           if (ephemeral.length > 0 && ev.message?.id) {
-            ephemeralGroundingRef.current.set(ev.message.id, ephemeral);
+            const cache = ephemeralGroundingRef.current;
+            if (cache.has(ev.message.id)) cache.delete(ev.message.id);
+            cache.set(ev.message.id, ephemeral);
+            if (cache.size > 64) {
+              const oldest = cache.keys().next().value;
+              if (oldest !== undefined) cache.delete(oldest);
+            }
           }
           const nextRef = { ...liveTurnsRef.current };
           delete nextRef[ev.sessionId];
           liveTurnsRef.current = nextRef;
         }
         flushLiveTurnsSnapshot();
+        if (ev.sessionId === cur.activeSessionRef.current && ev.message) {
+          const optimisticMsg = hydrateEphemeralGrounding([ev.message])[0];
+          if (optimisticMsg) {
+            cur.setMessages((prev) =>
+              prev.some((m) => m.id === optimisticMsg.id) ? prev : [...prev, optimisticMsg]
+            );
+          }
+        }
         setPendingPermissionsBySession((prev) => {
           const queue = prev[ev.sessionId];
           if (!queue) return prev;
@@ -645,15 +685,24 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
             .catch(() => {});
         }
         const capturedProjectId = cur.activeProjectId;
+        const capturedQuery = cur.searchQueryRef.current;
         if (capturedProjectId) {
+          const listSeq = ++sessionsListSeqRef.current;
           void getVeloomClient()
-            .sessions.list(capturedProjectId, cur.searchQueryRef.current)
+            .sessions.list(capturedProjectId, capturedQuery)
             .then((list) => {
               const live = latestRef.current.params;
-              if (live.activeProjectId === capturedProjectId) {
+              if (
+                mountedRef.current &&
+                listSeq === sessionsListSeqRef.current &&
+                live.activeProjectId === capturedProjectId &&
+                live.searchQueryRef.current === capturedQuery
+              ) {
+                upsertSessionRecordsCache(list);
                 live.setSessions(list);
               }
-            });
+            })
+            .catch(() => {});
         }
         return;
       }

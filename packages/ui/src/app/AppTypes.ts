@@ -1,21 +1,7 @@
-import { DEFAULT_LOOMI_APPEARANCE } from "@veloom/shared";
-import { t, type VeloomLocale } from "@veloom/shared/I18n.js";
-import { createContext, useContext } from "react";
-import { matterSelectionKey } from "@veloom/shared/MatterAttachment.js";
-import {
-  buildBoundedFileAttachmentId,
-  docScopeKey,
-  getAttachmentDocScope,
-  type PromptAttachmentDocScope,
-  type ScopedPromptAttachment,
-} from "../components/ScopedPreviewSelection.js";
-import { isSensitiveMatter } from "../components/CoreOverview.js";
-import { libraryAttachment, matchesLibraryPin } from "@veloom/shared/LibraryAccess.js";
-import type { LibraryDocument } from "@veloom/shared/LoomCoreTypes.js";
 import type {
   AppPreferences,
-  ConversationOrganization,
   CanvasDraftRecord,
+  ConversationOrganization,
   EnterKeyMode,
   MessageRecord,
   ProjectRecord,
@@ -25,12 +11,27 @@ import type {
   TimelineBlock,
   TurnStage,
 } from "@veloom/shared";
+import { DEFAULT_LOOMI_APPEARANCE } from "@veloom/shared";
+import { t, type VeloomLocale } from "@veloom/shared/I18n.js";
+import { libraryAttachment, matchesLibraryPin } from "@veloom/shared/LibraryAccess.js";
+import type { LibraryDocument } from "@veloom/shared/LoomCoreTypes.js";
+import { matterSelectionKey } from "@veloom/shared/MatterAttachment.js";
+import { createContext, useContext } from "react";
 import type { ChatTurnRailItem } from "../components/ChatTurnNavigator.js";
 import type { PaletteAction } from "../components/CommandPalette.js";
+import { isSensitiveMatter } from "../components/CoreOverview.js";
 import type { DocumentAiStatus } from "../components/DocumentAiStatusCapsule.js";
 import type { PluginsNavView } from "../components/PluginsSidebar.js";
 import type { ScheduleSidebarView } from "../components/SchedulesView.js";
+import {
+  buildBoundedFileAttachmentId,
+  docScopeKey,
+  getAttachmentDocScope,
+  type PromptAttachmentDocScope,
+  type ScopedPromptAttachment,
+} from "../components/ScopedPreviewSelection.js";
 import type { SpaceCategory } from "../components/SpaceViewHelpers.js";
+import { stripInternalProtocolTags } from "./InternalProtocolMessage.js";
 
 export type AppNavTab = "chat" | "todo" | "space" | "loom" | "schedules" | "plugins";
 
@@ -310,7 +311,7 @@ export function buildChatTurnRailItems(
   locale?: VeloomLocale
 ): ChatTurnRailItem[] {
   const cleanPreview = (raw: string, maxLen: number): string =>
-    raw
+    stripInternalProtocolTags(raw)
       .replace(/```[\s\S]*?```/g, ` ${t("ah.timeline.codePlaceholder", undefined, locale)} `)
       .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
       .replace(/[`*_#>~|]+/g, " ")

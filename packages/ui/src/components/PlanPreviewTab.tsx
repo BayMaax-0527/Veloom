@@ -1,6 +1,8 @@
 import type { PlanReviewStatus, SearchLocation } from "@veloom/shared";
+import { Check } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
-import { Badge } from "../primitives/Index.js";
+import { Badge, Button } from "../primitives/Index.js";
 import { MarkdownView } from "./MarkdownView.js";
 import styles from "./PlanPreviewTab.module.css";
 
@@ -20,14 +22,27 @@ export interface PlanPreviewTabProps {
 }
 
 export function PlanPreviewTab({
+  reviewId,
+  sessionId,
   planMarkdown,
   status,
   active,
   projectRoot,
+  onApprove,
   onOpenLocalFile,
   onOpenWebUrl,
 }: PlanPreviewTabProps) {
   const { t } = useT();
+  const [approving, setApproving] = useState(false);
+  const approvingRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const isPending = status === "pending";
   const badgeTone = isPending ? "accent" : status === "approved" ? "success" : "neutral";
@@ -36,6 +51,18 @@ export function PlanPreviewTab({
     : status === "approved"
       ? t("aw.plan.statusApproved")
       : t("aw.plan.statusDismissed");
+
+  async function handleApprove() {
+    if (!onApprove || approvingRef.current || !isPending) return;
+    approvingRef.current = true;
+    setApproving(true);
+    try {
+      await onApprove(sessionId, reviewId);
+    } finally {
+      approvingRef.current = false;
+      if (mountedRef.current) setApproving(false);
+    }
+  }
 
   return (
     <section
@@ -46,6 +73,18 @@ export function PlanPreviewTab({
         <Badge tone={badgeTone} size="sm" dot={isPending}>
           {badgeLabel}
         </Badge>
+        {isPending && onApprove && (
+          <Button
+            variant="primary"
+            size="sm"
+            loading={approving}
+            disabled={approving}
+            onClick={() => void handleApprove()}
+          >
+            <Check size={13} aria-hidden="true" />
+            <span>{t("aw.plan.approveBtn")}</span>
+          </Button>
+        )}
       </div>
 
       <div className={styles.scrollStage}>

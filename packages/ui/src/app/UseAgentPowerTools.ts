@@ -262,10 +262,12 @@ export interface AgentPowerToolsExternalCounts {
 
 export function useAgentPowerTools(
   activeSessionId: string | null,
-  externalCounts?: AgentPowerToolsExternalCounts
+  externalCounts?: AgentPowerToolsExternalCounts,
+  restoreGeneration = 0
 ): AgentPowerToolsController {
   const client = useOptionalVeloomClient();
   const agent = client?.agent;
+  const [restoreTick, setRestoreTick] = useState(0);
 
   const [jobs, setJobs] = useState<BackgroundJobSummary[]>([]);
   const [sidechats, setSidechats] = useState<SidechatThread[]>([]);
@@ -365,15 +367,27 @@ export function useAgentPowerTools(
           })
         : undefined;
 
+    const unsubRestore =
+      typeof client?.chat?.onEvent === "function"
+        ? client.chat.onEvent((ev) => {
+            if (cancelled || !mountedRef.current) return;
+            if (ev.type === "app_state_restored") {
+              setRestoreTick((tick) => tick + 1);
+            }
+          })
+        : undefined;
+
     return () => {
       cancelled = true;
       unsubJobs?.();
       unsubSidechat?.();
+      unsubRestore?.();
     };
-  }, [agent, updateSidechats]);
+  }, [agent, client, updateSidechats]);
 
   // Fetch per-session jobs & sidechats and reset view/trajectory on session switch
   useEffect(() => {
+    if (restoreTick < 0) return;
     const jobsSeq = ++jobsSeqRef.current;
     const sidechatsSeq = ++sidechatsSeqRef.current;
     trajectorySeqRef.current += 1;
@@ -442,7 +456,7 @@ export function useAgentPowerTools(
           }
         });
     }
-  }, [activeSessionId, agent, updateSidechats]);
+  }, [activeSessionId, agent, updateSidechats, restoreTick]);
 
   const fetchTrajectory = useCallback(
     async (sessionId: string) => {

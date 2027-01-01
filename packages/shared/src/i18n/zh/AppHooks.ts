@@ -26,6 +26,7 @@ export const ZH_APP_HOOKS = {
   "ah.chat.regenerate": "重新生成",
   "ah.chat.backupBranchCreated": "已将重发前完整对话自动归档为备份分支会话",
   "ah.chat.compactFailed": "压缩上下文失败",
+  "ah.chat.compactBusyToast": "当前正在生成或压缩回复，请稍后再试",
   "ah.chat.compactedExtractive":
     "已将 {count} 条历史消息整理为原文摘录摘要（未检测到可用模型，未做语义改写）",
   "ah.chat.compactedSummary": "已将 {count} 条历史消息压缩为精简摘要",

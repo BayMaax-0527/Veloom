@@ -1,6 +1,12 @@
 import type { TimelineBlock, ToolCallDiffPreview, ToolCallItem } from "@veloom/shared";
 import { type I18nKey, t } from "@veloom/shared/I18n.js";
 import {
+  fileUrlToWorkspacePath,
+  isAbsoluteWorkspacePath,
+  isPathWithinRoot,
+  workspacePathCompareKey,
+} from "@veloom/shared/WorkspacePath.js";
+import {
   AlertCircle,
   BarChart3,
   Brain,
@@ -204,16 +210,11 @@ export function extractDeliverables(
   projectRoot?: string | null
 ): DeliverableFileItem[] {
   const map = new Map<string, DeliverableFileItem>();
-  const normalizePathForCompare = (raw: string): string => {
-    const slashes = raw.replaceAll("\\", "/");
-    return /^[A-Za-z]:\//.test(slashes) ? `${slashes[0]!.toLowerCase()}${slashes.slice(1)}` : slashes;
-  };
-  const normalizedRoot = projectRoot ? `${normalizePathForCompare(projectRoot).replace(/\/+$/, "")}/` : null;
 
   const isInsideWorkspace = (p: string): boolean => {
-    if (!p || (!p.startsWith("/") && !/^[A-Za-z]:[\\/]/.test(p))) return false;
-    if (!normalizedRoot) return true;
-    return normalizePathForCompare(p).startsWith(normalizedRoot);
+    if (!isAbsoluteWorkspacePath(p)) return false;
+    if (!projectRoot) return true;
+    return isPathWithinRoot(p, projectRoot);
   };
 
   const docRefBadge = t("cm.tl.badgeDocRef");
@@ -222,14 +223,15 @@ export function extractDeliverables(
     if (!clean || !isInsideWorkspace(clean)) return;
     const name = getFileBaseName(clean);
     if (!name || name.startsWith(".")) return;
-    const existing = map.get(clean);
+    const key = workspacePathCompareKey(clean);
+    const existing = map.get(key);
     if (existing) {
       if (existing.badge === docRefBadge && badge !== docRefBadge) {
         existing.badge = badge;
       }
       return;
     }
-    map.set(clean, {
+    map.set(key, {
       path: clean,
       name,
       relPath: formatRelPath(clean, projectRoot),
@@ -281,24 +283,26 @@ export function extractDeliverables(
       } else if (isEditKind && tool.outputPreview) {
         try {
           const parsed = JSON.parse(tool.outputPreview) as { path?: unknown };
-          if (typeof parsed?.path === "string" && parsed.path.trim().startsWith("/")) {
-            register(parsed.path.trim(), t(isGenerate ? "cm.tl.badgeCreated" : "cm.tl.badgeChanged"));
+          const candidate = typeof parsed?.path === "string" ? parsed.path.trim() : "";
+          if (candidate && isAbsoluteWorkspacePath(candidate)) {
+            register(candidate, t(isGenerate ? "cm.tl.badgeCreated" : "cm.tl.badgeChanged"));
           }
         } catch {
-          const m = /"path"\s*:\s*"(\/[^"]+)"/.exec(tool.outputPreview);
-          if (m?.[1]) register(m[1], t(isGenerate ? "cm.tl.badgeCreated" : "cm.tl.badgeChanged"));
+          const m = /"path"\s*:\s*"((?:[^"\\]|\\.)+)"/.exec(tool.outputPreview);
+          if (m?.[1]) {
+            const unescaped = m[1].replace(/\\\\/g, "\\").replace(/\\"/g, '"');
+            if (isAbsoluteWorkspacePath(unescaped)) {
+              register(unescaped, t(isGenerate ? "cm.tl.badgeCreated" : "cm.tl.badgeChanged"));
+            }
+          }
         }
       }
     } else if (block.type === "text" && block.text) {
-      const regex = /file:\/\/(\/[^\s)\]"'>]+)/g;
+      const regex = /file:\/\/\/[^\s)\]"'>]+/g;
       let match: RegExpExecArray | null = null;
       while ((match = regex.exec(block.text)) !== null) {
-        try {
-          const decoded = decodeURIComponent(match[1]);
-          register(decoded, docRefBadge);
-        } catch {
-          register(match[1], docRefBadge);
-        }
+        const resolved = fileUrlToWorkspacePath(match[0], projectRoot ?? undefined);
+        if (resolved) register(resolved, docRefBadge);
       }
     }
   }

@@ -12,6 +12,7 @@ import type React from "react";
 import { useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
+import { confirmAction } from "./ConfirmDialog.js";
 import { saveBeforeLoomScopeChange } from "./LoomEditorSaves.js";
 import styles from "./OfficeConnectors.module.css";
 
@@ -188,13 +189,20 @@ export function MailConnectorSettings({
     }
   }
 
-  async function handleRevokeOAuth(accountId: string) {
+  async function handleRevokeOAuth(acc: MailAccountConfig) {
+    const ok = await confirmAction({
+      title: t("pc.mail.revokeConfirmTitle", { email: acc.email }),
+      description: t("pc.mail.revokeConfirmDesc"),
+      confirmLabel: t("pc.mail.revokeBtn"),
+      tone: "danger",
+    });
+    if (!ok) return;
     if (!(await saveBeforeLoomScopeChange())) return;
     setOauthBusy(true);
     setOauthError(null);
     try {
       const client = getVeloomClient();
-      const res = await client.extensions.revokeMailOAuth(accountId);
+      const res = await client.extensions.revokeMailOAuth(acc.id);
       if (!res.ok) {
         setOauthError(t("pc.mail.oauthRevokeFailed"));
         return;
@@ -299,14 +307,21 @@ export function MailConnectorSettings({
     }
   }
 
-  async function handleDeleteMail(id: string) {
-    if (busyAccountIds.has(id)) return;
+  async function handleDeleteMail(acc: MailAccountConfig) {
+    if (busyAccountIds.has(acc.id)) return;
+    const ok = await confirmAction({
+      title: t("pc.mail.deleteConfirmTitle", { email: acc.email }),
+      description: t("pc.mail.deleteConfirmDesc"),
+      confirmLabel: t("pc.common.delete"),
+      tone: "danger",
+    });
+    if (!ok) return;
     setActionError(null);
-    setBusyAccountIds((prev) => new Set(prev).add(id));
+    setBusyAccountIds((prev) => new Set(prev).add(acc.id));
     try {
       if (!(await saveBeforeLoomScopeChange())) return;
       const client = getVeloomClient();
-      await client.extensions.deleteMailAccount(id);
+      await client.extensions.deleteMailAccount(acc.id);
       await onReload();
       onChanged?.();
     } catch (err) {
@@ -314,7 +329,7 @@ export function MailConnectorSettings({
     } finally {
       setBusyAccountIds((prev) => {
         const next = new Set(prev);
-        next.delete(id);
+        next.delete(acc.id);
         return next;
       });
     }
@@ -673,7 +688,7 @@ export function MailConnectorSettings({
                         className="lv2-btn sm"
                         disabled={oauthBusy}
                         aria-label={t("pc.mail.revokeAria", { email: acc.email })}
-                        onClick={() => void handleRevokeOAuth(acc.id)}
+                        onClick={() => void handleRevokeOAuth(acc)}
                       >
                         <LogOut size={12} />
                         {t("pc.mail.revokeBtn")}
@@ -696,7 +711,7 @@ export function MailConnectorSettings({
                       disabled={busyAccountIds.has(acc.id)}
                       data-tooltip={t("pc.mail.deleteAria", { email: acc.email })}
                       aria-label={t("pc.mail.deleteAria", { email: acc.email })}
-                      onClick={() => void handleDeleteMail(acc.id)}
+                      onClick={() => void handleDeleteMail(acc)}
                     >
                       <Trash2 size={12} />
                     </button>

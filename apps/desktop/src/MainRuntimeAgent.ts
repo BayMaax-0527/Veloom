@@ -54,6 +54,8 @@ export function resolveSessionSteerMode(rt: MainRuntime, sessionId: string): Tur
   return inferDefaultSteerMode(providerId);
 }
 
+const INTERNAL_INBOX_SOURCES = new Set(["goal-round", "subagent-completed", "todo-reminder"]);
+
 export function enrichInboxSnapshot(
   rt: MainRuntime,
   sessionId: string,
@@ -61,6 +63,8 @@ export function enrichInboxSnapshot(
 ): TurnInboxSnapshot {
   return {
     ...snapshot,
+    nextStep: snapshot.nextStep.filter((item) => !item.source || !INTERNAL_INBOX_SOURCES.has(item.source)),
+    nextTurn: snapshot.nextTurn.filter((item) => !item.source || !INTERNAL_INBOX_SOURCES.has(item.source)),
     steerMode: resolveSessionSteerMode(rt, sessionId),
   };
 }
@@ -204,9 +208,12 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
       clearTimeout(persistAgentTimer);
       persistAgentTimer = null;
     }
+    const subagents = Array.from(persistedSubagents.values()).map((s) =>
+      rt.isQuitting && (s.status === "running" || s.status === "queued") ? { ...s, status: "interrupted" } : s
+    );
     await savePersistedAgentRuntimeState(dataDir, {
       version: 1,
-      subagents: Array.from(persistedSubagents.values()),
+      subagents,
       teamBoards: Array.from(persistedBoards.values()),
     }).catch(() => {});
   };
@@ -265,6 +272,7 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
       rt.dispatchIdleSessionTurn?.(rootSessionId);
     },
     onSubagentsUpdated: (payload) => {
+      if (rt.isQuitting) return;
       const scopeId = payload.parentSessionId;
       const liveIds = new Set(payload.subagents.map((s) => s.id));
       let changed = false;

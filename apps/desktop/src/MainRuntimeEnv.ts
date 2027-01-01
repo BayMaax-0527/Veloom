@@ -546,6 +546,7 @@ export function clearTurnPermissions(
   options?: { includeLifecycleOwned?: boolean }
 ): void {
   const includeLifecycleOwned = options?.includeLifecycleOwned === true;
+  let clearedAny = false;
   for (const [id, pending] of rt.pendingPermissions) {
     if (pending.sessionId !== sessionId) continue;
     if (pending.lifecycleOwned && !includeLifecycleOwned) continue;
@@ -553,6 +554,7 @@ export function clearTurnPermissions(
     rt.sessionWorkflows?.clearApprovalPending(sessionId, id);
     pending.resolve(null);
     sendEvent(rt, { type: "permission_resolved", sessionId, requestId: id });
+    clearedAny = true;
   }
   for (const [id, pending] of rt.pendingElicitations) {
     if (pending.sessionId !== sessionId) continue;
@@ -560,9 +562,13 @@ export function clearTurnPermissions(
     rt.sessionWorkflows?.clearApprovalPending(sessionId, id);
     pending.resolve({ action: "cancel" });
     sendEvent(rt, { type: "elicitation_resolved", sessionId, requestId: id });
+    clearedAny = true;
   }
   if (includeLifecycleOwned) {
     rt.sessionWorkflows?.clearAllApprovals(sessionId);
+  }
+  if (clearedAny) {
+    void import("./MainRuntimeSystem.js").then((sys) => sys.syncAppAttentionBadge(rt)).catch(() => {});
   }
 }
 

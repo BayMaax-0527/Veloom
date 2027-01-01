@@ -358,6 +358,9 @@ export const EN_SETTINGS_PROVIDERS = {
   "sp.speech.notDownloadedDesc":
     "Not downloaded · approx. {size} (downloaded on demand with hash verification)",
   "sp.speech.uninstall": "Uninstall",
+  "sp.speech.uninstallConfirmTitle": "Uninstall offline speech pack?",
+  "sp.speech.uninstallConfirmDesc":
+    "This moves the downloaded ~255 MB offline speech pack to Trash. You will need to re-download it later if needed.",
   "sp.speech.downloadInstall": "Download & Install",
   "sp.speech.sourceDisclosureLabel": "Download Source & Integrity Manifest",
   "sp.speech.currentSource": "Source: {source}",

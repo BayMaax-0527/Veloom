@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
-import { check, emptySelection, FORMAT, hash, type Authorization } from "./Contracts.js";
+import { renameSyncWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
+import { type Authorization, check, emptySelection, FORMAT, hash } from "./Contracts.js";
 import { deliveryKeys } from "./DeliveryGuards.js";
 
 export { FORMAT };
+
 const applicationId = 0x564c4d33;
 export const CORE_DIRECTORY = "loom-core";
 export const databasePath = (root: string) => join(root, CORE_DIRECTORY, "state.sqlite");
@@ -94,11 +96,11 @@ function createCleanDatabase(root: string, allowEmptyFolder = false): string {
     // never a live empty file that could be mistaken for a user's database.
     const { stage, stagedFile } = writeStagedStateDatabase(root);
     if (!existsSync(folder)) {
-      renameSync(stage, folder);
+      renameSyncWithWinRetry(stage, folder);
     } else {
       check(canSeedIntoExistingFolder(folder, allowEmptyFolder), "脉络初始化未完成或数据库缺失，已停止写入");
       check(!existsSync(file), "脉络正在另一窗口初始化");
-      renameSync(stagedFile, file);
+      renameSyncWithWinRetry(stagedFile, file);
       void moveToSystemTrash(stage).catch(() => {});
     }
   }
@@ -176,9 +178,9 @@ function replaceOutdatedStateDatabase(
   for (const suffix of ["", "-journal", "-wal", "-shm"]) {
     const src = file + suffix;
     if (!existsSync(src)) continue;
-    renameSync(src, join(retiredStaging, "state.sqlite" + suffix));
+    renameSyncWithWinRetry(src, join(retiredStaging, "state.sqlite" + suffix));
   }
-  renameSync(stagedFile, file);
+  renameSyncWithWinRetry(stagedFile, file);
   void moveToSystemTrash(stage).catch(() => {});
   void moveToSystemTrash(retiredStaging).catch(() => {});
 }

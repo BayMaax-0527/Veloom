@@ -34,7 +34,7 @@ import {
 import { routeManagedBrowserDownload } from "./BrowserDownloadGuard.js";
 
 export interface BrowserBridgeHost {
-  openBrowserTab: (url: string) => void;
+  openBrowserTab: (url: string, meta?: { sessionId?: string; projectRoot?: string }) => void;
   emitState: (state: BrowserBridgeControlState) => void;
   onDownloadSaved?: (absPath: string, relativePath: string) => void;
   lookupImpl?: Parameters<typeof inspectBrowserNavigationTarget>[1];
@@ -102,7 +102,7 @@ export class BrowserBridge {
       getGuest: (tabId) => this.guests.get(tabId),
       bindSessionTab: (sessionId, tabId) => this.bindSessionTab(sessionId, tabId),
       resolveActiveGuest: (sessionId) => this.resolveActiveGuest(sessionId),
-      openBrowserTab: (url) => this.host.openBrowserTab(url),
+      openBrowserTab: (url, meta) => this.host.openBrowserTab(url, meta),
       pendingOpens: this.pendingOpens,
       settleWakeups: this.settleWakeups,
     };

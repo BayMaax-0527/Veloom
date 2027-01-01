@@ -27,6 +27,11 @@ import {
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { addReference } from "./AppTypes.js";
 import { createSendingSession } from "./ChatSendSession.js";
+import {
+  sessionsListSeqRef,
+  upsertSessionRecordCache,
+  upsertSessionRecordsCache,
+} from "./ChatSharedState.js";
 import { formatIpcError } from "./ErrorMessages.js";
 import { useSyncDraftProvider } from "./UseAppRestoreSync.js";
 import type { UseChatActionsParams } from "./UseChatActionsTypes.js";
@@ -34,7 +39,7 @@ import { runInlineAiRewriteAction } from "./UseChatInlineRewrite.js";
 import { createChatSecondaryActions } from "./UseChatSecondaryActions.js";
 import { useRejectedChatDraft } from "./UseMatterDrafts.js";
 import { markSessionSending, unmarkSessionSending } from "./UseWorkspaceBootstrap.js";
-import { clearProjectSessionDrafts } from "./WorkspaceSessionStorage.js";
+import { clearProjectSessionDrafts, saveSessionDraft } from "./WorkspaceSessionStorage.js";
 
 export type { UseChatActionsParams } from "./UseChatActionsTypes.js";
 
@@ -111,6 +116,9 @@ export function useChatActions(params: UseChatActionsParams) {
   isStreamingRef.current = isStreaming;
   const recoverChatDraft = useRejectedChatDraft(params);
   const creatingSession = useRef(false);
+  const controlCommandInFlightRef = useRef<Set<string>>(new Set());
+  const searchQueryRef = useRef(searchQuery);
+  searchQueryRef.current = searchQuery;
   const [sendingKey, setSendingKey] = useState<string | null>(null);
   const [compactingSession, setCompactingSession] = useState(false);
 
@@ -126,9 +134,19 @@ export function useChatActions(params: UseChatActionsParams) {
 
   const refreshSessions = useCallback(async () => {
     if (!activeProjectId) return;
-    const list = await getVeloomClient().sessions.list(activeProjectId, searchQuery);
-    if (displayedProjectId.current === activeProjectId) setSessions(list);
-  }, [activeProjectId, displayedProjectId, searchQuery, setSessions]);
+    const reqProjectId = activeProjectId;
+    const reqQuery = searchQueryRef.current;
+    const listSeq = ++sessionsListSeqRef.current;
+    const list = await getVeloomClient().sessions.list(reqProjectId, reqQuery);
+    if (
+      displayedProjectId.current === reqProjectId &&
+      listSeq === sessionsListSeqRef.current &&
+      searchQueryRef.current === reqQuery
+    ) {
+      upsertSessionRecordsCache(list);
+      setSessions(list);
+    }
+  }, [activeProjectId, displayedProjectId, setSessions]);
 
   const refreshDrafts = useCallback(async () => {
     const root = activeProjectPathRef.current;
@@ -191,9 +209,15 @@ export function useChatActions(params: UseChatActionsParams) {
       return true;
     }
     const targetSessionId = activeSessionId;
-    const current = sessions.find((s) => s.id === targetSessionId);
+    const current =
+      params.activeSession?.id === targetSessionId
+        ? params.activeSession
+        : sessions.find((s) => s.id === targetSessionId);
     const prevEnabled = Boolean(current?.loomReferenceEnabled);
     const next = !prevEnabled;
+    if (current) {
+      upsertSessionRecordCache({ ...current, loomReferenceEnabled: next });
+    }
     setSessions((prev) =>
       prev.map((s) => (s.id === targetSessionId ? { ...s, loomReferenceEnabled: next } : s))
     );
@@ -201,6 +225,7 @@ export function useChatActions(params: UseChatActionsParams) {
       const res = await getVeloomClient().sessions.updateConfig(targetSessionId, {
         loomReferenceEnabled: next,
       });
+      upsertSessionRecordCache(res.session);
       setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
       if (activeSessionRef.current === targetSessionId) {
         if (!next) forgetHint();
@@ -208,6 +233,9 @@ export function useChatActions(params: UseChatActionsParams) {
       }
       return true;
     } catch (reason) {
+      if (current) {
+        upsertSessionRecordCache({ ...current, loomReferenceEnabled: prevEnabled });
+      }
       setSessions((prev) =>
         prev.map((s) => (s.id === targetSessionId ? { ...s, loomReferenceEnabled: prevEnabled } : s))
       );
@@ -221,6 +249,7 @@ export function useChatActions(params: UseChatActionsParams) {
     activeSessionRef,
     draftLoomRef,
     isStreaming,
+    params.activeSession,
     sessions,
     setAttachments,
     setDraftLoomRef,
@@ -375,6 +404,7 @@ export function useChatActions(params: UseChatActionsParams) {
     setLoadingConfig(true);
     try {
       const res = await getVeloomClient().sessions.updateConfig(targetSessionId, { providerId });
+      upsertSessionRecordCache(res.session);
       setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
       if (res.config && activeSessionRef.current === targetSessionId) {
         setProviderConfigs((prev) => ({ ...prev, [providerId]: res.config! }));
@@ -396,6 +426,7 @@ export function useChatActions(params: UseChatActionsParams) {
   ) {
     try {
       const res = await getVeloomClient().sessions.updateConfig(targetSessionId, patch);
+      upsertSessionRecordCache(res.session);
       setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
       if (res.config && activeSessionRef.current === targetSessionId) {
         setProviderConfigs((prev) => ({ ...prev, [res.session.providerId]: res.config! }));
@@ -487,6 +518,9 @@ export function useChatActions(params: UseChatActionsParams) {
         return;
       }
       if (!params.onOpenSidechat) return;
+      const lockKey = `side:${activeSessionId}`;
+      if (controlCommandInFlightRef.current.has(lockKey)) return;
+      controlCommandInFlightRef.current.add(lockKey);
       const initialPrompt = sideMatch[1]?.trim() || undefined;
       try {
         const res = await params.onOpenSidechat({ initialPrompt });
@@ -496,36 +530,61 @@ export function useChatActions(params: UseChatActionsParams) {
         changeInput((previous) => (previous.trim() === text ? "" : previous));
       } catch (err) {
         flashSessionToast(err instanceof Error ? err.message : t("apt.sidechat.createFailedToast"));
+      } finally {
+        controlCommandInFlightRef.current.delete(lockKey);
       }
       return;
     }
     const planPromptCmd = inline && sentAttachments.length === 0 ? parsePlanPromptSlashCommand(text) : null;
     if (planPromptCmd) {
-      flashSessionToast(t("aw.plan.noSessionToast"));
+      flashSessionToast(t("aw.plan.quickChatUnsupported"));
       return;
     }
     const controlCmd = sentAttachments.length === 0 ? parseControlSlashCommand(text) : null;
     if (controlCmd && (activeSessionId || controlCmd.kind !== "goal_create")) {
       if (!activeSessionId || inline) {
         flashSessionToast(
-          t(controlCmd.kind === "plan_set" ? "aw.plan.noSessionToast" : "ac.goal.noSessionToast")
+          t(
+            controlCmd.kind === "plan_set"
+              ? inline
+                ? "aw.plan.quickChatUnsupported"
+                : "aw.plan.noSessionToast"
+              : "ac.goal.noSessionToast"
+          )
         );
         return;
       }
-      const handled = await params.onControlSlashCommand?.(text);
-      if (handled !== false) {
-        changeInput((previous) => (previous.trim() === text ? "" : previous));
+      const lockKey = `ctrl:${activeSessionId}`;
+      if (controlCommandInFlightRef.current.has(lockKey)) return;
+      controlCommandInFlightRef.current.add(lockKey);
+      try {
+        const handled = await params.onControlSlashCommand?.(text);
+        if (handled !== false) {
+          changeInput((previous) => (previous.trim() === text ? "" : previous));
+        }
+      } finally {
+        controlCommandInFlightRef.current.delete(lockKey);
       }
       return;
     }
     if (/^\/compact$/i.test(text) && sentAttachments.length === 0 && !hasNativeCompactCommand) {
-      if (isStreaming) return;
+      if (isStreaming) {
+        flashSessionToast(t("ah.chat.compactBusyToast"));
+        return;
+      }
       if (!activeSessionId) {
         flashSessionToast(t("ah.chat.nothingToCompact"));
         return;
       }
-      changeInput("");
-      await handleCompactSession();
+      const lockKey = `compact:${activeSessionId}`;
+      if (controlCommandInFlightRef.current.has(lockKey)) return;
+      controlCommandInFlightRef.current.add(lockKey);
+      try {
+        changeInput("");
+        await handleCompactSession();
+      } finally {
+        controlCommandInFlightRef.current.delete(lockKey);
+      }
       return;
     }
     const initialKey = activeSessionId ?? "new:" + (activeProjectId ?? "personal");
@@ -591,8 +650,12 @@ export function useChatActions(params: UseChatActionsParams) {
           activeSessionRef.current !== activeSessionId ||
           finalSession.projectId !== projectId ||
           (expected && !params.access.allows(sentAttachments))
-        )
+        ) {
+          void getVeloomClient()
+            .sessions.delete(finalSession.id)
+            .catch(() => {});
           return;
+        }
         if (markedSendingSessionId) unmarkSessionSending(markedSendingSessionId);
         markSessionSending(finalSession.id);
         markedSendingSessionId = finalSession.id;
@@ -651,6 +714,9 @@ export function useChatActions(params: UseChatActionsParams) {
       stickToBottomRef.current = true;
       setShowJumpBottom(false);
       changeInput((previous) => (previous === (inline ? quickInput : input) ? "" : previous));
+      if (!inline && !activeSessionId && prevDraftProjectId) {
+        saveSessionDraft(prevDraftProjectId, null, "");
+      }
       changeAttachments([]);
       if (inline) {
         setQuickSources([]);
@@ -761,6 +827,7 @@ export function useChatActions(params: UseChatActionsParams) {
     ...params,
     isStreamingRef,
     sendingRef: sending,
+    setSendingKey,
     compactingSession,
     setCompactingSession,
     flashSessionToast,

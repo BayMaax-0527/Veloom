@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { isImeComposing } from "./ImeGuard.js";
 import {
   ChevronLeft,
   ChevronRight,
@@ -222,7 +223,7 @@ export function AppTitlebar(props: AppTitlebarProps) {
               onChange={(e) => setTitleDraft(e.target.value)}
               onBlur={() => void commitEditTitle()}
               onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing) return;
+                if (isImeComposing(e)) return;
                 if (e.key === "Enter") {
                   e.preventDefault();
                   void commitEditTitle();

@@ -201,6 +201,9 @@ export const EN_CHAT_MESSAGING = {
   "cm.elicit.errMinVal": "“{title}” cannot be less than {min}",
   "cm.elicit.errNumber": "“{title}” must be a valid number",
   "cm.elicit.errPattern": "“{title}” does not match the required format",
+  "cm.elicit.errPatternTooLong": "“{title}” cannot exceed {count} characters for format validation",
+  "cm.elicit.errInvalidUrl":
+    "Authorization URL is missing or uses an unsupported protocol (only http/https allowed)",
   "cm.elicit.errRequired": "Please fill in “{title}”",
   "cm.elicit.errSelectOne": "Please select at least one option for “{title}”",
   "cm.elicit.errSelectValid": "Please select a valid option for “{title}”",

@@ -2,6 +2,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import type { ConversationGroup, ProjectRecord, SessionRecord } from "@veloom/shared";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
+import { confirmAction } from "./ConfirmDialog.js";
 
 export interface ConversationSidebarDialogsProps {
   activeProject: ProjectRecord | null;
@@ -60,7 +61,12 @@ export function ConversationSidebarDialogs({
       <Dialog.Root open={groupModal !== null} onOpenChange={(o) => !o && onCloseGroupModal()}>
         <Dialog.Portal>
           <Dialog.Overlay className="vl-dialog-overlay" />
-          <Dialog.Content className="vl-dialog-content">
+          <Dialog.Content
+            className="vl-dialog-content"
+            onEscapeKeyDown={(e) => {
+              if (isImeComposing(e)) e.preventDefault();
+            }}
+          >
             <Dialog.Title className="vl-dialog-title">
               {groupModal?.mode === "edit" ? t("cm.sidebarDlg.manageGroup") : t("cm.sidebarDlg.newGroup")}
             </Dialog.Title>
@@ -91,9 +97,17 @@ export function ConversationSidebarDialogs({
                   className="vl-modal-text-btn is-danger"
                   style={{ marginRight: "auto" }}
                   onClick={() => {
-                    const id = groupModal.group!.id;
-                    onCloseGroupModal();
-                    void onRemoveGroup(id);
+                    const targetGroup = groupModal.group!;
+                    void confirmAction({
+                      title: t("sidebar.deleteGroupConfirmTitle", { name: targetGroup.name }),
+                      description: t("sidebar.deleteGroupConfirmDesc"),
+                      confirmLabel: t("sidebar.deleteGroup"),
+                      tone: "danger",
+                    }).then((ok) => {
+                      if (!ok) return;
+                      onCloseGroupModal();
+                      void onRemoveGroup(targetGroup.id);
+                    });
                   }}
                 >
                   {t("sidebar.deleteGroup")}
@@ -118,7 +132,12 @@ export function ConversationSidebarDialogs({
       <Dialog.Root open={renameModal !== null} onOpenChange={(o) => !o && onCloseRenameModal()}>
         <Dialog.Portal>
           <Dialog.Overlay className="vl-dialog-overlay" />
-          <Dialog.Content className="vl-dialog-content">
+          <Dialog.Content
+            className="vl-dialog-content"
+            onEscapeKeyDown={(e) => {
+              if (isImeComposing(e)) e.preventDefault();
+            }}
+          >
             <Dialog.Title className="vl-dialog-title">{t("cm.sidebarDlg.renameChat")}</Dialog.Title>
             <input
               className="text-input"

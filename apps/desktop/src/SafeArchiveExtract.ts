@@ -10,7 +10,6 @@ import {
   readdir,
   readFile,
   realpath,
-  rename,
   rm,
   symlink,
   writeFile,
@@ -20,9 +19,10 @@ import { Readable, Transform, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { crc32, createGunzip, createInflateRaw } from "node:zlib";
-import JSZip from "jszip";
-import { decodeZipFileName } from "@veloom/shared/ZipArchiveInspect.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import { renameWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
+import { decodeZipFileName } from "@veloom/shared/ZipArchiveInspect.js";
+import JSZip from "jszip";
 
 const execFileAsync = promisify(execFile);
 export const MAX_ARCHIVE_ENTRIES = 10_000;
@@ -117,7 +117,7 @@ async function commitStagedDirectory(
   const resolvedDest = resolve(destDir);
   const existing = await lstat(resolvedDest).catch(() => null);
   if (!existing) {
-    await rename(stageDir, resolvedDest);
+    await renameWithWinRetry(stageDir, resolvedDest);
     return;
   }
 
@@ -135,11 +135,11 @@ async function commitStagedDirectory(
 
   const parentDir = dirname(resolvedDest);
   const backupDir = join(parentDir, `.veloom-backup-${randomUUID().slice(0, 8)}`);
-  await rename(resolvedDest, backupDir);
+  await renameWithWinRetry(resolvedDest, backupDir);
   try {
-    await rename(stageDir, resolvedDest);
+    await renameWithWinRetry(stageDir, resolvedDest);
   } catch (err) {
-    await rename(backupDir, resolvedDest).catch(() => {});
+    await renameWithWinRetry(backupDir, resolvedDest).catch(() => {});
     throw err;
   }
   await moveToSystemTrash(backupDir).catch(() => {});
@@ -238,13 +238,17 @@ export async function safeExtractTarGzArchive(
   options: { stripComponents?: number; mergeIntoDest?: boolean; maxUncompressedBytes?: number } = {}
 ): Promise<void> {
   const maxBytes = options.maxUncompressedBytes ?? MAX_ARCHIVE_UNCOMPRESSED_BYTES;
+  const tarBin =
+    process.platform === "win32"
+      ? join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe")
+      : "tar";
   const [{ stdout: namesOut }, { stdout: verboseOut }] = await Promise.all([
-    execFileAsync("tar", ["-tzf", tgzPath], {
+    execFileAsync(tarBin, ["-tzf", tgzPath], {
       timeout: 30_000,
       maxBuffer: 8 * 1024 * 1024,
       windowsHide: true,
     }),
-    execFileAsync("tar", ["-tvzf", tgzPath], {
+    execFileAsync(tarBin, ["-tvzf", tgzPath], {
       timeout: 30_000,
       maxBuffer: 12 * 1024 * 1024,
       windowsHide: true,
@@ -280,7 +284,7 @@ export async function safeExtractTarGzArchive(
       args.push(`--strip-components=${options.stripComponents}`);
     }
     args.push("-C", stageDir);
-    await execFileAsync("tar", args, {
+    await execFileAsync(tarBin, args, {
       timeout: 60_000,
       maxBuffer: 8 * 1024 * 1024,
       windowsHide: true,
@@ -472,7 +476,7 @@ export async function atomicReplaceFile(
   const resolvedDest = resolve(destPath);
   await mkdir(dirname(resolvedDest), { recursive: true });
   try {
-    await rename(srcPath, resolvedDest);
+    await renameWithWinRetry(srcPath, resolvedDest);
     return;
   } catch (err) {
     const code = (err as NodeJS.ErrnoException | null)?.code;
@@ -483,12 +487,12 @@ export async function atomicReplaceFile(
   const backupPath = join(dirname(resolvedDest), `.veloom-replace-bak-${randomUUID().slice(0, 8)}`);
   let backedUp = false;
   try {
-    await rename(resolvedDest, backupPath);
+    await renameWithWinRetry(resolvedDest, backupPath);
     backedUp = true;
-    await rename(srcPath, resolvedDest);
+    await renameWithWinRetry(srcPath, resolvedDest);
   } catch (err) {
     if (backedUp) {
-      await rename(backupPath, resolvedDest).catch(() => {});
+      await renameWithWinRetry(backupPath, resolvedDest).catch(() => {});
     }
     throw err;
   }
@@ -497,6 +501,7 @@ export async function atomicReplaceFile(
 
 /**
  * Atomically creates or replaces a symlink at `linkPath` without calling `unlink` on user directories.
+ * On unprivileged Windows where symlinks fail with `EPERM`/`EEXIST`, falls back to a `.cmd` wrapper.
  */
 export async function atomicReplaceSymlink(targetPath: string, linkPath: string): Promise<void> {
   const existing = await lstat(linkPath).catch(() => null);
@@ -504,9 +509,16 @@ export async function atomicReplaceSymlink(targetPath: string, linkPath: string)
   const tmpLink = join(dirname(linkPath), `.veloom-link-${randomUUID().slice(0, 8)}`);
   try {
     await symlink(targetPath, tmpLink);
-    await rename(tmpLink, linkPath);
+    await renameWithWinRetry(tmpLink, linkPath);
   } catch (err) {
     await rm(tmpLink, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (process.platform === "win32" && (code === "EPERM" || code === "EEXIST" || code === "EINVAL")) {
+      const wrapperPath = /\.cmd$/i.test(linkPath) ? linkPath : `${linkPath}.cmd`;
+      const escapedTarget = targetPath.replace(/"/g, '""');
+      await writeFile(wrapperPath, `@echo off\r\n"${escapedTarget}" %*\r\n`, "utf8").catch(() => {});
+      return;
+    }
     throw err;
   }
 }

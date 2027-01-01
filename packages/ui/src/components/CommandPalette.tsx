@@ -27,6 +27,7 @@ import { useT } from "../app/UseLocale.js";
 import type { RecentPaletteRecord } from "../app/WorkspaceSessionStorage.js";
 import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
 import { LoomiNavIcon } from "./LoomiNavIcon.js";
+import { formatAcceleratorLabel } from "./LoomiShortcut.js";
 
 export type PaletteActionIcon =
   | "new-chat"
@@ -856,7 +857,7 @@ export function CommandPalette({
             )}
           </div>
           {mode === "content" ? (
-            <kbd className="cmdk-kbd-cap">⌘⇧F</kbd>
+            <kbd className="cmdk-kbd-cap">{formatAcceleratorLabel("CommandOrControl+Shift+F")}</kbd>
           ) : (
             <span className="cmdk-footer-hint">
               <kbd className="cmdk-kbd-cap">Esc</kbd> {t("cc.common.close")}

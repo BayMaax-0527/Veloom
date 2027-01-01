@@ -1,5 +1,7 @@
+import type { ComputerUseMonitorSnapshot } from "@veloom/shared/ComputerUseTypes.js";
 import { formatSessionTitle } from "@veloom/shared/I18n.js";
 import type { SelectionQuotePayload, SelectionQuoteSaveTarget } from "@veloom/shared/SelectionQuote.js";
+import { getRenderableBlocks } from "@veloom/shared/Timeline.js";
 import {
   type ElicitationDecisionPayload,
   type ElicitationRequestPayload,
@@ -20,6 +22,7 @@ import {
 import {
   AlertTriangle,
   ArrowDown,
+  Bot,
   Check,
   Copy,
   GitFork,
@@ -31,8 +34,6 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ComputerUseMonitorSnapshot } from "@veloom/shared/ComputerUseTypes.js";
-import { getRenderableBlocks } from "@veloom/shared/Timeline.js";
 import {
   AttachmentTypeGlyph,
   attachmentCategory,
@@ -58,33 +59,11 @@ import { SelectionActionPopover } from "../components/SelectionActionPopover.js"
 import { Badge } from "../primitives/Index.js";
 import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
 import { buildChatTurnRailItems, type LiveTurnState } from "./AppTypes.js";
+import { enterQuickTranscriptActive } from "./ChatSharedState.js";
+import { isImeComposing } from "./ImeGuard.js";
+import { parseInternalProtocolMessage } from "./InternalProtocolMessage.js";
 import { useT } from "./UseLocale.js";
 import { useTranscriptWindow } from "./UseTranscriptWindow.js";
-
-function parseGoalRoundBanner(
-  content: string
-): { round: string; maxRounds: string; objective: string } | null {
-  const trimmed = content.trim();
-  if (!trimmed.startsWith("<goal_round ") || !trimmed.endsWith("</goal_round>")) return null;
-  const openEnd = trimmed.indexOf(">");
-  if (openEnd < 0) return null;
-  const header = trimmed.slice(0, openEnd + 1);
-  const roundMatch = /\bround="(\d+)"/.exec(header);
-  const maxMatch = /\bmax_rounds="(\d+)"/.exec(header);
-  if (!roundMatch || !maxMatch) return null;
-  const body = trimmed.slice(openEnd + 1, -"</goal_round>".length).trim();
-  const objLine =
-    body
-      .split(/\r?\n/)
-      .find((line) => line.startsWith("Objective:"))
-      ?.slice("Objective:".length)
-      .trim() ?? "";
-  return {
-    round: roundMatch[1]!,
-    maxRounds: maxMatch[1]!,
-    objective: objLine.length > 160 ? `${objLine.slice(0, 157)}…` : objLine,
-  };
-}
 
 export interface AppChatTimelineProps {
   inline?: boolean;
@@ -198,6 +177,10 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
     onWithdrawSteer,
     actionCardsSlot,
   } = props;
+  useEffect(() => {
+    if (!inline) return;
+    return enterQuickTranscriptActive();
+  }, [inline]);
   const networkPolicyValue = useMemo(() => ({ noNetwork }), [noNetwork]);
   const [permTransition, setPermTransition] = useState<{
     currentId: string | null;
@@ -446,7 +429,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                         value={editingUserMsgText}
                         onChange={(e) => setEditingUserMsgText(e.target.value)}
                         onKeyDown={(e) => {
-                          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                          if (isImeComposing(e)) return;
                           if (e.key === "Enter" && !e.shiftKey) {
                             e.preventDefault();
                             void submitEditResend(m.id);
@@ -549,27 +532,51 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                       )}
                       {m.content &&
                         (() => {
-                          const goalRound = parseGoalRoundBanner(m.content);
-                          if (goalRound) {
+                          const protocolMsg = parseInternalProtocolMessage(m.content);
+                          if (protocolMsg) {
                             return (
-                              <div
-                                className="tl-notice"
-                                data-severity="info"
-                                data-goal-round={goalRound.round}
-                              >
-                                <Target size={14} aria-hidden="true" />
-                                <div className="tl-notice-body">
-                                  <div className="tl-notice-title">
-                                    {t("ac.goal.autoRoundTitle", {
-                                      round: goalRound.round,
-                                      max: goalRound.maxRounds,
-                                    })}
+                              <>
+                                {protocolMsg.subagents.map((sub, subIdx) => (
+                                  <div
+                                    key={sub.id || `sub-${subIdx}`}
+                                    className="tl-notice"
+                                    data-severity={sub.status === "failed" ? "warning" : "info"}
+                                    data-subagent-completed={sub.id || undefined}
+                                  >
+                                    <Bot size={14} aria-hidden="true" />
+                                    <div className="tl-notice-body">
+                                      <div className="tl-notice-title">
+                                        {sub.name}
+                                        {sub.role && sub.role !== sub.name ? ` · ${sub.role}` : ""}
+                                        {` (${sub.status})`}
+                                      </div>
+                                      {sub.summary && <div className="tl-notice-desc">{sub.summary}</div>}
+                                    </div>
                                   </div>
-                                  {goalRound.objective && (
-                                    <div className="tl-notice-desc">{goalRound.objective}</div>
-                                  )}
-                                </div>
-                              </div>
+                                ))}
+                                {protocolMsg.goalRound && (
+                                  <div
+                                    className="tl-notice"
+                                    data-severity="info"
+                                    data-goal-round={protocolMsg.goalRound.round}
+                                  >
+                                    <Target size={14} aria-hidden="true" />
+                                    <div className="tl-notice-body">
+                                      <div className="tl-notice-title">
+                                        {t("ac.goal.autoRoundTitle", {
+                                          round: protocolMsg.goalRound.round,
+                                          max: protocolMsg.goalRound.maxRounds,
+                                        })}
+                                      </div>
+                                      {protocolMsg.goalRound.objective && (
+                                        <div className="tl-notice-desc">
+                                          {protocolMsg.goalRound.objective}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
+                              </>
                             );
                           }
                           return (
@@ -625,54 +632,56 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                           )}
                         </div>
                       )}
-                      <div className="msg-actions-bar user-side">
-                        {m.blocks?.some((b) => b.id === USER_STEER_MESSAGE_BLOCK_ID) && (
-                          <Badge tone="accent" size="sm">
-                            {t("aw.steer.deliveredBadge")}
-                          </Badge>
-                        )}
-                        {m.content && (
-                          <button
-                            type="button"
-                            className="msg-icon-action"
-                            title={copiedUserMsgId === m.id ? t("ah.copied") : t("ah.copy")}
-                            aria-label={copiedUserMsgId === m.id ? t("ah.copied") : t("ah.copy")}
-                            onClick={() => {
-                              void navigator.clipboard?.writeText(m.content).then(() => {
-                                setCopiedUserMsgId(m.id);
-                                setTimeout(() => setCopiedUserMsgId(null), 1400);
-                              });
-                            }}
-                          >
-                            {copiedUserMsgId === m.id ? <Check size={14} /> : <Copy size={14} />}
-                          </button>
-                        )}
-                        {!isStreaming && onForkFromMessage && (
-                          <button
-                            type="button"
-                            className="msg-icon-action"
-                            title={t("ah.timeline.forkTitle")}
-                            aria-label={t("ah.timeline.forkAria")}
-                            onClick={() => onForkFromMessage(m.id)}
-                          >
-                            <GitFork size={14} />
-                          </button>
-                        )}
-                        {!isStreaming && (
-                          <button
-                            type="button"
-                            className="msg-icon-action"
-                            title={t("ah.editAndResend")}
-                            aria-label={t("ah.timeline.editResendAria")}
-                            onClick={() => {
-                              setEditingUserMsgId(m.id);
-                              setEditingUserMsgText(m.content);
-                            }}
-                          >
-                            <Pencil size={14} />
-                          </button>
-                        )}
-                      </div>
+                      {!parseInternalProtocolMessage(m.content || "") && (
+                        <div className="msg-actions-bar user-side">
+                          {m.blocks?.some((b) => b.id === USER_STEER_MESSAGE_BLOCK_ID) && (
+                            <Badge tone="accent" size="sm">
+                              {t("aw.steer.deliveredBadge")}
+                            </Badge>
+                          )}
+                          {m.content && (
+                            <button
+                              type="button"
+                              className="msg-icon-action"
+                              title={copiedUserMsgId === m.id ? t("ah.copied") : t("ah.copy")}
+                              aria-label={copiedUserMsgId === m.id ? t("ah.copied") : t("ah.copy")}
+                              onClick={() => {
+                                void navigator.clipboard?.writeText(m.content).then(() => {
+                                  setCopiedUserMsgId(m.id);
+                                  setTimeout(() => setCopiedUserMsgId(null), 1400);
+                                });
+                              }}
+                            >
+                              {copiedUserMsgId === m.id ? <Check size={14} /> : <Copy size={14} />}
+                            </button>
+                          )}
+                          {!isStreaming && onForkFromMessage && (
+                            <button
+                              type="button"
+                              className="msg-icon-action"
+                              title={t("ah.timeline.forkTitle")}
+                              aria-label={t("ah.timeline.forkAria")}
+                              onClick={() => onForkFromMessage(m.id)}
+                            >
+                              <GitFork size={14} />
+                            </button>
+                          )}
+                          {!isStreaming && (
+                            <button
+                              type="button"
+                              className="msg-icon-action"
+                              title={t("ah.editAndResend")}
+                              aria-label={t("ah.timeline.editResendAria")}
+                              onClick={() => {
+                                setEditingUserMsgId(m.id);
+                                setEditingUserMsgText(m.content);
+                              }}
+                            >
+                              <Pencil size={14} />
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </>
                   )}
                   {/* The optimistic row has no host verdict. Wait until the saved row or the first output. */}
@@ -811,8 +820,12 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                     ]
                   : activeLiveTurn.blocks;
                 return (
-                  <div className="msg-row">
+                  <div
+                    className="msg-row"
+                    key={`live:${activeSession?.id ?? "none"}:${activeLiveTurn.startedAt}`}
+                  >
                     <MessageTimeline
+                      key={`live-tl:${activeSession?.id ?? "none"}:${activeLiveTurn.startedAt}`}
                       blocks={liveBlocks}
                       surface={{}}
                       providerLabel={getProviderLabel(activeLiveTurn.providerId)}

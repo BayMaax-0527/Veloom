@@ -5,8 +5,8 @@ import {
   type WorkbenchGroupSnapshot,
   type WorkbenchSerializedTab,
 } from "@veloom/shared/WorkbenchWindowTypes.js";
-import * as electron from "electron";
 import type { BrowserWindow } from "electron";
+import * as electron from "electron";
 import { tWorkbench } from "./WorkbenchDragCoordinator.js";
 import {
   focusBrowserWindowSafe,
@@ -119,6 +119,32 @@ export async function promptCrossProjectDetachedClose(params: {
   }
 }
 
+export async function promptBrowserBridgeDetachedClose(params: {
+  win: BrowserWindow;
+  title: string;
+}): Promise<boolean> {
+  const dialogApi =
+    (electron as { dialog?: typeof electron.dialog }).dialog ??
+    (electron as { default?: { dialog?: typeof electron.dialog } }).default?.dialog;
+  if (!dialogApi || typeof dialogApi.showMessageBox !== "function" || params.win.isDestroyed?.()) {
+    return false;
+  }
+  focusBrowserWindowSafe(params.win);
+  try {
+    const { response } = await dialogApi.showMessageBox(params.win, {
+      type: "warning",
+      message: tWorkbench(WORKBENCH_WINDOW_I18N_KEYS.dirtyCloseTitle),
+      detail: `${params.title} 正在进行浏览器自动化操控，关闭窗口将中止当前操控。`,
+      buttons: [tRuntime("quit.backToEdit"), tWorkbench(WORKBENCH_WINDOW_I18N_KEYS.dirtyCloseDiscard)],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    return response === 1;
+  } catch {
+    return false;
+  }
+}
+
 export async function executeDetachedWindowUserClose(params: {
   windowId: DetachedWorkbenchWindowId;
   win: BrowserWindow;
@@ -126,8 +152,10 @@ export async function executeDetachedWindowUserClose(params: {
   isAborted: () => boolean;
   hostAdapter: Pick<WorkbenchWindowHostAdapter, "confirmDirtyClose">;
   forceDestroyWindow: () => void;
+  hasActiveBrowserBridge?: () => boolean;
 }): Promise<void> {
-  const { windowId, win, getRecord, isAborted, hostAdapter, forceDestroyWindow } = params;
+  const { windowId, win, getRecord, isAborted, hostAdapter, forceDestroyWindow, hasActiveBrowserBridge } =
+    params;
 
   const flushed = await flushDetachedWindowDrafts(win);
   const current = getRecord();
@@ -146,6 +174,13 @@ export async function executeDetachedWindowUserClose(params: {
           errorMessage: flushed.errorMessage,
         })
       : await promptDirtyDetachedClose({ win, title, errorMessage: flushed.errorMessage });
+    if (!proceed || isAborted() || !getRecord()) return;
+  }
+
+  if (hasActiveBrowserBridge?.()) {
+    const activeTab = current.group.tabs.find((tab) => tab.id === current.group.activeTabId);
+    const title = activeTab?.title || resolveWorkbenchWindowTitle(current.group.projectName);
+    const proceed = await promptBrowserBridgeDetachedClose({ win, title });
     if (!proceed || isAborted() || !getRecord()) return;
   }
 

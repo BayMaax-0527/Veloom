@@ -14,10 +14,9 @@ import { type HistoryScope, historyId, historyText, scopedHistory } from "./Conv
 import { type MainRuntime, sendEvent } from "./MainRuntime.js";
 
 function syncHandoffAttentionBadge(rt: MainRuntime): void {
-  const count = (rt.pendingPermissions?.size ?? 0) + (rt.pendingElicitations?.size ?? 0);
   void import("./MainRuntimeSystem.js")
     .then((sys) => {
-      sys.updatePendingAttentionBadge?.(count);
+      sys.syncAppAttentionBadge?.(rt);
     })
     .catch(() => {});
 }

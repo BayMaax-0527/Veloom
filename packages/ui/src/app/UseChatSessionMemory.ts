@@ -134,6 +134,7 @@ type FollowUp = QueuedFollowUpItem & {
   configuredModel?: string | null;
   route?: string;
   task?: TaskAccess;
+  privacyProtected?: boolean;
 };
 // A follow-up can only lose privileges while queued. A different conversation
 // (even on the same connection) cannot supply its live selection.
@@ -158,10 +159,23 @@ function queuedAccess(saved: TaskAccess, live?: TaskAccess): TaskAccess {
 
 function sendQueued(sessionId: string, item: FollowUp) {
   const chat = getVeloomClient().chat;
-  if (item.replay)
-    return chat.send(sessionId, item.text.trim(), item.attachments, item.expected, undefined, item.task, {
-      replay: item.replay,
-    });
+  const turnFlags =
+    item.replay || item.privacyProtected
+      ? {
+          ...(item.replay ? { replay: item.replay } : {}),
+          ...(item.privacyProtected ? { privacyProtected: true } : {}),
+        }
+      : undefined;
+  if (turnFlags)
+    return chat.send(
+      sessionId,
+      item.text.trim(),
+      item.attachments,
+      item.expected,
+      undefined,
+      item.task,
+      turnFlags
+    );
   if (item.task)
     return chat.send(sessionId, item.text.trim(), item.attachments, item.expected, undefined, item.task);
   return item.expected
@@ -408,7 +422,7 @@ export function useChatSessionMemory({
     : [];
 
   const enqueueFollowUp = useCallback(
-    (replay?: ReplaySelection) => {
+    (replay?: ReplaySelection, privacyProtected?: boolean) => {
       const text = input || matterSuggestion || "";
       const owner = current.current.activeSession;
       if (
@@ -440,6 +454,7 @@ export function useChatSessionMemory({
           access.instances?.[owner.providerId],
         ]),
         task: task?.providerId.startsWith("api:") && task.providerId === owner.providerId ? task : undefined,
+        ...(privacyProtected ? { privacyProtected: true } : {}),
         suggested: Boolean(matterSuggestion),
         attachments: attachments.map(matterAttachmentHandle),
       };

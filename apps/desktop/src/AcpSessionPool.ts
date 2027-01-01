@@ -132,15 +132,21 @@ export async function resetAfterSystemResume(rt: MainRuntime): Promise<void> {
     if (process.versions.electron) {
       try {
         const { session } = await import("electron");
+        const browserSession =
+          typeof session?.fromPartition === "function"
+            ? session.fromPartition("persist:veloom-browser")
+            : null;
         await Promise.all([
           session?.defaultSession?.closeAllConnections?.().catch(() => {}),
           session?.defaultSession?.clearHostResolverCache?.().catch(() => {}),
+          browserSession?.closeAllConnections?.().catch(() => {}),
+          browserSession?.clearHostResolverCache?.().catch(() => {}),
         ]);
       } catch {
         // ignore in non-Electron test environments
       }
     }
-    const evicted = await evictIdleAcpSessions(rt, { maxIdle: 2, ttlMs: 5 * 60 * 1000 });
+    const evicted = await evictIdleAcpSessions(rt, { maxIdle: 0, ttlMs: 0 });
     veloomLogger.info("lifecycle", "系统唤醒后已完成连接池与熔断器校准", {
       evictedAcpSessions: evicted.length,
     });

@@ -75,6 +75,7 @@ const WORKBENCH_SCOPED_STREAM_EVENTS = new Set<StreamEvent["type"]>([
   "draft_proposed",
   "draft_updated",
   "workbench_focus",
+  "browser_open_url",
   "browser_download_updated",
   "turn_completed",
   "turn_released",
@@ -228,6 +229,11 @@ export function sendEvent(rt: MainRuntime, event: StreamEvent): void {
       targetIds = resolveScopedWorkbenchTargetIds(rt, {
         sessionId: event.sessionId,
         filePath: event.path ?? event.projectRoot,
+      });
+    } else if (event.type === "browser_open_url") {
+      targetIds = resolveScopedWorkbenchTargetIds(rt, {
+        sessionId: event.sessionId,
+        projectId: event.projectId,
       });
     } else if (event.type === "browser_download_updated") {
       targetIds = resolveScopedWorkbenchTargetIds(rt, { filePath: event.savePath });

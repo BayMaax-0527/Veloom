@@ -4,8 +4,10 @@ import type { CliProbeResult, MarketplaceCatalogResponse, MarketplaceSourceConfi
 import { Loader2, Plus, Trash2, X } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
+import { confirmAction } from "./ConfirmDialog.js";
 import { readArgs } from "./PluginPresentation.js";
 import type { InstalledPluginEntry } from "./PluginsSidebar.js";
 import { parseKeyValueLines } from "./PluginsWorkbenchHelpers.js";
@@ -262,7 +264,13 @@ export function PluginsWorkbenchDialogs({
       >
         <Dialog.Portal>
           <Dialog.Overlay className="vl-dialog-overlay" />
-          <Dialog.Content onCloseAutoFocus={restoreDialogFocus} className="vl-dialog-content vl-mp-dialog">
+          <Dialog.Content
+            onCloseAutoFocus={restoreDialogFocus}
+            onEscapeKeyDown={(e) => {
+              if (isImeComposing(e)) e.preventDefault();
+            }}
+            className="vl-dialog-content vl-mp-dialog"
+          >
             <div className="vl-mp-dialog-head">
               <Dialog.Title>{t("pc.dialogs.sourcesTitle")}</Dialog.Title>
               <Dialog.Close asChild>
@@ -337,14 +345,25 @@ export function PluginsWorkbenchDialogs({
                           type="button"
                           className="vl-icon-button vl-icon-btn-xs"
                           title={t("pc.dialogs.deleteSource")}
+                          aria-label={t("pc.dialogs.deleteSourceAria", { name: src.name })}
                           disabled={busyKeys.has("sources") || addingSource}
-                          onClick={() =>
-                            void runAction("sources", async () => {
-                              const next = await getVeloomClient().extensions.removeMarketplaceSource(src.id);
-                              setSourcesList(next);
-                              await onRefreshCatalog(false);
-                            })
-                          }
+                          onClick={() => {
+                            void confirmAction({
+                              title: t("pc.dialogs.deleteSourceConfirmTitle", { name: src.name }),
+                              description: t("pc.dialogs.deleteSourceConfirmDesc"),
+                              confirmLabel: t("pc.common.delete"),
+                              tone: "danger",
+                            }).then((ok) => {
+                              if (!ok) return;
+                              void runAction("sources", async () => {
+                                const next = await getVeloomClient().extensions.removeMarketplaceSource(
+                                  src.id
+                                );
+                                setSourcesList(next);
+                                await onRefreshCatalog(false);
+                              });
+                            });
+                          }}
                         >
                           <Trash2 size={13} />
                         </button>
@@ -405,7 +424,13 @@ export function PluginsWorkbenchDialogs({
       >
         <Dialog.Portal>
           <Dialog.Overlay className="vl-dialog-overlay" />
-          <Dialog.Content onCloseAutoFocus={restoreDialogFocus} className="vl-dialog-content vl-mp-dialog">
+          <Dialog.Content
+            onCloseAutoFocus={restoreDialogFocus}
+            onEscapeKeyDown={(e) => {
+              if (isImeComposing(e)) e.preventDefault();
+            }}
+            className="vl-dialog-content vl-mp-dialog"
+          >
             <div className="vl-mp-dialog-head">
               <Dialog.Title>{t("pc.dialogs.mcpTitle")}</Dialog.Title>
               <Dialog.Close asChild>
@@ -544,7 +569,13 @@ export function PluginsWorkbenchDialogs({
       >
         <Dialog.Portal>
           <Dialog.Overlay className="vl-dialog-overlay" />
-          <Dialog.Content onCloseAutoFocus={restoreDialogFocus} className="vl-dialog-content vl-mp-dialog">
+          <Dialog.Content
+            onCloseAutoFocus={restoreDialogFocus}
+            onEscapeKeyDown={(e) => {
+              if (isImeComposing(e)) e.preventDefault();
+            }}
+            className="vl-dialog-content vl-mp-dialog"
+          >
             <div className="vl-mp-dialog-head">
               <Dialog.Title>{t("pc.dialogs.cliTitle")}</Dialog.Title>
               <Dialog.Close asChild>

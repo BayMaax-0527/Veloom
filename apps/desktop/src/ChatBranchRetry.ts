@@ -444,11 +444,23 @@ export async function executeModelSwitchRetry(
       return { ok: false, error: "对话已更新，请重新选择要重试的消息" };
     }
 
+    const sourceSess = rt.db.getSession(req.sessionId);
+    const sameProvider = sourceSess?.providerId === req.target.providerId;
     const normalizedTarget = {
       providerId: req.target.providerId,
       modelId: preview.targetModelId,
-      thoughtLevel: req.target.thoughtLevel ?? null,
-      modeId: req.target.modeId ?? null,
+      thoughtLevel:
+        req.target.thoughtLevel !== undefined
+          ? req.target.thoughtLevel
+          : sameProvider
+            ? (sourceSess?.thoughtLevel ?? null)
+            : null,
+      modeId:
+        req.target.modeId !== undefined
+          ? req.target.modeId
+          : sameProvider
+            ? (sourceSess?.modeId ?? null)
+            : null,
     };
 
     if (req.mode === "new_branch") {

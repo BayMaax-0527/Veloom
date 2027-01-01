@@ -1,5 +1,5 @@
-import type { ReplicationFile } from "./ReplicationFiles.js";
 import type { SessionGoalState, SessionGoalStatus } from "@veloom/shared/Types.js";
+import type { ReplicationFile } from "./ReplicationFiles.js";
 
 export const DEFAULT_GOAL_MAX_ROUNDS = 10;
 export const MAX_GOAL_ROUNDS_CAP = 50;
@@ -24,14 +24,17 @@ export type GoalSlashParseResult =
  */
 export function parseGoalSlashCommand(text: string): GoalSlashParseResult {
   const trimmed = text.trim();
-  if (trimmed === "/goal") return { matched: true, action: "status" };
+  if (/^\/goal$/i.test(trimmed)) return { matched: true, action: "status" };
   const match = /^\/goal\s+([\s\S]+)$/i.exec(trimmed);
   if (!match) return { matched: false };
   const arg = match[1]!.trim();
   const lower = arg.toLowerCase();
+  if (lower === "status") return { matched: true, action: "status" };
   if (lower === "pause") return { matched: true, action: "pause" };
   if (lower === "resume") return { matched: true, action: "resume" };
-  if (lower === "clear") return { matched: true, action: "clear" };
+  if (lower === "clear" || lower === "off" || lower === "stop") {
+    return { matched: true, action: "clear" };
+  }
   return { matched: true, action: "create", objective: arg };
 }
 

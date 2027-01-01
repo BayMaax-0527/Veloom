@@ -7,6 +7,7 @@ import { useT } from "../app/UseLocale.js";
 import { Button } from "../primitives/Button.js";
 import { Input } from "../primitives/Input.js";
 import { useOptionalVeloomClient } from "../services/VeloomClient.js";
+import { confirmAction } from "./ConfirmDialog.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import styles from "./LoomiMemoryPanel.module.css";
 
@@ -182,12 +183,20 @@ export function LoomiMemoryPanel({
   };
 
   const handleForget = (item: FlatMemoryItem) => {
-    const useStopPref = item.listKind === "preference" && item.fact.factKind === "preference";
-    void mutate(item.id, (veloom) =>
-      useStopPref
-        ? veloom.loom2.core.lite({ op: "stopPreference", factId: item.id })
-        : veloom.loom2.core.lite({ op: "withdrawFact", factId: item.id, domain: domainRef.current })
-    );
+    void confirmAction({
+      title: t("lt.mem.forgetConfirmTitle"),
+      description: item.text,
+      confirmLabel: t("lt.mem.forgetAction"),
+      tone: "danger",
+    }).then((ok) => {
+      if (!ok) return;
+      const useStopPref = item.listKind === "preference" && item.fact.factKind === "preference";
+      void mutate(item.id, (veloom) =>
+        useStopPref
+          ? veloom.loom2.core.lite({ op: "stopPreference", factId: item.id })
+          : veloom.loom2.core.lite({ op: "withdrawFact", factId: item.id, domain: domainRef.current })
+      );
+    });
   };
 
   const flatItems = useMemo<FlatMemoryItem[]>(() => {

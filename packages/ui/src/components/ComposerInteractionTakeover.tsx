@@ -8,6 +8,7 @@ import type {
 import { AlertTriangle, Check, ClipboardList, Eye, MessageSquarePlus, Play } from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { Badge, Button, Card, CardBody, CardHeader } from "../primitives/Index.js";
 import styles from "./ComposerInteractionTakeover.module.css";
@@ -64,32 +65,52 @@ export function PlanReviewComposerCard({
   const [trackedReviewId, setTrackedReviewId] = useState(review.id);
   const [reviseOpen, setReviseOpen] = useState(false);
   const [feedback, setFeedback] = useState("");
-  const [submitting, setSubmitting] = useState(false);
+  const [submittingAction, setSubmittingAction] = useState<"approve" | "revise" | "dismiss" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const submittingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const activeIdRef = useRef(review.id);
+  activeIdRef.current = review.id;
+  const submitting = submittingAction !== null;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   if (trackedReviewId !== review.id) {
+    submittingRef.current = false;
     setTrackedReviewId(review.id);
     setReviseOpen(false);
     setFeedback("");
     setError(null);
-    setSubmitting(false);
+    setSubmittingAction(null);
   }
 
   const summaryText = derivePlanSummary(review);
 
   const dispatchDecision = async (decision: PlanReviewDecisionInput) => {
-    if (submitting) return;
-    setSubmitting(true);
+    if (submittingRef.current) return;
+    const revId = review.id;
+    submittingRef.current = true;
+    setSubmittingAction(decision.action);
     setError(null);
     try {
       const res = await onResolve(decision);
+      if (!mountedRef.current || activeIdRef.current !== revId) return;
       if (res && !res.ok) {
         setError(res.error || t("error.actionFailed"));
       }
     } catch (err) {
+      if (!mountedRef.current || activeIdRef.current !== revId) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setSubmitting(false);
+      if (activeIdRef.current === revId) {
+        submittingRef.current = false;
+        if (mountedRef.current) setSubmittingAction(null);
+      }
     }
   };
 
@@ -107,7 +128,7 @@ export function PlanReviewComposerCard({
   };
 
   const handleFeedbackKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (isImeComposing(e)) return;
     if (e.key === "Escape") {
       e.preventDefault();
       setReviseOpen(false);
@@ -179,13 +200,20 @@ export function PlanReviewComposerCard({
               variant="ghost"
               size="sm"
               disabled={submitting}
+              loading={submittingAction === "dismiss"}
               onClick={() => void dispatchDecision({ reviewId: review.id, action: "dismiss" })}
             >
               {t("aw.plan.dismissBtn")}
             </Button>
 
             {reviseOpen ? (
-              <Button variant="secondary" size="sm" disabled={submitting} onClick={handleSubmitRevise}>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={submitting}
+                loading={submittingAction === "revise"}
+                onClick={handleSubmitRevise}
+              >
                 <MessageSquarePlus size={13} aria-hidden="true" />
                 <span>{t("aw.plan.submitReviseBtn")}</span>
               </Button>
@@ -208,7 +236,7 @@ export function PlanReviewComposerCard({
               variant="primary"
               size="sm"
               disabled={submitting}
-              loading={submitting}
+              loading={submittingAction === "approve"}
               onClick={() => void dispatchDecision({ reviewId: review.id, action: "approve" })}
             >
               <Check size={13} aria-hidden="true" />
@@ -238,12 +266,14 @@ export function RecoveryBannerCard({
   const [trackedSessionId, setTrackedSessionId] = useState<string | null>(record?.sessionId ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const busyRef = useRef(false);
   const mountedRef = useRef(true);
   const currentSessionId = record?.sessionId ?? null;
   const sessionIdRef = useRef<string | null>(currentSessionId);
   sessionIdRef.current = currentSessionId;
 
   if (trackedSessionId !== currentSessionId) {
+    busyRef.current = false;
     setTrackedSessionId(currentSessionId);
     setBusy(false);
     setError(null);
@@ -286,7 +316,9 @@ export function RecoveryBannerCard({
               size="sm"
               disabled={busy}
               onClick={() => {
+                if (busyRef.current) return;
                 const sid = record.sessionId;
+                busyRef.current = true;
                 setBusy(true);
                 setError(null);
                 void Promise.resolve(onDismiss(sid))
@@ -301,7 +333,10 @@ export function RecoveryBannerCard({
                     }
                   })
                   .finally(() => {
-                    if (mountedRef.current && sessionIdRef.current === sid) setBusy(false);
+                    if (sessionIdRef.current === sid) {
+                      busyRef.current = false;
+                      if (mountedRef.current) setBusy(false);
+                    }
                   });
               }}
             >
@@ -311,8 +346,11 @@ export function RecoveryBannerCard({
               variant={secondaryCta ? "secondary" : "primary"}
               size="sm"
               loading={busy}
+              disabled={busy}
               onClick={() => {
+                if (busyRef.current) return;
                 const sid = record.sessionId;
+                busyRef.current = true;
                 setBusy(true);
                 setError(null);
                 void Promise.resolve(onResume(sid))
@@ -327,7 +365,10 @@ export function RecoveryBannerCard({
                     }
                   })
                   .finally(() => {
-                    if (mountedRef.current && sessionIdRef.current === sid) setBusy(false);
+                    if (sessionIdRef.current === sid) {
+                      busyRef.current = false;
+                      if (mountedRef.current) setBusy(false);
+                    }
                   });
               }}
             >

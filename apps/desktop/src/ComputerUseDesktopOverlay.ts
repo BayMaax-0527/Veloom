@@ -154,6 +154,9 @@ export class ComputerUseDesktopOverlay {
     ) {
       return;
     }
+    // On Linux, Electron cannot reliably exclude overlay windows from screen captures
+    // (setContentProtection is unsupported), so skip rendering the desktop highlight overlay.
+    if (process.platform === "linux") return;
     if (this.hideTimer) {
       clearTimeout(this.hideTimer);
       this.hideTimer = null;

@@ -120,7 +120,7 @@ test("ACP catalog deduplicates flagship vendors and enriches curated binary inst
   const dynamicIds = dynamicRecipes.map((r) => r.id);
   assert.deepEqual(dynamicIds, ["cline", "goose", "mistral-vibe"]);
   assert.equal(dynamicIds.includes("gemini"), false);
-  assert.equal(dynamicRecipes[0].installOptions[0].packageName, "cline");
+  assert.equal(dynamicRecipes[0].installOptions[0].packageName, "cline@2.3.0");
   assert.equal(dynamicRecipes[0].launchArgs[0], "--acp");
   assert.equal(dynamicRecipes[1].installOptions[0].kind, "binary_archive");
   assert.equal(dynamicRecipes[2].installOptions[0].kind, "uvx");

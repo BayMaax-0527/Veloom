@@ -54,9 +54,10 @@ export interface AgentCollabController {
   clearGoal: (sessionId: string) => Promise<{ ok: boolean; cleared: boolean }>;
 }
 
-export function useAgentCollab(activeSessionId: string | null): AgentCollabController {
+export function useAgentCollab(activeSessionId: string | null, restoreGeneration = 0): AgentCollabController {
   const client = useOptionalVeloomClient();
   const agent = client?.agent;
+  const [restoreTick, setRestoreTick] = useState(0);
 
   const [subagents, setSubagents] = useState<SubagentSummary[]>([]);
   const [teamBoard, setTeamBoard] = useState<AgentTeamBoardState>(() => emptyTeamBoard(activeSessionId));
@@ -115,16 +116,28 @@ export function useAgentCollab(activeSessionId: string | null): AgentCollabContr
           })
         : undefined;
 
+    const unsubRestore =
+      typeof client?.chat?.onEvent === "function"
+        ? client.chat.onEvent((ev) => {
+            if (cancelled || !mountedRef.current) return;
+            if (ev.type === "app_state_restored") {
+              setRestoreTick((tick) => tick + 1);
+            }
+          })
+        : undefined;
+
     return () => {
       cancelled = true;
       unsubSubagents?.();
       unsubTeamBoard?.();
       unsubGoal?.();
+      unsubRestore?.();
     };
-  }, [agent]);
+  }, [agent, client]);
 
   // Fetch per-session subagents, team board, and goal with stale-session sequence guards
   useEffect(() => {
+    if (restoreTick < 0) return;
     const subSeq = ++subagentsSeqRef.current;
     const teamSeq = ++teamBoardSeqRef.current;
     const goalSeq = ++goalSeqRef.current;
@@ -213,7 +226,7 @@ export function useAgentCollab(activeSessionId: string | null): AgentCollabContr
           }
         });
     }
-  }, [activeSessionId, agent]);
+  }, [activeSessionId, agent, restoreTick]);
 
   const refreshSubagents = useCallback(async () => {
     const sid = activeSessionIdRef.current;

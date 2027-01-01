@@ -253,5 +253,9 @@ export const ZH_SCHEDULES = {
   "sk.removeItem": "移除 {item}",
   "sk.discardInvalidTitle": "放弃无法保存的修改？",
   "sk.discardInvalidDesc": "当前草稿未通过校验（{reason}），无法自动保存。直接关闭将丢失本次修改。",
+  "sk.discardNewTitle": "放弃尚未创建的定时任务？",
+  "sk.discardNewDesc": "关闭或切换后，当前新任务草稿不会被保存。",
+  "sk.noReadyProviderHint": "当前暂无可用执行引擎，请先前往设置配置并启用引擎后再创建任务。",
+  "sk.configureEngineBtn": "去配置引擎",
   "sk.discardChanges": "放弃修改",
 } as const;

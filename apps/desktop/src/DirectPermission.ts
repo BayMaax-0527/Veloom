@@ -22,10 +22,9 @@ function getSuggestionTracker(rt: MainRuntime): ApprovalSuggestionTracker {
 }
 
 function syncAttentionBadge(rt: MainRuntime): void {
-  const count = (rt.pendingPermissions?.size ?? 0) + (rt.pendingElicitations?.size ?? 0);
   void import("./MainRuntimeSystem.js")
     .then((sys) => {
-      sys.updatePendingAttentionBadge?.(count);
+      sys.syncAppAttentionBadge?.(rt);
     })
     .catch(() => {});
 }

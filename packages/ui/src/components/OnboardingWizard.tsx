@@ -81,7 +81,9 @@ export function OnboardingWizard({
   );
 
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [error, setError] = useState("");
+  const [overviewFailed, setOverviewFailed] = useState(false);
   const generation = useRef(0);
   const wasOpenRef = useRef(false);
   const workspaceTouchedForProjectRef = useRef<string | null>(null);
@@ -149,6 +151,8 @@ export function OnboardingWizard({
     setDigestTime("09:00");
     setIncludeWorkspaceInLoom(false);
     setError("");
+    setOverviewFailed(false);
+    savingRef.current = false;
     setSaving(false);
     void veloom.loom2.core
       .overview()
@@ -157,6 +161,7 @@ export function OnboardingWizard({
         const s = options.selection;
         const pid = activeProjectIdRef.current;
         const touched = touchedFieldsRef.current;
+        setOverviewFailed(false);
         setLoaded(options);
         if (!touched.ownerName) setOwnerName(s.name ?? "");
         if (!touched.enableLoom) setEnableLoom(Boolean(options.enabled));
@@ -174,9 +179,48 @@ export function OnboardingWizard({
         }
       })
       .catch((err) => {
-        if (current === generation.current) setError(formatIpcError(err));
+        if (current === generation.current) {
+          setOverviewFailed(true);
+          setError(formatIpcError(err));
+        }
       });
   }, [open, initialStep, veloom]);
+
+  function retryLoadOverview() {
+    const current = ++generation.current;
+    setError("");
+    setOverviewFailed(false);
+    void veloom.loom2.core
+      .overview()
+      .then(({ options }) => {
+        if (current !== generation.current) return;
+        const s = options.selection;
+        const pid = activeProjectIdRef.current;
+        const touched = touchedFieldsRef.current;
+        setOverviewFailed(false);
+        setLoaded(options);
+        if (!touched.ownerName) setOwnerName(s.name ?? "");
+        if (!touched.enableLoom) setEnableLoom(Boolean(options.enabled));
+        if (!touched.reminderMode && !touched.digestTime) {
+          if (s.automation?.digestTime) {
+            setReminderMode("digest");
+            setDigestTime(s.automation.digestTime);
+          } else if (options.enabled) {
+            setReminderMode("instant");
+          }
+        }
+        if (workspaceTouchedForProjectRef.current !== pid) {
+          setIncludeWorkspaceInLoom(Boolean(options.enabled) && Boolean(pid) && s.projectIds.includes(pid!));
+          setWorkspaceDomain(pid && s.personalProjectIds?.includes(pid) ? "personal" : "work");
+        }
+      })
+      .catch((err) => {
+        if (current === generation.current) {
+          setOverviewFailed(true);
+          setError(formatIpcError(err));
+        }
+      });
+  }
 
   useEffect(() => {
     if (!open || !loaded) return;
@@ -196,6 +240,8 @@ export function OnboardingWizard({
   }
 
   async function handleFinish(opts?: { skip?: boolean; openLoomiAfter?: boolean }) {
+    if (savingRef.current) return;
+    savingRef.current = true;
     const skip = Boolean(opts?.skip);
     const openLoomiAfter = Boolean(opts?.openLoomiAfter);
     const current = generation.current;
@@ -292,6 +338,7 @@ export function OnboardingWizard({
     } catch (err) {
       if (current === generation.current) setError(formatIpcError(err));
     } finally {
+      savingRef.current = false;
       if (current === generation.current) setSaving(false);
     }
   }
@@ -490,7 +537,17 @@ export function OnboardingWizard({
 
           {error && (
             <div role="alert" className="error-banner">
-              {error}
+              <span>{error}</span>
+              {overviewFailed && (
+                <button
+                  type="button"
+                  className="vl-modal-pill-btn"
+                  disabled={saving}
+                  onClick={retryLoadOverview}
+                >
+                  {t("pc.common.retry")}
+                </button>
+              )}
             </div>
           )}
 
@@ -530,6 +587,7 @@ export function OnboardingWizard({
                 <button
                   type="button"
                   className="vl-modal-pill-btn is-primary vl-onboarding-nav-btn"
+                  disabled={saving}
                   onClick={() => setStep(3)}
                 >
                   <span>

@@ -7,6 +7,7 @@ import type {
 } from "@veloom/shared/Types.js";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { isImeComposing } from "../app/ImeGuard.js";
 import {
   attachmentDedupKey,
   buildMentionOptions,
@@ -210,11 +211,15 @@ export function useComposerAutocomplete({
     });
   }
 
+  const bypassedConflictTriggerRef = useRef<string | null>(null);
+
   function handleSelectSlash(opt: SlashOption) {
     if (opt.category === "template" && opt.template) {
+      bypassedConflictTriggerRef.current = null;
       applyExpandedTemplate(opt.template, value.slice(caretPos));
       return;
     }
+    bypassedConflictTriggerRef.current = opt.name.toLowerCase();
     const after = value.slice(opt.replayEnd ?? caretPos).trimStart();
     const nextText = after ? `/${opt.name} ${after}` : `/${opt.name} `;
     const nextCaret = `/${opt.name} `.length;
@@ -255,7 +260,7 @@ export function useComposerAutocomplete({
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (isImeComposing(e)) return;
 
     if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z") {
       const snap = templateUndoRef.current;
@@ -315,48 +320,61 @@ export function useComposerAutocomplete({
     }
 
     if (e.key === "Enter") {
-      const direct = resolveDirectTemplateEnter(value, promptTemplates, slashConflictKeys);
-      if (direct.kind === "expand" && !e.shiftKey && !e.altKey) {
-        e.preventDefault();
-        applyExpandedTemplate(direct.template, direct.trailing);
-        return;
-      }
-      if (direct.kind === "conflict" && !e.shiftKey && !e.altKey) {
-        e.preventDefault();
-        setPopoverDismissed(false);
-        setCaretPos(direct.tokenEnd);
-        requestAnimationFrame(() => {
-          textareaRef.current?.focus();
-          textareaRef.current?.setSelectionRange(direct.tokenEnd, direct.tokenEnd);
-        });
-        return;
-      }
-      if (isStreaming) {
-        const isModEnter = (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey;
-        const isShiftEnter = e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey;
-        const isPlainEnter = !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
-        if (busySubmitMode === "queue") {
-          if (isShiftEnter) {
+      const isModEnter = (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey;
+      const isShiftEnter = e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey;
+      const isAltEnter = e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey;
+      const isPlainEnter = !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+      const matchesSubmitModifier = enterKeyMode === "cmd_enter" ? isModEnter : isPlainEnter;
+      if (matchesSubmitModifier) {
+        const direct = resolveDirectTemplateEnter(value, promptTemplates, slashConflictKeys);
+        if (direct.kind === "expand") {
+          e.preventDefault();
+          applyExpandedTemplate(direct.template, direct.trailing);
+          return;
+        }
+        if (direct.kind === "conflict") {
+          const leading = /^\/([a-z0-9_-]+)/i.exec(value.trimStart());
+          const trigger = leading?.[1]?.toLowerCase() ?? null;
+          const bypassed = Boolean(trigger && bypassedConflictTriggerRef.current === trigger);
+          const hasTrailingArgs = value.slice(direct.tokenEnd).trim().length > 0;
+          if (!bypassed && !hasTrailingArgs) {
             e.preventDefault();
-            if (canQueue) onQueueSend?.("steer");
+            setPopoverDismissed(false);
+            setCaretPos(direct.tokenEnd);
+            requestAnimationFrame(() => {
+              textareaRef.current?.focus();
+              textareaRef.current?.setSelectionRange(direct.tokenEnd, direct.tokenEnd);
+            });
             return;
           }
-          const shouldQueue = enterKeyMode === "cmd_enter" ? isModEnter : isPlainEnter;
-          if (shouldQueue) {
+        }
+      }
+      if (isStreaming) {
+        if (busySubmitMode === "queue") {
+          // Keep Shift+Enter as newline in queue mode; bind immediate steer to Mod/Alt+Enter.
+          if ((enterKeyMode === "enter" && isModEnter) || isAltEnter) {
+            if (canQueue) {
+              e.preventDefault();
+              onQueueSend?.("steer");
+            }
+            return;
+          }
+          if (isShiftEnter && enterKeyMode === "cmd_enter") {
+            return;
+          }
+          if (matchesSubmitModifier) {
             e.preventDefault();
             if (canQueue) onQueueSend?.("queue");
           }
           return;
         }
-        const shouldSteer = enterKeyMode === "cmd_enter" ? isModEnter : isPlainEnter;
-        if (shouldSteer) {
+        if (matchesSubmitModifier) {
           e.preventDefault();
           if (canQueue) onQueueSend?.("steer");
         }
         return;
       }
-      const shouldSend = enterKeyMode === "cmd_enter" ? e.metaKey || e.ctrlKey : !e.shiftKey && !e.altKey;
-      if (shouldSend) {
+      if (matchesSubmitModifier) {
         e.preventDefault();
         if (canSend) {
           onSend();

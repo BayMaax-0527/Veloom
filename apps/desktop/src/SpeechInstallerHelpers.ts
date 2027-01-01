@@ -1,14 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, readdir, rename, stat } from "node:fs/promises";
+import { lstat, mkdir, readdir, stat } from "node:fs/promises";
 import { isIP } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import { renameWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
 import { isPrivateOrReservedIp } from "./PublicWebDns.js";
 import {
   assertSafeArchiveDownloadUrl,
   atomicReplaceFile,
   safeExtractTarGzArchive,
 } from "./SafeArchiveExtract.js";
+
 export { atomicReplaceFile };
 
 export const MAX_SPEECH_REDIRECT_HOPS = 5;
@@ -154,13 +156,13 @@ export async function atomicSwapDirectoryPair(
       let backupDir: string | null = null;
       if (existing) {
         backupDir = join(parentDir, `.veloom-swap-bak-${randomUUID().slice(0, 8)}`);
-        await rename(resolvedDest, backupDir);
+        await renameWithWinRetry(resolvedDest, backupDir);
       }
       try {
-        await rename(pair.stageDir, resolvedDest);
+        await renameWithWinRetry(pair.stageDir, resolvedDest);
       } catch (err) {
         if (backupDir) {
-          await rename(backupDir, resolvedDest).catch(() => {});
+          await renameWithWinRetry(backupDir, resolvedDest).catch(() => {});
         }
         throw err;
       }
@@ -169,9 +171,9 @@ export async function atomicSwapDirectoryPair(
   } catch (err) {
     for (let i = swapped.length - 1; i >= 0; i -= 1) {
       const item = swapped[i]!;
-      await rename(item.destDir, item.stageDir).catch(() => {});
+      await renameWithWinRetry(item.destDir, item.stageDir).catch(() => {});
       if (item.backupDir) {
-        await rename(item.backupDir, item.destDir).catch(() => {});
+        await renameWithWinRetry(item.backupDir, item.destDir).catch(() => {});
       }
     }
     throw err;

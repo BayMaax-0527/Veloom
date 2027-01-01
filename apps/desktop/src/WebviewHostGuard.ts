@@ -294,7 +294,8 @@ export function attachHardenedWebviewHost(
 
   const { guestPopupGuard, activeBrowserGuests } = getRuntimeWebviewState(rt);
   const openBrowserUrl =
-    options?.onOpenBrowserUrl ?? ((url: string) => sendEvent(rt, { type: "browser_open_url", url }));
+    options?.onOpenBrowserUrl ??
+    ((url: string) => sendEvent(rt, { type: "browser_open_url", url, source: "webview" }));
 
   hostContents.on("will-attach-webview", (event, webPreferences, params) => {
     const src = typeof params.src === "string" ? params.src : "about:blank";

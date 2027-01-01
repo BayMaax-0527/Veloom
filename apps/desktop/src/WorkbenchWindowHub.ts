@@ -44,11 +44,6 @@ import type { BrowserWindow, IpcMainInvokeEvent } from "electron";
 import type { MainRuntime } from "./MainRuntime.js";
 import { releaseWindowFileWatchers } from "./MainRuntimeWorkspace.js";
 import { isWindowMainFrame } from "./SecureIpc.js";
-import {
-  reconcileHubGroupsPathChanges,
-  removeDeletedPathFromHubGroups,
-  type WorkbenchPathChange,
-} from "./WorkbenchPathSync.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { veloomLogger } from "./VeloomLogger.js";
 import { canFlushDetachedWindowRenderer, executeDetachedWindowUserClose } from "./WorkbenchCloseGuard.js";
@@ -71,6 +66,11 @@ import {
   tWorkbench,
   WorkbenchDragCoordinator,
 } from "./WorkbenchDragCoordinator.js";
+import {
+  reconcileHubGroupsPathChanges,
+  removeDeletedPathFromHubGroups,
+  type WorkbenchPathChange,
+} from "./WorkbenchPathSync.js";
 import {
   buildHubDropZoneCandidates,
   executeHubMergeTabs,
@@ -486,6 +486,23 @@ export class WorkbenchWindowHub {
         isAborted: () => this.disposed || this.rt.isQuitting,
         hostAdapter: this.hostAdapter,
         forceDestroyWindow: closeWindow,
+        hasActiveBrowserBridge: () => {
+          const st = this.rt.browserBridge?.getState?.();
+          if (!st || st.phase === "idle") return false;
+          const rec = this.detached.get(windowId);
+          if (!rec) return false;
+          if (
+            st.sessionId &&
+            (rec.group.activeSessionId === st.sessionId || rec.group.originSessionId === st.sessionId)
+          ) {
+            return true;
+          }
+          if (st.sessionId && rec.group.projectId && rec.group.tabs.some((tab) => tab.kind === "browser")) {
+            const bridgeProj = this.rt.db?.getSession?.(st.sessionId)?.projectId;
+            return Boolean(bridgeProj && bridgeProj === rec.group.projectId);
+          }
+          return false;
+        },
       });
     } finally {
       this.closingDetachedWindows.delete(windowId);

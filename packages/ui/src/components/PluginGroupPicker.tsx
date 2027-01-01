@@ -7,6 +7,7 @@ import {
   type PluginSettingOptionProbeResult,
   type SelectedPluginOptionEntry,
 } from "@veloom/shared/PluginMarketplaceTypes";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { Loader2, Plus, RefreshCw, Search, Users, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
@@ -280,13 +281,7 @@ export function PluginGroupPicker({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (
-                e.key === "Enter" &&
-                !e.nativeEvent.isComposing &&
-                field.optionProbe &&
-                !disabled &&
-                !loading
-              ) {
+              if (e.key === "Enter" && !isImeComposing(e) && field.optionProbe && !disabled && !loading) {
                 e.preventDefault();
                 void fetchOptions({ append: false, query: searchQuery });
               }
@@ -370,7 +365,7 @@ export function PluginGroupPicker({
               disabled={disabled || atLimit}
               onChange={(e) => setManualId(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                if (e.key === "Enter" && !isImeComposing(e)) {
                   e.preventDefault();
                   handleAddManual();
                 }

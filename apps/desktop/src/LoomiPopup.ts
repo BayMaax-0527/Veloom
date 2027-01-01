@@ -479,14 +479,17 @@ function createPopup(rt: MainRuntime) {
 }
 
 function showAndFocusPopup(win: BrowserWindow): void {
-  const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-  const { x, y, width, height } = workArea;
-  const bounds = win.getBounds();
-  win.setPosition(
-    Math.round(x + Math.max(0, width - bounds.width) / 2),
-    Math.round(y + Math.max(36, Math.min(180, height * 0.18))),
-    false
-  );
+  const isWayland = process.platform === "linux" && process.env.XDG_SESSION_TYPE === "wayland";
+  if (!isWayland) {
+    const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    const { x, y, width, height } = workArea;
+    const bounds = win.getBounds();
+    win.setPosition(
+      Math.round(x + Math.max(0, width - bounds.width) / 2),
+      Math.round(y + Math.max(36, Math.min(180, height * 0.18))),
+      false
+    );
+  }
   if (headlessSmoke()) return;
   win.show();
   win.focus();

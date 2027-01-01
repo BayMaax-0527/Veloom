@@ -9,6 +9,7 @@ import { ArrowUp, Bot, ChevronRight, Square } from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import { useWorkbenchComposerContext } from "../app/AppTypes.js";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { Badge, type BadgeTone, Button } from "../primitives/Index.js";
 import { MarkdownView } from "./MarkdownView.js";
@@ -266,7 +267,7 @@ export function SubagentTab({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (isImeComposing(e)) return;
     if (e.key === "Enter") {
       const shouldSend =
         effectiveEnterKeyMode === "cmd_enter" ? e.metaKey || e.ctrlKey : !e.shiftKey && !e.altKey;

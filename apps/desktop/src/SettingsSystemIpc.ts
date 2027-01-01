@@ -11,7 +11,7 @@ import type {
   StorageBreakdownResult,
   UsageStatsSummary,
 } from "@veloom/shared/Types.js";
-import { readEnvPath } from "@veloom/shared/WinFsHelpers.js";
+import { mergeProcessEnv, readEnvPath } from "@veloom/shared/WinFsHelpers.js";
 import { app, dialog, shell } from "electron";
 import { z } from "zod";
 import { AppAutoUpdater } from "./AppAutoUpdater.js";
@@ -213,11 +213,10 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
     for (const key of Object.keys(customVars)) {
       if (key.toLowerCase() === "path") delete customVars[key];
     }
-    const spawnEnv: Record<string, string | undefined> = {
-      ...process.env,
-      ...customVars,
-      ...buildCliSpawnEnv(null, extraDirs, customPath),
-    };
+    const spawnEnv: Record<string, string | undefined> = mergeProcessEnv(
+      mergeProcessEnv(process.env, customVars),
+      buildCliSpawnEnv(null, extraDirs, customPath)
+    );
     const tools = await Promise.all(RUNTIME_PROBES.map((spec) => probeSingleTool(spec, spawnEnv)));
     const proxySummary = getActiveLocale() === "en-US" ? "System network proxy" : "跟随系统网络";
     return {
@@ -374,6 +373,7 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
     feedUrl: process.env.VELOOM_UPDATE_FEED_URL ?? null,
     fetchImpl: electronFetch,
   });
+  rt.abortAutoUpdater = () => autoUpdater.abort();
   handle("veloom:updater:getStatus", () => autoUpdater.getStatus(), {
     argsSchema: z.tuple([]),
   });

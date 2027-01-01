@@ -45,7 +45,7 @@ export interface BrowserBridgeActionContext {
   getGuest: (tabId: number) => ManagedGuestRecord | undefined;
   bindSessionTab: (sessionId: string, tabId: number) => void;
   resolveActiveGuest: (sessionId: string) => ManagedGuestRecord | null;
-  openBrowserTab: (url: string) => void;
+  openBrowserTab: (url: string, meta?: { sessionId?: string; projectRoot?: string }) => void;
   pendingOpens: PendingOpenRequest[];
   settleWakeups: Set<() => void>;
 }
@@ -89,7 +89,7 @@ export async function runBrowserNavigate(
         pendingOpens: ctx.pendingOpens,
         sessionId,
         url: safeUrl,
-        openBrowserTab: (url) => ctx.openBrowserTab(url),
+        openBrowserTab: (url) => ctx.openBrowserTab(url, { sessionId, projectRoot: resolve(projectRoot) }),
         signal: opts?.signal,
       });
       const found = ctx.getGuest(openedId);

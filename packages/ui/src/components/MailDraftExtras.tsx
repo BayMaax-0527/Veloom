@@ -6,6 +6,7 @@ import {
 } from "@veloom/shared/LoomDelivery";
 import { Paperclip, Plus, Users, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { Button } from "../primitives/Button.js";
 import { Input } from "../primitives/Input.js";
@@ -117,7 +118,7 @@ export function MailCcEditor({
             if (input.trim()) commitRaw(input);
           }}
           onKeyDown={(e) => {
-            if ((e.key === "Enter" || e.key === ",") && !e.nativeEvent.isComposing) {
+            if ((e.key === "Enter" || e.key === ",") && !isImeComposing(e)) {
               e.preventDefault();
               commitRaw(input);
             }

@@ -24,7 +24,7 @@ export function SettingsNotificationsSection({
         <h2>{t("settings.section.notifications")}</h2>
       </header>
 
-      <section className="vl-settings-section">
+      <section className="vl-settings-section" data-setting-id="notifications-events">
         <header>
           <h3>{t("settings.notifications.eventsGroup")}</h3>
         </header>

@@ -714,7 +714,13 @@ export type StreamEvent =
       projectRoot: string;
       path: string;
     }
-  | { type: "browser_open_url"; url: string }
+  | {
+      type: "browser_open_url";
+      url: string;
+      sessionId?: string;
+      projectId?: string;
+      source?: "bridge" | "webview";
+    }
   | {
       type: "personal_skill_review_request";
       requestId: string;

@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { ProviderBrandIcon } from "./ProviderBrandIcon.js";
@@ -339,6 +340,10 @@ export function SettingsCliAddDialog({
           className="vl-cli-dialog-panel"
           aria-describedby={undefined}
           onEscapeKeyDown={(e) => {
+            if (isImeComposing(e)) {
+              e.preventDefault();
+              return;
+            }
             const target = e.target as HTMLElement | null;
             const activeEl = document.activeElement as HTMLElement | null;
             if (target?.closest?.(".xterm") || activeEl?.closest?.(".xterm")) {

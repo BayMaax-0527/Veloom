@@ -13,6 +13,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
+import { confirmAction } from "./ConfirmDialog.js";
 import styles from "./SettingsWebSearchSection.module.css";
 
 interface ProviderSpec {
@@ -188,7 +189,11 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
   if (!config) {
     if (!loadingConfig && !loadError) return null;
     return (
-      <section className="vl-settings-section" aria-label={t("sc.ws.title")}>
+      <section
+        className="vl-settings-section"
+        data-setting-id="data-web-search"
+        aria-label={t("sc.ws.title")}
+      >
         <header>
           <h3>{t("sc.ws.title")}</h3>
         </header>
@@ -219,7 +224,7 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
   }
 
   return (
-    <section className="vl-settings-section" aria-label={t("sc.ws.title")}>
+    <section className="vl-settings-section" data-setting-id="data-web-search" aria-label={t("sc.ws.title")}>
       <header>
         <h3>{t("sc.ws.title")}</h3>
       </header>
@@ -372,12 +377,20 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
                           className="vl-modal-pill-btn is-icon"
                           aria-label={t("sc.ws.clearKeyAria", { label })}
                           title={t("sc.ws.clearKeyTitle")}
-                          onClick={() =>
-                            void applyPatch(
-                              { providers: { [id]: { clearApiKey: true } } },
-                              t("sc.ws.keyClearedNotice", { label })
-                            )
-                          }
+                          onClick={() => {
+                            void confirmAction({
+                              title: t("sc.ws.clearKeyConfirmTitle", { label }),
+                              description: t("sc.ws.clearKeyConfirmDesc"),
+                              confirmLabel: t("sc.ws.clearKeyTitle"),
+                              tone: "danger",
+                            }).then((ok) => {
+                              if (!ok) return;
+                              void applyPatch(
+                                { providers: { [id]: { clearApiKey: true } } },
+                                t("sc.ws.keyClearedNotice", { label })
+                              );
+                            });
+                          }}
                         >
                           <Trash2 size={13} />
                         </button>

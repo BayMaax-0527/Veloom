@@ -223,10 +223,13 @@ export function formatTurnInboxItemsForStandaloneTurn(items: readonly TurnInboxI
     .join("\n\n");
 }
 
+import type { TaskAccess } from "@veloom/shared/TaskAccess.js";
+import { getInboxItemAccess, resolveQueuedTurnAccess } from "./SessionAccessSnapshot.js";
+
 export type QueuedFollowupRunner = (
   text: string,
   attachments?: PromptAttachment[],
-  options?: { isSteer?: boolean; replay?: TurnInboxItem["replay"] }
+  options?: { isSteer?: boolean; replay?: TurnInboxItem["replay"]; access?: TaskAccess }
 ) => Promise<{ ok: boolean; error?: string }>;
 
 /**
@@ -270,11 +273,26 @@ export function scheduleQueuedFollowupTurn(
           inbox.returnClaims(stepItems, "nextStep");
           return;
         }
+        let combinedAccess: TaskAccess | undefined;
+        for (const stepItem of stepItems) {
+          combinedAccess = resolveQueuedTurnAccess(
+            rt,
+            sessionId,
+            getInboxItemAccess(stepItem) ?? combinedAccess
+          );
+        }
+        if (!combinedAccess) {
+          combinedAccess = resolveQueuedTurnAccess(rt, sessionId);
+        }
         const runPromise = runFollowup(
           combinedText,
           combinedAttachments.length > 0 ? combinedAttachments : undefined,
-          isSteer
-            ? { isSteer: true, ...(stepItems[0]?.replay ? { replay: stepItems[0].replay } : {}) }
+          isSteer || combinedAccess
+            ? {
+                ...(isSteer ? { isSteer: true } : {}),
+                ...(isSteer && stepItems[0]?.replay ? { replay: stepItems[0].replay } : {}),
+                ...(combinedAccess ? { access: combinedAccess } : {}),
+              }
             : undefined
         );
         const reserved = rt.activeTurns.has(sessionId);
@@ -349,9 +367,14 @@ export function scheduleQueuedFollowupTurn(
         return;
       }
       const nextAttachments = nextItem.attachments?.length ? nextItem.attachments : undefined;
-      const runPromise = nextItem.replay
-        ? runFollowup(nextItem.text, nextAttachments, { replay: nextItem.replay })
-        : runFollowup(nextItem.text, nextAttachments);
+      const itemAccess = resolveQueuedTurnAccess(rt, sessionId, getInboxItemAccess(nextItem));
+      const runPromise =
+        nextItem.replay || itemAccess
+          ? runFollowup(nextItem.text, nextAttachments, {
+              ...(nextItem.replay ? { replay: nextItem.replay } : {}),
+              ...(itemAccess ? { access: itemAccess } : {}),
+            })
+          : runFollowup(nextItem.text, nextAttachments);
       const reserved = rt.activeTurns.has(sessionId);
       if (reserved) inbox.settleClaims([nextItem.id]);
       void runPromise.then(

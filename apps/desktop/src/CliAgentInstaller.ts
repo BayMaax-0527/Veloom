@@ -772,7 +772,11 @@ export class CliAgentInstaller {
       const localBinDir = join(homedir(), ".local", "bin");
       await mkdir(localBinDir, { recursive: true }).catch(() => {});
       const linkPath = join(localBinDir, safeBinName);
-      await atomicReplaceSymlink(realResolvedBin, linkPath);
+      if (process.platform === "win32") {
+        await atomicReplaceSymlink(realResolvedBin, linkPath).catch(() => {});
+      } else {
+        await atomicReplaceSymlink(realResolvedBin, linkPath);
+      }
     }
 
     return realResolvedBin;

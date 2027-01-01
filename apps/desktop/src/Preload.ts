@@ -87,11 +87,37 @@ export function invokeContract<C extends VeloomTypedInvokeChannel>(
   return ipcRenderer.invoke(channel, ...args) as Promise<IpcInvokeResult<C>>;
 }
 
+const COLD_START_PUSH_CHANNELS = new Set<string>([
+  "veloom:tray:navigate",
+  "veloom:workbench:forwardedToMainChat",
+]);
+const coldStartPushBuffers = new Map<string, unknown[]>();
+for (const ch of COLD_START_PUSH_CHANNELS) {
+  ipcRenderer.on(ch, (_event, payload: unknown) => {
+    let q = coldStartPushBuffers.get(ch);
+    if (!q) {
+      q = [];
+      coldStartPushBuffers.set(ch, q);
+    }
+    if (q.length >= 16) q.shift();
+    q.push(payload);
+  });
+}
 function subscribePushEvent<C extends VeloomPushChannel>(
   channel: C,
   listener: (payload: VeloomPushEventMap[C]) => void
 ): () => void {
   const wrapped = (_event: Electron.IpcRendererEvent, payload: VeloomPushEventMap[C]) => listener(payload);
+  if (COLD_START_PUSH_CHANNELS.has(channel)) {
+    const buffered = coldStartPushBuffers.get(channel);
+    COLD_START_PUSH_CHANNELS.delete(channel);
+    coldStartPushBuffers.delete(channel);
+    if (buffered?.length) {
+      queueMicrotask(() => {
+        for (const item of buffered) listener(item as VeloomPushEventMap[C]);
+      });
+    }
+  }
   ipcRenderer.on(channel, wrapped);
   return () => ipcRenderer.removeListener(channel, wrapped);
 }
@@ -705,42 +731,7 @@ const api: VeloomApi = {
       ipcRenderer.on("veloom:core:progress", wrapped);
       return () => ipcRenderer.off("veloom:core:progress", wrapped);
     },
-    onTrayNavigate: (
-      listener: (payload: {
-        tab?: "todo" | "loom" | "chat" | "schedules" | "space" | "plugins";
-        settingsSection?: string;
-        actionId?: string;
-        cardId?: string;
-        workId?: string;
-        productId?: string;
-        openScope?: boolean;
-        projectId?: string;
-        sessionId?: string;
-        scheduleTaskId?: string;
-        runCycle?: boolean;
-        openBrief?: boolean;
-      }) => void
-    ) => {
-      const wrapped = (
-        _event: Electron.IpcRendererEvent,
-        payload: {
-          tab?: "todo" | "loom" | "chat" | "schedules" | "space" | "plugins";
-          settingsSection?: string;
-          actionId?: string;
-          cardId?: string;
-          workId?: string;
-          productId?: string;
-          openScope?: boolean;
-          projectId?: string;
-          sessionId?: string;
-          scheduleTaskId?: string;
-          runCycle?: boolean;
-          openBrief?: boolean;
-        }
-      ) => listener(payload);
-      ipcRenderer.on("veloom:tray:navigate", wrapped);
-      return () => ipcRenderer.off("veloom:tray:navigate", wrapped);
-    },
+    onTrayNavigate: (listener) => subscribePushEvent("veloom:tray:navigate", listener),
   },
   loomiPopup: {
     getReplication: (scope) => invokeContract("veloom:loomi:getReplication", scope),

@@ -240,6 +240,7 @@ export const EN_LOOMI_TODO = {
   "lt.mem.saveAction": "Save",
   "lt.mem.cancelAction": "Cancel",
   "lt.mem.forgetAction": "Forget",
+  "lt.mem.forgetConfirmTitle": "Forget this memory?",
   "lt.mem.quietDisclosure": "Muted & Quiet ({count})",
   "lt.mem.restoreAction": "Restore",
   "lt.mem.emptyList": "Nothing remembered yet. Type a line above to teach it.",

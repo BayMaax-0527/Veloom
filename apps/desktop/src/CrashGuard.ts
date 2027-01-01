@@ -91,13 +91,13 @@ export function installMainProcessCrashGuards(rt: MainRuntime): void {
       return;
     }
 
+    if (!app.isReady?.() || process.argv.includes("--veloom-loom-service")) {
+      app.exit(1);
+      return;
+    }
+
     const now = Date.now();
-    if (
-      now - lastUncaughtDialogAt > 60_000 &&
-      app.isReady?.() &&
-      rt.mainWindow &&
-      !rt.mainWindow.isDestroyed()
-    ) {
+    if (now - lastUncaughtDialogAt > 60_000 && rt.mainWindow && !rt.mainWindow.isDestroyed()) {
       lastUncaughtDialogAt = now;
       void dialog
         .showMessageBox(rt.mainWindow, {
@@ -111,7 +111,7 @@ export function installMainProcessCrashGuards(rt: MainRuntime): void {
         })
         .then(({ response }) => {
           if (response === 1) {
-            app.relaunch();
+            rt.restartRequested = true;
             app.quit();
           }
         })
@@ -275,6 +275,18 @@ export function attachWindowResilience(
     const workbenchWin = !mainWin && !popupWin && workbenchWindowId !== null;
     if (workbenchWin && isDetachedWorkbenchWindowId(workbenchWindowId)) {
       rt.workbenchHub?.cancelDrag?.(workbenchWindowId);
+      void rt.speechService?.cancelActiveSessions?.("external").catch(() => {});
+      const bridgeState = rt.browserBridge?.getState?.();
+      if (bridgeState && bridgeState.phase !== "idle" && bridgeState.sessionId) {
+        const rec = rt.workbenchHub?.getState?.(workbenchWindowId);
+        if (
+          rec &&
+          (rec.group.activeSessionId === bridgeState.sessionId ||
+            rec.group.originSessionId === bridgeState.sessionId)
+        ) {
+          rt.browserBridge?.cancelControl?.();
+        }
+      }
     }
     if (rt.isQuitting || details.reason === "clean-exit" || process.env.VELOOM_SMOKE_TEST === "1") {
       if (popupWin) settlePopupOwnedPrompts();
@@ -329,7 +341,6 @@ export function attachWindowResilience(
           if (options.reloadTarget) options.reloadTarget();
           else win.webContents.reload();
         } else {
-          rt.isQuitting = true;
           app.quit();
         }
       })
@@ -384,6 +395,7 @@ export function attachWindowResilience(
     }
   });
 
+  let didFailRetry = false;
   wc.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     if (!isMainFrame || errorCode === -3) return;
     appendRuntimeDiagnostic(
@@ -391,5 +403,21 @@ export function attachWindowResilience(
       "renderer-load",
       `[${options.label}] did-fail-load (${errorCode}) ${errorDescription} url=${validatedURL}`
     );
+    if (rt.isQuitting || process.env.VELOOM_SMOKE_TEST === "1" || win.isDestroyed()) return;
+    if (!didFailRetry) {
+      didFailRetry = true;
+      setTimeout(() => {
+        if (win.isDestroyed() || rt.isQuitting) return;
+        if (options.reloadTarget) options.reloadTarget();
+        else win.webContents.reload();
+      }, 600).unref?.();
+      return;
+    }
+    const safeDesc = String(errorDescription || `Error ${errorCode}`)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+    const fallbackHtml = `<!doctype html><meta charset="utf-8"><title>Veloom</title><body style="font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#151517;color:#eee"><div style="text-align:center;max-width:420px;padding:24px"><h2 style="margin:0 0 8px">Veloom failed to load</h2><p style="opacity:.75;font-size:13px">${safeDesc} (${errorCode})</p></div></body>`;
+    void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(fallbackHtml)}`).catch(() => {});
   });
 }

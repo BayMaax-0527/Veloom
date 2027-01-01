@@ -24,6 +24,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
+import { confirmAction } from "./ConfirmDialog.js";
 import styles from "./SettingsBackupPanel.module.css";
 
 interface SettingsBackupPanelProps {
@@ -235,6 +236,14 @@ export function SettingsBackupPanel({
     if (restoring || inspectingRestoreRef.current) return;
     const inspectBackup = tryGetVeloomClient()?.settings?.inspectBackup;
     if (typeof inspectBackup !== "function") {
+      const ok = await confirmAction({
+        title: t("sc.data.restoreConfirmTitle"),
+        description: t("sc.data.restoreConfirmDesc"),
+        confirmLabel: t("sc.data.restoreConfirmBtn"),
+        cancelLabel: t("ah.cancel"),
+        tone: "danger",
+      });
+      if (!ok) return;
       await executeRestore(presetFilePath);
       return;
     }
@@ -253,6 +262,14 @@ export function SettingsBackupPanel({
         setRestoreTargetDir("");
         return;
       }
+      const ok = await confirmAction({
+        title: t("sc.data.restoreConfirmTitle"),
+        description: t("sc.data.restoreConfirmDesc"),
+        confirmLabel: t("sc.data.restoreConfirmBtn"),
+        cancelLabel: t("ah.cancel"),
+        tone: "danger",
+      });
+      if (!ok) return;
       await executeRestore(inspected.filePath);
     } catch (err) {
       onNotice?.(formatIpcError(err, t("sc.data.restoreRetry")));

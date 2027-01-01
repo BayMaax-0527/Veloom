@@ -59,7 +59,13 @@ export function loadPersistedAgentRuntimeState(dataDir: string): PersistedAgentR
           .filter((b) => b && typeof b.sessionId === "string")
           .map((b) => ({
             sessionId: String(b.sessionId),
-            tasks: Array.isArray(b.tasks) ? b.tasks.slice(-100) : [],
+            tasks: Array.isArray(b.tasks)
+              ? b.tasks.slice(-100).map((t) => ({
+                  ...t,
+                  // Any in_progress team task loses its live owner process on restart.
+                  status: t.status === "in_progress" ? "pending" : String(t.status ?? "pending"),
+                }))
+              : [],
             messages: Array.isArray(b.messages) ? b.messages.slice(-200) : [],
             updatedAt: Number(b.updatedAt ?? 0),
           }))

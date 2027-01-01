@@ -30,6 +30,7 @@ import common from "./ProactiveAgentView.module.css";
 import { loomiSurface } from "./surface/LoomiSurface.js";
 import { loomiScope, references, removeReferences } from "./surface/SurfaceReferences.js";
 import { useLoomiReplication } from "./UseLoomiReplication.js";
+import { usePermissionSwitchCooldown } from "./UsePermissionSwitchCooldown.js";
 
 type Popup = VeloomApi["loomiPopup"];
 type PopupReply = Awaited<ReturnType<Popup["chat"]>>;
@@ -461,6 +462,8 @@ export function LoomiDialog() {
     : [];
   const activeElicitQueue = matchedElicitQueue.length > 0 ? matchedElicitQueue : pendingElicitations;
   const activeElicit = activeElicitQueue[0];
+  const permCooldownMs = usePermissionSwitchCooldown(activePerm?.requestId);
+  const elicitCooldownMs = usePermissionSwitchCooldown(activeElicit?.requestId);
 
   const approval = useRef<HTMLDivElement>(null);
   const activePermissionId = activePerm?.requestId;
@@ -608,6 +611,7 @@ export function LoomiDialog() {
                   key={activePerm.requestId}
                   request={activePerm}
                   queueCount={activePermQueue.length}
+                  cooldownMs={permCooldownMs}
                   onRespond={respondPopupPermission}
                 />
               </div>
@@ -619,6 +623,7 @@ export function LoomiDialog() {
                 key={activeElicit.requestId}
                 request={activeElicit}
                 queueCount={activeElicitQueue.length}
+                cooldownMs={elicitCooldownMs}
                 onDecision={(reqId, decision) =>
                   respondPopupElicitation(activeElicit.sessionId, reqId, decision)
                 }

@@ -2,6 +2,7 @@ import { ImagePlus } from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import type { PptBlockPreview, PptSlidePreview } from "@veloom/shared";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import editStyles from "./OfficeLightweightEditor.module.css";
 import styles from "./PptSlideCanvas.module.css";
@@ -392,7 +393,7 @@ export function PptSlideCanvas({
                           onFocus={() => setEditingBlockId(block.id)}
                           onBlur={() => setEditingBlockId((cur) => (cur === block.id ? null : cur))}
                           onKeyDown={(e) => {
-                            if (e.key === "Escape") {
+                            if (e.key === "Escape" && !isImeComposing(e)) {
                               e.stopPropagation();
                               e.currentTarget.blur();
                             }

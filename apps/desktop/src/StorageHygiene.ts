@@ -373,6 +373,7 @@ export interface StorageSweepReport {
   trashedTempDirs: number;
   trashedCanvasRuns: number;
   trashedCorruptedBackups: number;
+  trashedUpdates: number;
   trashedLoomiProducts: number;
   trashedStaleLocks: number;
   prunedUsageRows: number;
@@ -413,6 +414,25 @@ export async function sweepLongTermStorage(params: {
     30 * day,
     nowMs
   );
+  const updatesDir = join(params.dataDir, "updates");
+  let trashedUpdates = 0;
+  if (existsSync(updatesDir)) {
+    const versionNames = await readdir(updatesDir).catch(() => []);
+    const versionStats: Array<{ path: string; mtimeMs: number }> = [];
+    for (const vName of versionNames) {
+      const vDir = join(updatesDir, vName);
+      trashedUpdates += await trashEntriesOlderThan(vDir, day, nowMs, (n) => n.endsWith(".tmp"));
+      const info = await stat(vDir).catch(() => null);
+      if (info?.isDirectory()) versionStats.push({ path: vDir, mtimeMs: info.mtimeMs });
+    }
+    versionStats.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    for (const older of versionStats.slice(1)) {
+      if (nowMs - older.mtimeMs > 14 * day) {
+        await moveToSystemTrash(older.path).catch(() => {});
+        trashedUpdates += 1;
+      }
+    }
+  }
   const trashedLoomiProducts = await capDirectorySizeWithTrash(
     join(params.dataDir, "loomi-products"),
     params.loomiProductsCapBytes ?? DEFAULT_LOOMI_PRODUCTS_CAP_BYTES
@@ -530,6 +550,7 @@ export async function sweepLongTermStorage(params: {
     trashedTempDirs,
     trashedCanvasRuns,
     trashedCorruptedBackups,
+    trashedUpdates,
     trashedLoomiProducts,
     trashedStaleLocks,
     prunedUsageRows,

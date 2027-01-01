@@ -1,8 +1,8 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
-import { createServer, type Server, type Socket } from "node:net";
-import { join, normalize } from "node:path";
-import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { connect, createServer, type Server, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join, normalize } from "node:path";
 import { normalizePathForCompare } from "@veloom/shared/WinFsHelpers.js";
 
 export const MAX_DEEP_LINK_URL_BYTES = 8 * 1024;
@@ -67,7 +67,10 @@ export function resolveLocalCliEndpoint(dataDir: string, platform = process.plat
     const hash = createHash("sha256").update(normalized).digest("hex").slice(0, 16);
     return `\\\\.\\pipe\\veloom-cli-${hash}`;
   }
-  return join(dataDir, "veloom-cli.sock");
+  const normalized = normalizePathForCompare(dataDir, platform);
+  const hash8 = createHash("sha256").update(normalized).digest("hex").slice(0, 8);
+  const uid = typeof process.getuid === "function" ? String(process.getuid()) : "user";
+  return join(tmpdir(), `veloom-${uid}-${hash8}`, "cli.sock");
 }
 
 export function resolveLocalCliTokenPath(dataDir: string): string {
@@ -102,6 +105,7 @@ export class LocalCliSocketServer {
   private readonly getStatus: () => Record<string, unknown>;
   private server: Server | null = null;
   private token: string | null = null;
+  private readonly activeSockets = new Set<Socket>();
 
   constructor(params: {
     dataDir: string;
@@ -119,6 +123,32 @@ export class LocalCliSocketServer {
     return this.endpoint;
   }
 
+  private async probeSocketActive(socketPath: string): Promise<"active" | "stale" | "missing"> {
+    return await new Promise((resolve) => {
+      const probe = connect(socketPath);
+      const timer = setTimeout(() => {
+        probe.destroy();
+        resolve("stale");
+      }, 300);
+      timer.unref?.();
+      probe.once("connect", () => {
+        clearTimeout(timer);
+        probe.destroy();
+        resolve("active");
+      });
+      probe.once("error", (err: NodeJS.ErrnoException) => {
+        clearTimeout(timer);
+        probe.destroy();
+        resolve(err.code === "ENOENT" ? "missing" : "stale");
+      });
+    });
+  }
+
+  private async quarantineStaleSocket(socketPath: string): Promise<void> {
+    const stalePath = join(dirname(socketPath), "cli.stale.sock");
+    await rename(socketPath, stalePath).catch(() => {});
+  }
+
   async start(): Promise<{ endpoint: string; tokenPath: string }> {
     if (this.server) return { endpoint: this.endpoint, tokenPath: this.tokenPath };
     await mkdir(this.dataDir, { recursive: true });
@@ -131,7 +161,18 @@ export class LocalCliSocketServer {
     this.token = token;
 
     if (process.platform !== "win32") {
-      await moveToSystemTrash(this.endpoint).catch(() => {});
+      const socketDir = dirname(this.endpoint);
+      await mkdir(socketDir, { recursive: true, mode: 0o700 });
+      await chmod(socketDir, 0o700).catch(() => {});
+      const state = await this.probeSocketActive(this.endpoint);
+      if (state === "active") {
+        const err = new Error(`Local CLI socket already active at ${this.endpoint}`) as NodeJS.ErrnoException;
+        err.code = "EADDRINUSE";
+        throw err;
+      }
+      if (state === "stale") {
+        await this.quarantineStaleSocket(this.endpoint);
+      }
     }
 
     const server = createServer((socket) => this.handleSocket(socket));
@@ -150,6 +191,8 @@ export class LocalCliSocketServer {
   }
 
   private handleSocket(socket: Socket): void {
+    this.activeSockets.add(socket);
+    socket.once("close", () => this.activeSockets.delete(socket));
     socket.on("error", () => socket.destroy());
     let buffer = "";
     let settled = false;
@@ -212,12 +255,16 @@ export class LocalCliSocketServer {
   async stop(): Promise<void> {
     const server = this.server;
     this.server = null;
+    for (const socket of Array.from(this.activeSockets)) {
+      this.activeSockets.delete(socket);
+      socket.destroy();
+    }
     if (!server) return;
     await new Promise<void>((resolve) => {
       server.close(() => resolve());
     });
     if (process.platform !== "win32") {
-      await moveToSystemTrash(this.endpoint).catch(() => {});
+      await this.quarantineStaleSocket(this.endpoint);
     }
   }
 }

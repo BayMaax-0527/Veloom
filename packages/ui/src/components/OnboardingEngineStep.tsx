@@ -164,14 +164,29 @@ export function OnboardingEngineStep({
       const uniqueId = allocateUniqueApiProfileId(activeVendor.id, existingIds);
       const suffixMatch = uniqueId !== activeVendor.id ? uniqueId.match(/-(\d+)$/) : null;
       const profileName = suffixMatch ? `${activeVendor.name} (${suffixMatch[1]})` : activeVendor.name;
+      let resolvedModels = [...activeVendor.models];
+      let resolvedDefaultModel = activeVendor.models[0] ?? "";
+      if (isOllama && typeof veloom.providers?.fetchApiModels === "function") {
+        const fetched = await veloom.providers
+          .fetchApiModels({
+            protocol: activeVendor.protocol,
+            baseUrl,
+            apiKey: "",
+          })
+          .catch(() => null);
+        if (fetched?.ok && Array.isArray(fetched.models) && fetched.models.length > 0) {
+          resolvedModels = fetched.models;
+          resolvedDefaultModel = fetched.models[0]!;
+        }
+      }
       const profile: ApiProviderProfile = {
         id: uniqueId,
         name: profileName,
         protocol: activeVendor.protocol,
         baseUrl,
         apiKey: isOllama ? "" : rawValue,
-        defaultModel: activeVendor.models[0] ?? "",
-        models: [...activeVendor.models],
+        defaultModel: resolvedDefaultModel,
+        models: resolvedModels,
         thoughtLevels: activeVendor.thoughtLevels,
         enabled: true,
       };

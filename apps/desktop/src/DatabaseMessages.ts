@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { extractPureUserChatTextForLoom } from "@veloom/shared/ChatUserTextFilter.js";
 import type {
   MessageRecord,
   PromptAttachment,
@@ -9,6 +8,7 @@ import type {
   TimelineBlock,
   ToolCallItem,
 } from "@veloom/shared";
+import { extractPureUserChatTextForLoom } from "@veloom/shared/ChatUserTextFilter.js";
 import { splitChatImagePayloads } from "./ChatAttachments.js";
 import { parseHistoryScope, scopedHistory } from "./ConversationHistory.js";
 import { deleteMessageFtsByIds, type FtsState, indexMessageFts, runTransaction } from "./DatabaseSchema.js";
@@ -41,12 +41,14 @@ export interface MessageInput {
   providerId?: ProviderId | null;
 }
 
+import { stripInternalProtocolTags } from "./InternalProtocolText.js";
+
 export function escapeLikePattern(value: string): string {
   return value.replace(/[\\%_]/g, "\\$&");
 }
 
 function buildExcerptSnippet(text: string, query: string, maxLen = 110): string {
-  const flat = text.replace(/\s+/g, " ").trim();
+  const flat = stripInternalProtocolTags(text).replace(/\s+/g, " ").trim();
   if (!flat) return "";
   const lower = flat.toLowerCase();
   const q = query.trim().toLowerCase();
@@ -292,6 +294,7 @@ export function replaceTurnFromRows(
     acpSessionId?: string;
     onBackupSessionCreated?: (backup: SessionRecord) => void;
     dataDir?: string | null;
+    retryTurnId?: string | null;
   }
 ): MessageRecord {
   const {
@@ -353,9 +356,24 @@ export function replaceTurnFromRows(
           "UPDATE sessions SET parent_message_id = ? WHERE parent_session_id = ? AND parent_message_id = ?"
         ).run(insertedUser.id, user.sessionId, replacedUserId);
         try {
-          db.prepare(
-            "UPDATE turn_checkpoints SET anchor_message_id = ? WHERE session_id = ? AND anchor_message_id = ?"
-          ).run(insertedUser.id, user.sessionId, replacedUserId);
+          const delCp = db.prepare(
+            "DELETE FROM turn_checkpoints WHERE session_id = ? AND anchor_message_id = ?"
+          );
+          for (const discardedId of discarded) {
+            if (discardedId !== replacedUserId) delCp.run(user.sessionId, discardedId);
+          }
+          if (params.retryTurnId) {
+            db.prepare(
+              "DELETE FROM turn_checkpoints WHERE session_id = ? AND anchor_message_id = ? AND turn_id != ?"
+            ).run(user.sessionId, replacedUserId, params.retryTurnId);
+            db.prepare(
+              "UPDATE turn_checkpoints SET anchor_message_id = ? WHERE session_id = ? AND anchor_message_id = ? AND turn_id = ?"
+            ).run(insertedUser.id, user.sessionId, replacedUserId, params.retryTurnId);
+          } else {
+            db.prepare(
+              "UPDATE turn_checkpoints SET anchor_message_id = ? WHERE session_id = ? AND anchor_message_id = ?"
+            ).run(insertedUser.id, user.sessionId, replacedUserId);
+          }
         } catch (err) {
           if (!String(err).includes("no such table")) throw err;
         }

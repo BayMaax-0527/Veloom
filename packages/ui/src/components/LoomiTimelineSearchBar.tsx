@@ -1,6 +1,7 @@
 import type { LiteDomain, LiteSearchHit, LiteSearchResult } from "@veloom/shared/LoomLite";
 import { Calendar, Package, Search, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import { stamp } from "./LoomiHeader.js";
@@ -187,7 +188,7 @@ export function LoomiTimelineSearchBar({
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
     if (event.key !== "Escape" && event.target !== inputRef.current) return;
-    if (event.nativeEvent.isComposing) return;
+    if (isImeComposing(event)) return;
     if (event.key === "ArrowDown" && !listCollapsed && hits.length > 0) {
       event.preventDefault();
       setActiveIndex((idx) => (idx + 1) % hits.length);

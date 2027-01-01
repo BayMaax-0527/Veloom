@@ -1,7 +1,6 @@
 import { t } from "@veloom/shared/I18n.js";
-import { MIND_MAP_BRANCH_ERROR } from "@veloom/shared/Mindmap.js";
 import { isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
-import { parseReplicationCommand, replaySelection } from "@veloom/shared/Replication.js";
+import { replaySelection } from "@veloom/shared/Replication.js";
 import {
   inferDefaultSteerMode,
   isPluginCompatibleWithEngine,
@@ -15,7 +14,6 @@ import { ChatWelcomeHero } from "../components/ChatWelcomeHero.js";
 import { Composer } from "../components/Composer.js";
 import { ComposerDockStrip } from "../components/ComposerDockStrip.js";
 import { ComposerFollowUpQueue } from "../components/ComposerFollowUpQueue.js";
-import { parseControlSlashCommand, parsePlanPromptSlashCommand } from "../components/ComposerHelpers.js";
 import {
   ComposerInteractionTakeover,
   RecoveryBannerCard,
@@ -24,8 +22,6 @@ import {
 import { ErrorBoundary } from "../components/ErrorBoundary.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import { GoalBar } from "../components/GoalBar.js";
-import { disposeImageAnnotateDrafts } from "../components/ImageAnnotateTypes.js";
-import { invalidMindMapBranch } from "../components/mindmap/MindMapBranchSelection.js";
 import { SessionActivityPanel } from "../components/SessionActivityPanel.js";
 import { normalizeSettingsTarget } from "../components/SettingsSectionMeta.js";
 import { SubagentActivitySection } from "../components/SubagentActivitySection.js";
@@ -34,10 +30,11 @@ import { chatScope } from "../components/surface/SurfaceReferences.js";
 import { TaskMenuContext } from "../components/TaskAccessMenu.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { AppChatTimeline } from "./AppChatTimeline.js";
+import { useComposerBusySubmit } from "./AppComposerBusySubmit.js";
 import { TrajectoryView } from "./LazyAppViews.js";
 import type { AppState } from "./UseAppState.js";
 import { useT } from "./UseLocale.js";
-import { loadSessionDraft, saveSessionDraft } from "./WorkspaceSessionStorage.js";
+import { saveSessionDraft } from "./WorkspaceSessionStorage.js";
 
 export interface QuickComposerSlots {
   sources?: React.ReactNode;
@@ -197,199 +194,27 @@ function AppChatComposerSeat({
     });
   }, [activeSessionId, agentWorkflow, planMode, setInput]);
 
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-  const activeSessionIdRef = useRef<string | null>(activeSessionId);
-  activeSessionIdRef.current = activeSessionId;
-  const activeProjectIdRef = useRef<string | null>(activeProjectId);
-  activeProjectIdRef.current = activeProjectId;
-  const busySubmittingSessionsRef = useRef<Set<string>>(new Set());
-
-  const clearSubmittedDraft = useCallback(
-    (targetProjectId: string | null, targetSessionId: string, rawInput: string) => {
-      const submittedTrimmed = rawInput.trim();
-      if (
-        mountedRef.current &&
-        activeProjectIdRef.current === targetProjectId &&
-        activeSessionIdRef.current === targetSessionId
-      ) {
-        setInput((prev) => (prev === rawInput || prev.trim() === submittedTrimmed ? "" : prev));
-      }
-      if (loadSessionDraft(targetProjectId, targetSessionId).trim() === submittedTrimmed) {
-        saveSessionDraft(targetProjectId, targetSessionId, "");
-      }
-    },
-    [setInput]
-  );
-
-  const handleBusySubmit = useCallback(
-    (modeOverride?: "steer" | "queue") => {
-      if (inline) return;
-      const rawInput = input;
-      const trimmed = rawInput.trim();
-      const sideMatch = attachments.length === 0 ? /^\/side(?:\s+([\s\S]*))?$/i.exec(trimmed) : null;
-      if (sideMatch && app.handleStartSidechat) {
-        if (!activeSessionId) {
-          pushFloatingToast(tr("apt.sidechat.noSessionToast"));
-          return;
-        }
-        if (busySubmittingSessionsRef.current.has(activeSessionId)) return;
-        const targetProjectId = activeProjectId;
-        const targetSessionId = activeSessionId;
-        busySubmittingSessionsRef.current.add(targetSessionId);
-        void Promise.resolve(app.handleStartSidechat({ initialPrompt: sideMatch[1]?.trim() || undefined }))
-          .then((res) => {
-            if (res && typeof res === "object" && "ok" in res && !res.ok) {
-              const errMsg = typeof res.error === "string" && res.error ? res.error : tr("ah.sendFailed");
-              pushFloatingToast(errMsg, { tone: "error" });
-              return;
-            }
-            clearSubmittedDraft(targetProjectId, targetSessionId, rawInput);
-          })
-          .catch((err) => {
-            pushFloatingToast(err instanceof Error ? err.message : tr("ah.sendFailed"), { tone: "error" });
-          })
-          .finally(() => {
-            busySubmittingSessionsRef.current.delete(targetSessionId);
-          });
-        return;
-      }
-      if (attachments.length === 0 && /^\/compact$/i.test(trimmed))
-        return pushFloatingToast(tr("ah.chat.nothingToCompact"));
-      if (attachments.length === 0 && parseControlSlashCommand(trimmed) && app.handleControlSlashCommand) {
-        if (!activeSessionId) {
-          void Promise.resolve(app.handleControlSlashCommand(trimmed)).catch((err) => {
-            pushFloatingToast(err instanceof Error ? err.message : tr("ah.sendFailed"), { tone: "error" });
-          });
-          return;
-        }
-        if (busySubmittingSessionsRef.current.has(activeSessionId)) return;
-        const targetProjectId = activeProjectId;
-        const targetSessionId = activeSessionId;
-        busySubmittingSessionsRef.current.add(targetSessionId);
-        void Promise.resolve(app.handleControlSlashCommand(trimmed))
-          .then((handled) => {
-            if (handled) {
-              clearSubmittedDraft(targetProjectId, targetSessionId, rawInput);
-            }
-          })
-          .catch((err) => {
-            pushFloatingToast(err instanceof Error ? err.message : tr("ah.sendFailed"), { tone: "error" });
-          })
-          .finally(() => {
-            busySubmittingSessionsRef.current.delete(targetSessionId);
-          });
-        return;
-      }
-      if (attachments.some((a) => a.fileIdentity === "pending")) {
-        pushFloatingToast(tr("ah.chat.verifyingAttachments"));
-        return;
-      }
-      const missingAttachment = attachments.find((a) => a.fileIdentity === "missing");
-      if (missingAttachment) {
-        pushFloatingToast(tr("ah.chat.attachmentMissing", { name: missingAttachment.name }), {
-          tone: "error",
-        });
-        return;
-      }
-      if (attachments.some(invalidMindMapBranch)) {
-        pushFloatingToast(MIND_MAP_BRANCH_ERROR, { tone: "error" });
-        return;
-      }
-      const hasLoomNoteAttachments = attachments.some((a) => a.kind === "loom_note");
-      // Privacy-marked follow-ups must wait for a fresh privacy-routed turn rather than steering into an active turn.
-      const privacyProtectedBusy = Boolean(privacyModeEnabled && turnPrivacyProtected);
-      const canRouteNativeInbox = Boolean(
-        activeSessionId &&
-          agentWorkflow &&
-          !hasLoomNoteAttachments &&
-          !privacyProtectedBusy &&
-          (trimmed.length > 0 || attachments.length > 0)
-      );
-      if (!canRouteNativeInbox || !agentWorkflow) {
-        chatMemory.enqueueFollowUp(replay);
-        return;
-      }
-      const targetProjectId = activeProjectId;
-      const sid = activeSessionId!;
-      if (busySubmittingSessionsRef.current.has(sid)) return;
-      // A new replication command needs its own skill context, never a mid-turn injection.
-      const mode = parseReplicationCommand(trimmed) ? "queue" : (modeOverride ?? effectiveBusyMode);
-      const planPromptCmd = parsePlanPromptSlashCommand(trimmed);
-      const outgoingText = planPromptCmd ? planPromptCmd.prompt : trimmed;
-      const outgoingAttachments = attachments.length > 0 ? [...attachments] : undefined;
-      busySubmittingSessionsRef.current.add(sid);
-      const promise = (async () => {
-        if (planPromptCmd) {
-          const planRes = await agentWorkflow.setPlanMode(sid, true);
-          if (!planRes.ok) return planRes;
-        }
-        if (replay) return agentWorkflow.queueFollowup(sid, outgoingText, outgoingAttachments, replay);
-        const submit = mode === "queue" ? agentWorkflow.queueFollowup : agentWorkflow.steer;
-        return outgoingAttachments
-          ? submit(sid, outgoingText, outgoingAttachments)
-          : submit(sid, outgoingText);
-      })();
-      void promise
-        .then((res) => {
-          if (!res.ok) {
-            pushFloatingToast(res.error || tr("ah.sendFailed"), { tone: "error" });
-            return;
-          }
-          clearSubmittedDraft(targetProjectId, sid, rawInput);
-          if (outgoingAttachments) {
-            disposeImageAnnotateDrafts(
-              outgoingAttachments.flatMap((att) => (att.kind === "image" ? [att.id] : []))
-            );
-          }
-          if (
-            outgoingAttachments &&
-            mountedRef.current &&
-            activeProjectIdRef.current === targetProjectId &&
-            activeSessionIdRef.current === sid
-          ) {
-            setAttachments([]);
-          }
-          const toastKey =
-            mode === "queue"
-              ? "aw.busy.queuedToast"
-              : effectiveSteerMode === "interrupt_restart"
-                ? "aw.busy.interruptedToast"
-                : "aw.busy.steeredToast";
-          pushFloatingToast(tr(toastKey));
-        })
-        .catch((err) => {
-          pushFloatingToast(err instanceof Error ? err.message : tr("ah.sendFailed"), { tone: "error" });
-        })
-        .finally(() => {
-          busySubmittingSessionsRef.current.delete(sid);
-        });
-    },
-    [
-      inline,
-      input,
-      activeSessionId,
-      attachments,
-      setAttachments,
-      chatMemory,
-      replay,
-      effectiveBusyMode,
-      effectiveSteerMode,
-      clearSubmittedDraft,
-      activeProjectId,
-      agentWorkflow,
-      app.handleStartSidechat,
-      app.handleControlSlashCommand,
-      tr,
-      privacyModeEnabled,
-      turnPrivacyProtected,
-    ]
-  );
+  const handleBusySubmit = useComposerBusySubmit({
+    inline,
+    input,
+    setInput,
+    activeProjectId,
+    activeSessionId,
+    attachments,
+    setAttachments,
+    replay,
+    effectiveBusyMode,
+    effectiveSteerMode,
+    agentWorkflow,
+    taskAccess: app.taskMenu?.value,
+    privacyModeEnabled,
+    turnPrivacyProtected,
+    onClearTurnPrivacy: () => setTurnPrivacyOverride(undefined),
+    enqueueFollowUp: chatMemory.enqueueFollowUp,
+    handleStartSidechat: app.handleStartSidechat,
+    handleControlSlashCommand: app.handleControlSlashCommand,
+    tr,
+  });
 
   const canReference = activeSessionId
     ? activeSession?.id === activeSessionId &&

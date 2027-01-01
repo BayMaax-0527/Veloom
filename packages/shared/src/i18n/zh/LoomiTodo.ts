@@ -225,6 +225,7 @@ export const ZH_LOOMI_TODO = {
   "lt.mem.saveAction": "保存",
   "lt.mem.cancelAction": "取消",
   "lt.mem.forgetAction": "忘掉",
+  "lt.mem.forgetConfirmTitle": "确认忘记这条记忆？",
   "lt.mem.quietDisclosure": "不再打扰 ({count})",
   "lt.mem.restoreAction": "恢复",
   "lt.mem.emptyList": "还没有记住的内容，在上方写一句即可让它记住。",

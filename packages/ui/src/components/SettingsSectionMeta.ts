@@ -15,7 +15,7 @@ export type SettingsSection =
   | "runtime"
   | "data";
 
-export type SettingsModelsTab = "channels" | "usage";
+export type SettingsModelsTab = "acp" | "api" | "usage" | "channels";
 /** @deprecated Legacy alias retained only for external callers outside SettingsSectionMeta. */
 export type SettingsDataTab = "storage" | "network";
 
@@ -122,12 +122,20 @@ const SETTINGS_SEARCH_SPECS: ReadonlyArray<SettingsSearchSpec> = [
     keywords: "speech mic voice sensevoice paraformer whisper 语音 麦克风 转写 离线 识别", // i18n-allow-cjk: bilingual-search-keywords
   },
   {
-    id: "providers-channels",
-    titleKey: "settings.search.providersChannels",
+    id: "providers-acp",
+    titleKey: "settings.search.providersAcp",
     section: "providers",
     sectionLabelKey: "settings.section.providers",
-    modelsTab: "channels",
-    keywords: "acp cli api key openai gemini deepseek ollama account 模型 服务 通道 密钥 账号", // i18n-allow-cjk: bilingual-search-keywords
+    modelsTab: "acp",
+    keywords: "acp cli codex gemini opencode qwen agent terminal command 本机 命令行 通道", // i18n-allow-cjk: bilingual-search-keywords
+  },
+  {
+    id: "providers-api",
+    titleKey: "settings.search.providersApi",
+    section: "providers",
+    sectionLabelKey: "settings.section.providers",
+    modelsTab: "api",
+    keywords: "api key openai gemini deepseek ollama qwen moonshot zhipu account 直连 密钥 账号 模型", // i18n-allow-cjk: bilingual-search-keywords
   },
   {
     id: "providers-usage",
@@ -150,6 +158,13 @@ const SETTINGS_SEARCH_SPECS: ReadonlyArray<SettingsSearchSpec> = [
     section: "chat",
     sectionLabelKey: "settings.section.chat",
     keywords: "prompt system instructions preset 全局 指令 提示词 预设", // i18n-allow-cjk: bilingual-search-keywords
+  },
+  {
+    id: "chat-privacy",
+    titleKey: "sc.chat.privacyModeLabel",
+    section: "chat",
+    sectionLabelKey: "settings.section.chat",
+    keywords: "privacy redact sensitive mask local model 隐私 脱敏 敏感 遮蔽", // i18n-allow-cjk: bilingual-search-keywords
   },
   {
     id: "chat-compact",
@@ -222,6 +237,13 @@ const SETTINGS_SEARCH_SPECS: ReadonlyArray<SettingsSearchSpec> = [
     keywords: "reference todo domain work personal 引用 待办 归属域 工作 个人", // i18n-allow-cjk: bilingual-search-keywords
   },
   {
+    id: "loomi-memory",
+    titleKey: "settings.search.loomiMemory",
+    section: "loomi",
+    sectionLabelKey: "settings.section.loomiOverview",
+    keywords: "loomi memory preference fact forget recall 记忆 偏好 事实 忘记", // i18n-allow-cjk: bilingual-search-keywords
+  },
+  {
     id: "loomi-outbound",
     titleKey: "settings.search.loomiOutbound",
     section: "loomi",
@@ -262,6 +284,13 @@ const SETTINGS_SEARCH_SPECS: ReadonlyArray<SettingsSearchSpec> = [
     section: "security",
     sectionLabelKey: "settings.section.security",
     keywords: "mcp external trusted dir 目录 外部 信任", // i18n-allow-cjk: bilingual-search-keywords
+  },
+  {
+    id: "security-computer-use",
+    titleKey: "settings.search.securityComputerUse",
+    section: "security",
+    sectionLabelKey: "settings.section.security",
+    keywords: "computer use cua desktop gui screen mouse keyboard 电脑操控 桌面 自动化 屏幕", // i18n-allow-cjk: bilingual-search-keywords
   },
   {
     id: "data-network",

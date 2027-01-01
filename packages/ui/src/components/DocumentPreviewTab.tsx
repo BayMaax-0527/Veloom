@@ -201,7 +201,7 @@ function DocumentPreviewFile({
   }, []);
 
   const tabAutoSaveScope: AutoSaveScope = `workbench:${entry.path}`;
-  usePreviewTransferSync(entry, dpRootRef, initialMode);
+  usePreviewTransferSync(entry, dpRootRef, initialMode, undefined, loading);
   const isManualDirtyEditor = isOffice || (isSheet && !csvSourceMode);
   // A new file anchor can switch preview mode or replace the loaded sheet window.
   // Defer that jump until the current editor has saved or discarded its changes.

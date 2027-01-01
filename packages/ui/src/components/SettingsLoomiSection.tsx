@@ -96,7 +96,7 @@ export function SettingsLoomiSection({
 
       <section className="vl-settings-section">
         <div className="vl-settings-list">
-          <div className="vl-settings-row vl-loomi-hero-row">
+          <div className="vl-settings-row vl-loomi-hero-row" data-setting-id="loomi-status">
             <div className="vl-loomi-hero-lead">
               <div className="vl-loomi-hero-avatar">
                 <LoomiAvatar appearance={appearance} size={40} showShadow={false} />
@@ -180,6 +180,7 @@ export function SettingsLoomiSection({
 
           <details
             className="vl-settings-disclosure"
+            data-setting-id="loomi-memory"
             open={memoryDisclosureOpen}
             onToggle={(e) => setMemoryDisclosureOpen(e.currentTarget.open)}
           >
@@ -237,7 +238,7 @@ export function SettingsLoomiSection({
           <LoomiBackground loomi={loomi} showUnavailable={false} />
           <LoomiReminderRows loomi={loomi} />
 
-          <div className="vl-settings-row">
+          <div className="vl-settings-row" data-setting-id="loomi-ref-domain">
             <div>
               <div className="vl-setting-label">{t("settings.loomi.defaultRefLabel", { loomiName })}</div>
               <p>{t("sc.loomi.defaultRefDesc")}</p>
@@ -287,7 +288,7 @@ export function SettingsLoomiSection({
             </div>
           </div>
 
-          <div className="vl-settings-row">
+          <div className="vl-settings-row" data-setting-id="loomi-outbound">
             <div>
               <div className="vl-setting-label">{t("settings.loomi.blockOutboundLabel", { loomiName })}</div>
               <p>{t("sc.loomi.blockOutboundDesc")}</p>
@@ -337,7 +338,7 @@ export function SettingsLoomiSourcesSection({
   };
 
   return (
-    <div className="vl-settings-stack">
+    <div className="vl-settings-stack" data-setting-id="loomi-sources">
       <header className="vl-settings-page-head">
         <h2>
           {loomiName} · {t("settings.section.loomiSources")}
@@ -395,7 +396,7 @@ export function SettingsLoomiModelsSection({
   };
 
   return (
-    <div className="vl-settings-stack">
+    <div className="vl-settings-stack" data-setting-id="loomi-models">
       <header className="vl-settings-page-head">
         <h2>
           {loomiName} · {t("settings.section.loomiModels")}

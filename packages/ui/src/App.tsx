@@ -100,6 +100,11 @@ export function App() {
   }, [loom.refreshLoom2State, loom.setLoom2RefreshSignal, prefs.setPreferences]);
 
   // Subscribe to macOS Menu Bar Tray & Desktop Notification deep-link navigation
+  const pendingPrefillRef = useRef<{
+    projectId: string | null;
+    sessionId: string | null;
+    prompt: string;
+  } | null>(null);
   const trayNavigateRef = useRef<
     (payload: Parameters<Parameters<VeloomApi["loom2"]["onTrayNavigate"]>[0]>[0]) => Promise<void>
   >(async () => {});
@@ -119,7 +124,9 @@ export function App() {
     );
     const targetTab = hasLoomiTarget && payload.tab === "todo" ? "loom" : payload.tab;
     if (!(await nav.setNavTab(targetTab, payload.projectId))) return;
-    if (payload.projectId && payload.projectId !== activeProjectId) {
+    const switchingProject = Boolean(payload.projectId && payload.projectId !== activeProjectId);
+    const switchingSession = Boolean(payload.sessionId && payload.sessionId !== activeSessionId);
+    if (switchingProject && payload.projectId) {
       if (payload.sessionId) pendingJumpSessionIdRef.current = payload.sessionId;
       if (payload.tab === "schedules" && payload.scheduleTaskId) {
         pendingJumpScheduleTaskIdRef.current = payload.scheduleTaskId;
@@ -131,11 +138,22 @@ export function App() {
     if (payload.openBrief) agent.setFilter("all");
     if (payload.openScope) app.requestScope((v) => v + 1);
     if (payload.prefillPrompt) {
-      app.setInput(payload.prefillPrompt);
+      if (switchingProject || switchingSession) {
+        pendingPrefillRef.current = {
+          projectId: payload.projectId ?? activeProjectId ?? null,
+          sessionId: payload.sessionId ?? null,
+          prompt: payload.prefillPrompt,
+        };
+      } else {
+        app.setInput(payload.prefillPrompt);
+      }
     }
     if (payload.filePath) {
-      if (targetTab === "space") nav.openSpaceFile(payload.filePath);
-      else void handleOpenLocalFile(payload.filePath);
+      if (targetTab === "space") {
+        await nav.openSpaceFileInProject(payload.filePath, payload.projectId);
+      } else {
+        void handleOpenLocalFile(payload.filePath);
+      }
     }
     if (
       (payload.tab === "todo" || payload.tab === "loom") &&
@@ -157,6 +175,15 @@ export function App() {
       }
     }
   };
+  useEffect(() => {
+    const pending = pendingPrefillRef.current;
+    if (!pending) return;
+    if (pending.projectId && activeProjectId !== pending.projectId) return;
+    if (pending.sessionId && activeSessionId !== pending.sessionId) return;
+    pendingPrefillRef.current = null;
+    app.setInput(pending.prompt);
+  }, [activeProjectId, activeSessionId, app.setInput]);
+
   useEffect(() => {
     const onTrayNavigate = tryGetVeloomClient()?.loom2?.onTrayNavigate;
     if (!onTrayNavigate) return;
@@ -299,6 +326,7 @@ export function App() {
             )}
             {navTab === "schedules" && (
               <SchedulesView
+                onOpenSettings={() => app.openSettings("providers", { providersTab: "api" })}
                 onRepairCredentials={(profileId) =>
                   app.openSettings("providers", { providersTab: "api", repairProfileId: profileId })
                 }

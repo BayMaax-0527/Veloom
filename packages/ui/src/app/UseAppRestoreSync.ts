@@ -24,6 +24,13 @@ import {
   resolveProviderDisplayLabel,
 } from "./AppTypes.js";
 import {
+  bumpRestoreGeneration,
+  clearSessionRecordCache,
+  getCachedSessionRecord,
+  upsertSessionRecordsCache,
+  useSessionRecordCacheVersion,
+} from "./ChatSharedState.js";
+import {
   formatDraftPreviewTitle,
   isPureEmptyDefaultSession,
   makeChatDraftScopeKey,
@@ -154,19 +161,29 @@ export function useWorkspaceSessionSync(
       .catch(() => {});
   }, [activeProjectId]);
 
+  const cacheVersion = useSessionRecordCacheVersion();
   const lastActiveSessionRef = useRef<SessionRecord | null>(null);
   const activeSession = useMemo(() => {
+    void cacheVersion;
     const matched = sessions.find((s) => s.id === activeSessionId) ?? null;
     if (matched) {
+      upsertSessionRecordsCache([matched]);
       lastActiveSessionRef.current = matched;
       return matched;
     }
-    if (activeSessionId && lastActiveSessionRef.current?.id === activeSessionId) {
-      return lastActiveSessionRef.current;
+    if (activeSessionId) {
+      const cached = getCachedSessionRecord(activeSessionId);
+      if (cached) {
+        lastActiveSessionRef.current = cached;
+        return cached;
+      }
+      if (lastActiveSessionRef.current?.id === activeSessionId) {
+        return lastActiveSessionRef.current;
+      }
     }
     if (!activeSessionId) lastActiveSessionRef.current = null;
     return null;
-  }, [sessions, activeSessionId]);
+  }, [sessions, activeSessionId, cacheVersion]);
 
   useEffect(() => {
     if (activeProjectId && activeSessionId && activeSession?.projectId === activeProjectId) {
@@ -418,6 +435,8 @@ export interface AppStateRestoreSyncInput {
 export async function syncAppStateAfterRestore(input: AppStateRestoreSyncInput): Promise<void> {
   try {
     const client = getVeloomClient();
+    clearSessionRecordCache();
+    bumpRestoreGeneration();
     const [freshPrefs, freshProjects] = await Promise.all([
       client.settings.getPreferences(),
       client.projects.list(),
@@ -430,14 +449,15 @@ export async function syncAppStateAfterRestore(input: AppStateRestoreSyncInput):
         ? input.activeProjectId
         : freshProjects[0]?.id) ?? null;
     if (targetProjectId !== input.activeProjectId) {
+      // Delegate cross-project session/message reload to UseWorkspaceBootstrap so we don't race it.
       input.setActiveProjectId(targetProjectId);
-    }
-    if (targetProjectId) {
+    } else if (targetProjectId) {
       const [freshSessions, freshOrg, freshSchedules] = await Promise.all([
         client.sessions.list(targetProjectId, input.searchQueryRef.current),
         client.sessions.getOrganization(targetProjectId),
         client.schedules.list(targetProjectId),
       ]);
+      upsertSessionRecordsCache(freshSessions);
       input.setSessions(freshSessions);
       input.setOrganization(freshOrg);
       input.setScheduleTasks(freshSchedules);
@@ -466,6 +486,7 @@ export async function syncAppStateAfterRestore(input: AppStateRestoreSyncInput):
       input.reloadExtensions(),
       input.refreshDrafts(),
     ]);
+    bumpRestoreGeneration();
   } catch {
     // ignore transient refresh failure during restore
   }

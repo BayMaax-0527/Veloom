@@ -1,6 +1,6 @@
 import type { BrowserBridgeControlState } from "@veloom/shared/BrowserBridgeTypes.js";
 import { BrowserBridge } from "./BrowserBridge.js";
-import { broadcastWorkbenchEvent, markAppWritten, sendEvent, type MainRuntime } from "./MainRuntime.js";
+import { broadcastWorkbenchEvent, type MainRuntime, markAppWritten, sendEvent } from "./MainRuntime.js";
 import { resolveScopedWorkbenchTargetIds } from "./MainRuntimeWorkspace.js";
 import {
   assertDetachedWindowSessionScope,
@@ -24,8 +24,16 @@ function idleBrowserBridgeState(): BrowserBridgeControlState {
 
 export function createBrowserBridge(rt: MainRuntime): BrowserBridge {
   return new BrowserBridge({
-    openBrowserTab: (url: string) => {
-      sendEvent(rt, { type: "browser_open_url", url });
+    openBrowserTab: (url: string, meta?: { sessionId?: string; projectRoot?: string }) => {
+      const sessionId = meta?.sessionId ?? rt.browserBridge?.getState()?.sessionId ?? undefined;
+      const projectId = sessionId ? (rt.db?.getSession?.(sessionId)?.projectId ?? undefined) : undefined;
+      sendEvent(rt, {
+        type: "browser_open_url",
+        url,
+        ...(sessionId ? { sessionId } : {}),
+        ...(projectId ? { projectId } : {}),
+        source: "bridge",
+      });
     },
     emitState: (state: BrowserBridgeControlState) => {
       const targets = resolveScopedWorkbenchTargetIds(rt, { sessionId: state.sessionId });

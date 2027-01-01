@@ -65,6 +65,7 @@ interface Props {
   onOpenLocalFile?: (filePath: string) => void;
   onOpenLoom?: (loomId?: string) => void;
   onDistillRunToLoom?: (taskName: string, output: string) => void;
+  onOpenSettings?: () => void;
 }
 
 const FILTER_KEYS = {
@@ -114,6 +115,7 @@ function ScheduleWorkspace({
   onOpenLocalFile,
   onOpenLoom,
   onDistillRunToLoom,
+  onOpenSettings,
 }: Props & { project: ProjectRecord }) {
   const { t } = useT();
   const [tasks, setTasks] = useState<ScheduledTaskRecord[]>([]);
@@ -215,6 +217,14 @@ function ScheduleWorkspace({
     if (leavingEditorRef.current) return false;
     leavingEditorRef.current = true;
     try {
+      if (guard.isNew && guard.dirty) {
+        return await confirmAction({
+          title: t("sk.discardNewTitle"),
+          description: t("sk.discardNewDesc"),
+          confirmLabel: t("sk.discardChanges"),
+          tone: "danger",
+        });
+      }
       if (guard.invalidReason) {
         return await confirmAction({
           title: t("sk.discardInvalidTitle"),
@@ -223,8 +233,8 @@ function ScheduleWorkspace({
           tone: "danger",
         });
       }
-      await guard.flush();
-      return true;
+      const flushed = await guard.flush();
+      return flushed !== false;
     } finally {
       leavingEditorRef.current = false;
     }
@@ -260,10 +270,18 @@ function ScheduleWorkspace({
       return;
     }
     if (previousSelection.current !== selectedTaskId && tasks.some((task) => task.id === selectedTaskId)) {
+      if (editorGuardRef.current?.dirty) {
+        void confirmLeaveEditor().then((ok) => {
+          if (!ok || !alive.current) return;
+          previousSelection.current = selectedTaskId;
+          setPanel({ kind: "task", id: selectedTaskId, tab: "edit" });
+        });
+        return;
+      }
       previousSelection.current = selectedTaskId;
       setPanel({ kind: "task", id: selectedTaskId, tab: "edit" });
     }
-  }, [selectedTaskId, tasks]);
+  }, [selectedTaskId, tasks, confirmLeaveEditor]);
   useEffect(() => {
     if (!selectedRunId) {
       previousRunSelection.current = null;
@@ -271,10 +289,18 @@ function ScheduleWorkspace({
     }
     const matched = runs.find((run) => run.id === selectedRunId);
     if (previousRunSelection.current !== selectedRunId && matched) {
+      if (editorGuardRef.current?.dirty) {
+        void confirmLeaveEditor().then((ok) => {
+          if (!ok || !alive.current) return;
+          previousRunSelection.current = selectedRunId;
+          setPanel({ kind: "run", run: matched });
+        });
+        return;
+      }
       previousRunSelection.current = selectedRunId;
       setPanel({ kind: "run", run: matched });
     }
-  }, [selectedRunId, runs]);
+  }, [selectedRunId, runs, confirmLeaveEditor]);
   const panelIdentity =
     panel?.kind === "task" ? panel.id : panel?.kind === "run" ? panel.run.id : panel?.kind;
   useEffect(() => {
@@ -865,6 +891,7 @@ function ScheduleWorkspace({
                 hidden={panel?.kind === "task" && panel.tab === "runs"}
                 onCancel={() => closePanel(true)}
                 onDraftGuardChange={handleDraftGuardChange}
+                onOpenSettings={onOpenSettings}
                 onSaved={(saved, opts) => {
                   if (opts?.auto) {
                     const next = tasksRef.current.map((item) => (item.id === saved.id ? saved : item));

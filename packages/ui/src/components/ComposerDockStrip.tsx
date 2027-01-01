@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { Badge, Button } from "../primitives/Index.js";
 import styles from "./ComposerDockStrip.module.css";
@@ -159,7 +160,16 @@ export function QueueDock({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState("");
   const editInputRef = useRef<HTMLInputElement | null>(null);
-  const entries = queue.nextTurn;
+  const entries = useMemo(
+    () =>
+      queue.nextTurn.filter(
+        (item) =>
+          item.source !== "goal-round" &&
+          item.source !== "subagent-completed" &&
+          item.source !== "todo-reminder"
+      ),
+    [queue.nextTurn]
+  );
 
   useEffect(() => {
     if (!editingId) return;
@@ -234,7 +244,7 @@ export function QueueDock({
                   value={editingText}
                   onChange={(e) => setEditingText(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                    if (isImeComposing(e)) return;
                     if (e.key === "Enter") {
                       e.preventDefault();
                       commitEdit(item);

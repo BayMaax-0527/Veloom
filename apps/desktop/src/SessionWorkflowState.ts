@@ -559,6 +559,7 @@ export class SessionWorkflowManager {
   }
 
   disposeAll(): void {
+    const hadAny = this.sessions.size > 0;
     for (const rec of this.sessions.values()) {
       if (rec.questionWaiter) {
         this.clearQuestionWaiter(rec, { kind: "skipped", questionId: rec.questionWaiter.requestId });
@@ -570,5 +571,8 @@ export class SessionWorkflowManager {
       rec.pendingPlanReview = null;
     }
     this.sessions.clear();
+    if (hadAny) {
+      this.deps.onSessionStatusesUpdated?.({});
+    }
   }
 }

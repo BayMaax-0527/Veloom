@@ -27,7 +27,6 @@ import {
   detectSlashTrigger,
   extractExplicitSelectionFromAttachments,
   normalizeSlashCommandKey,
-  resolveDirectTemplateEnter,
   type TemplateUndoSnapshot,
 } from "./ComposerHelpers.js";
 import {
@@ -48,6 +47,7 @@ import {
   useLoomiReplicationInputs,
 } from "./LoomiComposerAttachments.js";
 import { LoomiComposerImageChip } from "./LoomiComposerImageChip.js";
+import { handleLoomiComposerKeyDown } from "./LoomiComposerKeyDown.js";
 import {
   buildLoomiComposerMenuItems,
   LoomiComposerMenu,
@@ -323,8 +323,11 @@ export function LoomiComposer({
     });
   }
 
+  const bypassedConflictTriggerRef = useRef<string | null>(null);
+
   function applyMenuItem(item: LoomiComposerMenuItem) {
     if (item.kind === "template" && item.template && slashTrigger) {
+      bypassedConflictTriggerRef.current = null;
       expandTemplateIntoDraft(item.template, input.slice(caretPos));
       return;
     }
@@ -334,6 +337,8 @@ export function LoomiComposer({
       nextText = input.slice(0, atTrigger.start) + item.insertText + input.slice(caretPos);
       nextCaret = atTrigger.start + item.insertText.length;
     } else if (slashTrigger) {
+      const pickedTrigger = /^\/([a-z0-9_-]+)/i.exec(item.insertText.trimStart())?.[1]?.toLowerCase() ?? null;
+      bypassedConflictTriggerRef.current = pickedTrigger;
       nextText =
         item.insertText +
         (item.replay ? input.slice(item.replayEnd ?? caretPos).trimStart() : input.slice(caretPos));
@@ -767,80 +772,30 @@ export function LoomiComposer({
               setCaretPos(e.target.selectionStart ?? e.target.value.length);
               setInput(e.target.value);
             }}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-              if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z") {
-                const snap = templateUndoRef.current;
-                if (snap && snap.scopeKey === key && input === snap.expandedText) {
-                  e.preventDefault();
-                  templateUndoRef.current = null;
-                  setInput(snap.previousText);
-                  setCaretPos(snap.previousCaret);
-                  requestAnimationFrame(() => {
-                    const el = area.current;
-                    if (el) {
-                      el.focus();
-                      el.setSelectionRange(snap.previousCaret, snap.previousCaret);
-                    }
-                  });
-                  return;
-                }
-              }
-              if (menuKind && menuItems.length > 0) {
-                if (e.key === "ArrowDown") {
-                  e.preventDefault();
-                  setMenuIndex((idx) => (idx + 1) % menuItems.length);
-                  return;
-                }
-                if (e.key === "ArrowUp") {
-                  e.preventDefault();
-                  setMenuIndex((idx) => (idx - 1 + menuItems.length) % menuItems.length);
-                  return;
-                }
-                if (e.key === "Enter" || e.key === "Tab") {
-                  e.preventDefault();
-                  const chosen = menuItems[menuIndex];
-                  if (chosen) applyMenuItem(chosen);
-                  return;
-                }
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setMenuDismissed(true);
-                  return;
-                }
-              }
-              if (chat && e.key === "Enter" && !e.shiftKey && !e.altKey) {
-                const direct = resolveDirectTemplateEnter(input, promptTemplates, loomiConflictKeys);
-                if (direct.kind === "expand") {
-                  e.preventDefault();
-                  expandTemplateIntoDraft(direct.template, direct.trailing);
-                  return;
-                }
-                if (direct.kind === "conflict") {
-                  e.preventDefault();
-                  setMenuDismissed(false);
-                  setCaretPos(direct.tokenEnd);
-                  requestAnimationFrame(() => {
-                    const el = area.current;
-                    if (el) {
-                      el.focus();
-                      el.setSelectionRange(direct.tokenEnd, direct.tokenEnd);
-                    }
-                  });
-                  return;
-                }
-              }
-              if (
-                e.key === "Enter" &&
-                !e.shiftKey &&
-                !e.altKey &&
-                (enterKeyMode === "enter" || e.metaKey || e.ctrlKey)
-              ) {
-                e.preventDefault();
-                void send();
-              }
-            }}
+            onKeyDown={(e) =>
+              handleLoomiComposerKeyDown({
+                e,
+                scopeKey: key,
+                input,
+                setInput,
+                setCaretPos,
+                areaRef: area,
+                templateUndoRef,
+                menuKind,
+                menuItems,
+                menuIndex,
+                setMenuIndex,
+                setMenuDismissed,
+                applyMenuItem,
+                chat,
+                enterKeyMode,
+                promptTemplates,
+                conflictKeys: loomiConflictKeys,
+                bypassedConflictTrigger: bypassedConflictTriggerRef.current,
+                expandTemplateIntoDraft,
+                onSend: send,
+              })
+            }
           />
           <div className={styles.trailing}>
             {speech.active ? (

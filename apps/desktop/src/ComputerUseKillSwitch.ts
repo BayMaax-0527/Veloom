@@ -692,7 +692,9 @@ export class ComputerUseKillSwitch {
           win.webContents.on("will-navigate", (e) => e.preventDefault());
           win.webContents.on("will-attach-webview", (e) => e.preventDefault());
           win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-          win.setContentProtection(true);
+          if (process.platform !== "linux") {
+            win.setContentProtection(true);
+          }
           if (process.platform === "darwin") {
             win.setAlwaysOnTop(true, "screen-saver");
             win.setVisibleOnAllWorkspaces(true, {

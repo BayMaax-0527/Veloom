@@ -201,6 +201,8 @@ export class AppAutoUpdater {
   private readonly allowLoopbackHttp: boolean;
   private status: AppUpdaterStatus;
   private latestAsset: UpdatePlatformAsset | null = null;
+  private inFlightCheck: Promise<AppUpdaterStatus> | null = null;
+  private activeAbortController: AbortController | null = null;
 
   constructor(options: AppAutoUpdaterOptions) {
     this.currentVersion = options.currentVersion;
@@ -243,9 +245,39 @@ export class AppAutoUpdater {
     return { ...this.status };
   }
 
+  abort(): void {
+    this.activeAbortController?.abort(new Error("Updater aborted"));
+    this.activeAbortController = null;
+  }
+
+  private createManagedSignal(callerSignal?: AbortSignal): {
+    signal: AbortSignal;
+    cleanup: () => void;
+  } {
+    const controller = new AbortController();
+    this.activeAbortController = controller;
+    const onCallerAbort = () => controller.abort(callerSignal?.reason);
+    if (callerSignal) {
+      if (callerSignal.aborted) controller.abort(callerSignal.reason);
+      else callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+    }
+    return {
+      signal: controller.signal,
+      cleanup: () => {
+        callerSignal?.removeEventListener("abort", onCallerAbort);
+        if (this.activeAbortController === controller) {
+          this.activeAbortController = null;
+        }
+      },
+    };
+  }
+
   async checkForUpdates(signal?: AbortSignal): Promise<AppUpdaterStatus> {
     if (this.status.state === "downloading") {
       return this.getStatus();
+    }
+    if (this.inFlightCheck) {
+      return this.inFlightCheck;
     }
     if (!this.feedUrl) {
       this.status = {
@@ -258,53 +290,77 @@ export class AppAutoUpdater {
       state: "checking",
       currentVersion: this.currentVersion,
     };
-    try {
-      const safeUrl = validateUpdateFeedUrl(this.feedUrl, this.allowLoopbackHttp);
-      await this.assertPublicUpdateHost(safeUrl);
-      const res = await this.fetchImpl(safeUrl, { signal, redirect: "error" });
-      if (!res.ok) {
-        throw new Error(`Update check failed with HTTP ${res.status}`);
-      }
-      const rawText = await readResponseTextCapped(res, MAX_MANIFEST_BYTES);
-      const json = JSON.parse(rawText) as unknown;
-      const manifest = parseUpdateManifest(json);
-      const checkedAt = new Date().toISOString();
-      const asset = manifest.platforms[this.platformKey] ?? null;
-      if (compareSemver(manifest.version, this.currentVersion) > 0 && asset) {
-        const safeAsset = validateUpdateFeedUrl(asset.url, this.allowLoopbackHttp);
-        await this.assertPublicUpdateHost(safeAsset);
-        this.latestAsset = asset;
-        this.status = {
-          state: "available",
-          currentVersion: this.currentVersion,
-          availableVersion: manifest.version,
-          releaseDate: manifest.releaseDate,
-          notes: manifest.notes,
-          checkedAt,
-        };
-      } else {
+    const managed = this.createManagedSignal(signal);
+    const work = (async () => {
+      try {
+        const safeUrl = validateUpdateFeedUrl(this.feedUrl!, this.allowLoopbackHttp);
+        await this.assertPublicUpdateHost(safeUrl);
+        const res = await this.fetchImpl(safeUrl, { signal: managed.signal, redirect: "error" });
+        if (!res.ok) {
+          throw new Error(`Update check failed with HTTP ${res.status}`);
+        }
+        const rawText = await readResponseTextCapped(res, MAX_MANIFEST_BYTES);
+        const json = JSON.parse(rawText) as unknown;
+        const manifest = parseUpdateManifest(json);
+        const checkedAt = new Date().toISOString();
+        const asset = manifest.platforms[this.platformKey] ?? null;
+        if (compareSemver(manifest.version, this.currentVersion) > 0) {
+          if (!asset) {
+            this.latestAsset = null;
+            this.status = {
+              state: "error",
+              currentVersion: this.currentVersion,
+              availableVersion: manifest.version,
+              releaseDate: manifest.releaseDate,
+              checkedAt,
+              error: `No update package available for platform ${this.platformKey}`,
+            };
+            return this.getStatus();
+          }
+          const safeAsset = validateUpdateFeedUrl(asset.url, this.allowLoopbackHttp);
+          await this.assertPublicUpdateHost(safeAsset);
+          this.latestAsset = asset;
+          this.status = {
+            state: "available",
+            currentVersion: this.currentVersion,
+            availableVersion: manifest.version,
+            releaseDate: manifest.releaseDate,
+            notes: manifest.notes,
+            checkedAt,
+          };
+        } else {
+          this.latestAsset = null;
+          this.status = {
+            state: "up_to_date",
+            currentVersion: this.currentVersion,
+            checkedAt,
+          };
+        }
+        return this.getStatus();
+      } catch (err) {
         this.latestAsset = null;
         this.status = {
-          state: "up_to_date",
+          state: "error",
           currentVersion: this.currentVersion,
-          checkedAt,
+          checkedAt: new Date().toISOString(),
+          error: err instanceof Error ? err.message : String(err),
         };
+        return this.getStatus();
+      } finally {
+        managed.cleanup();
+        this.inFlightCheck = null;
       }
-      return this.getStatus();
-    } catch (err) {
-      this.latestAsset = null;
-      this.status = {
-        state: "error",
-        currentVersion: this.currentVersion,
-        checkedAt: new Date().toISOString(),
-        error: err instanceof Error ? err.message : String(err),
-      };
-      return this.getStatus();
-    }
+    })();
+    this.inFlightCheck = work;
+    return work;
   }
 
   async downloadAvailableUpdate(signal?: AbortSignal): Promise<AppUpdaterStatus> {
-    if (this.status.state !== "available" || !this.latestAsset || !this.status.availableVersion) {
+    const canDownload =
+      (this.status.state === "available" || this.status.state === "error") &&
+      Boolean(this.latestAsset) &&
+      Boolean(this.status.availableVersion);
+    if (!canDownload || !this.latestAsset || !this.status.availableVersion) {
       return this.getStatus();
     }
     const version = this.status.availableVersion;
@@ -313,6 +369,7 @@ export class AppAutoUpdater {
     this.status = {
       ...this.status,
       state: "downloading",
+      error: undefined,
     };
     const safeVersion = version.replace(/[^0-9A-Za-z._-]/g, "_");
     const updateDir = join(this.dataDir, "updates", safeVersion);
@@ -322,13 +379,18 @@ export class AppAutoUpdater {
     const safeName = !rawBase || /^\.+$/.test(rawBase) ? `veloom-${safeVersion}.bin` : rawBase;
     const tempPath = join(updateDir, `${safeName}.tmp`);
     const finalPath = join(updateDir, safeName);
+    const managed = this.createManagedSignal(signal);
     try {
-      const res = await this.fetchImpl(safeAssetUrl, { signal, redirect: "error" });
+      const res = await this.fetchImpl(safeAssetUrl, { signal: managed.signal, redirect: "error" });
       if (!res.ok) throw new Error(`Update download failed with HTTP ${res.status}`);
       const declaredLen = Number(res.headers.get("content-length") ?? "0");
       if (Number.isFinite(declaredLen) && declaredLen > MAX_DOWNLOAD_BYTES) {
         await res.body?.cancel().catch(() => {});
         throw new Error("Update payload size out of bounds");
+      }
+      if (asset.size > 0 && declaredLen > asset.size) {
+        await res.body?.cancel().catch(() => {});
+        throw new Error(`Update payload size mismatch (expected ${asset.size}, got ${declaredLen})`);
       }
       const hash = createHash("sha256");
       let totalBytes = 0;
@@ -427,6 +489,10 @@ export class AppAutoUpdater {
         await moveToSystemTrash(tempPath).catch(() => {});
         throw new Error("Update SHA-256 verification failed");
       }
+      if (asset.size > 0 && totalBytes !== asset.size) {
+        await moveToSystemTrash(tempPath).catch(() => {});
+        throw new Error(`Update payload size mismatch (expected ${asset.size}, got ${totalBytes})`);
+      }
       await atomicReplaceFile(tempPath, finalPath);
       this.status = {
         ...this.status,
@@ -442,6 +508,8 @@ export class AppAutoUpdater {
         error: err instanceof Error ? err.message : String(err),
       };
       return this.getStatus();
+    } finally {
+      managed.cleanup();
     }
   }
 }

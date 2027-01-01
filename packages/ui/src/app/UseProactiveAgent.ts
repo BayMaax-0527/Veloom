@@ -75,6 +75,8 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
   const actionWriting = useRef(false);
   const windowAnchorRef = useRef<AgentTurnTarget | null>(null);
   windowAnchorRef.current = windowAnchor;
+  const viewRef = useRef<LiteView | undefined>(view);
+  viewRef.current = view;
   // The host already counts permitted turns beyond the window. If it reached
   // the live edge at entry, later replies can also arrive inside the window.
   const historyEdge = useRef<{ time: number; ids: Set<string> } | null>(null);
@@ -117,7 +119,7 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
       if (token !== generation.current) return;
       setError(formatIpcError(e, translate("ah.agent.loadFailed")));
     }
-  }, [limit]);
+  }, [limit, setError]);
 
   const jumpToTurn = useCallback(
     async (target: AgentTurnTarget, opts?: { recordOrigin?: boolean }): Promise<{ found: boolean }> => {
@@ -135,6 +137,10 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
         });
         if (token !== generation.current) return { found: false };
         if (next.window?.anchorFound === false) {
+          if (!viewRef.current) {
+            await refresh();
+          }
+          setError(translate("ah.agent.historyUnavailable"));
           return { found: false };
         }
         if (opts?.recordOrigin !== false) {
@@ -166,7 +172,7 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
         return { found: false };
       }
     },
-    []
+    [refresh, setError]
   );
 
   const returnToLatest = useCallback(async () => {
@@ -185,7 +191,10 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
       return;
     }
     setOriginStack((stack) => stack.slice(0, -1));
-    await jumpToTurn(prev, { recordOrigin: false });
+    const res = await jumpToTurn(prev, { recordOrigin: false });
+    if (!res.found) {
+      await returnToLatest();
+    }
   }, [originStack, returnToLatest, jumpToTurn]);
 
   const searchTimeline = useCallback(async (params: AgentSearchParams): Promise<LiteSearchResult | null> => {

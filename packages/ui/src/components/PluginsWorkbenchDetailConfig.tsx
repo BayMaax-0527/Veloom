@@ -7,6 +7,7 @@ import {
   normalizeOAuthCallbackPort,
   type PluginAuthProbeResult,
 } from "@veloom/shared";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { Loader2, LogIn, RefreshCw, Terminal } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -761,7 +762,7 @@ export function PluginsWorkbenchDetailConfig({
                         setSettingDrafts((prev) => ({ ...prev, [field.key]: e.target.value }));
                       }}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                        if (e.key === "Enter" && !isImeComposing(e)) {
                           e.preventDefault();
                           void handleSaveDeclarativeSetting(field.key, currentValue, field.label);
                         }

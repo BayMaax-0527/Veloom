@@ -263,5 +263,10 @@ export const EN_SCHEDULES = {
   "sk.discardInvalidTitle": "Discard unsaved invalid changes?",
   "sk.discardInvalidDesc":
     "Current edits cannot be auto-saved ({reason}). Closing now will discard your changes.",
+  "sk.discardNewTitle": "Discard unsaved new task?",
+  "sk.discardNewDesc": "Closing or switching away now will discard this new scheduled task draft.",
+  "sk.noReadyProviderHint":
+    "No execution engine is ready. Configure and enable an engine in Settings before creating this task.",
+  "sk.configureEngineBtn": "Configure Engine",
   "sk.discardChanges": "Discard changes",
 } as const;

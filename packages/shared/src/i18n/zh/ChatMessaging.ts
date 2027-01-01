@@ -201,6 +201,8 @@ export const ZH_CHAT_MESSAGING = {
   "cm.elicit.errMinVal": "「{title}」不能小于 {min}",
   "cm.elicit.errNumber": "「{title}」必须为有效数字",
   "cm.elicit.errPattern": "「{title}」格式不符合要求",
+  "cm.elicit.errPatternTooLong": "「{title}」长度不能超过 {count} 个字符以完成格式校验",
+  "cm.elicit.errInvalidUrl": "授权链接缺失或协议不受支持（仅允许 http/https）",
   "cm.elicit.errRequired": "请填写「{title}」",
   "cm.elicit.errSelectOne": "请至少选择一项「{title}」",
   "cm.elicit.errSelectValid": "请为「{title}」选择有效选项",

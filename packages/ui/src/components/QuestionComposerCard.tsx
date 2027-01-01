@@ -1,7 +1,8 @@
 import type { UserQuestionRequest, UserQuestionSubmitInput } from "@veloom/shared";
 import { Check, ChevronDown, Clock, HelpCircle } from "lucide-react";
 import type React from "react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { Badge, Button, Card, CardBody, CardHeader, Input } from "../primitives/Index.js";
 import styles from "./ComposerInteractionTakeover.module.css";
@@ -25,8 +26,20 @@ export function QuestionComposerCard({ request, onAnswer, onMinimize }: Question
   const [customText, setCustomText] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const submittingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const activeIdRef = useRef(request.id);
+  activeIdRef.current = request.id;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   if (trackedRequestId !== request.id) {
+    submittingRef.current = false;
     setTrackedRequestId(request.id);
     setSelectedValues([]);
     setCustomText("");
@@ -38,7 +51,7 @@ export function QuestionComposerCard({ request, onAnswer, onMinimize }: Question
   const canSubmit = !submitting && (selectedValues.length > 0 || trimmedCustom.length > 0);
 
   const toggleOption = (optionValue: string) => {
-    if (submitting) return;
+    if (submitting || submittingRef.current) return;
     setError(null);
     setSelectedValues((prev) => {
       if (isMulti) {
@@ -49,18 +62,25 @@ export function QuestionComposerCard({ request, onAnswer, onMinimize }: Question
   };
 
   const submitPayload = async (payload: UserQuestionSubmitInput) => {
-    if (submitting) return;
+    if (submittingRef.current) return;
+    const reqId = request.id;
+    submittingRef.current = true;
     setSubmitting(true);
     setError(null);
     try {
       const result = await onAnswer(payload);
+      if (!mountedRef.current || activeIdRef.current !== reqId) return;
       if (result && !result.ok) {
         setError(result.error || t("error.actionFailed"));
       }
     } catch (err) {
+      if (!mountedRef.current || activeIdRef.current !== reqId) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setSubmitting(false);
+      if (activeIdRef.current === reqId) {
+        submittingRef.current = false;
+        if (mountedRef.current) setSubmitting(false);
+      }
     }
   };
 
@@ -81,7 +101,7 @@ export function QuestionComposerCard({ request, onAnswer, onMinimize }: Question
   };
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (isImeComposing(e)) return;
     if (e.key === "Escape") {
       e.preventDefault();
       onMinimize?.();
