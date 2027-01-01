@@ -68,7 +68,7 @@ test("inspectHostPathsForChat handles external files, folders, workspace files, 
     const pdfAtt = byName.get("budget.pdf")!;
     assert.equal(pdfAtt.kind, "file");
     assert.equal(pdfAtt.isExternal, true);
-    assert.equal(pdfAtt.path, realpathSync(extPdf));
+    assert.equal(pdfAtt.path, (realpathSync.native ?? realpathSync)(extPdf));
 
     const pngAtt = byName.get("diagram.png")!;
     assert.equal(pngAtt.kind, "image");

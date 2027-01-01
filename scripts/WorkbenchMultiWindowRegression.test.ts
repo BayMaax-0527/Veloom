@@ -686,14 +686,18 @@ test("ProjectTerminalManager: create(ownerWindowId), attach replays buffer & upd
     await moveToSystemTrash(workDir).catch(noop);
   });
   const hasData = (id: string, text: string) =>
-    events.some((ev) => ev.type === "data" && ev.id === id && ev.data.includes(text));
+    events.reduce((s, e) => (e.type === "data" && e.id === id ? s + e.data : s), "").includes(text);
   const termMain = mgr.create(workDir, 80, 24, { ownerWindowId: "main" });
   const termDet = mgr.create(workDir, 80, 24, { ownerWindowId: "det-alpha" });
   deq([mgr.getOwner(termMain.id), mgr.getOwner(termDet.id), mgr.activeCount()], ["main", "det-alpha", 2]);
-
-  const m1 = "__WB_PTY_ATTACH_OK_1__";
-  eq(mgr.write(termDet.id, `printf "${m1}\\n"\n`), true);
-  await waitFor(() => hasData(termDet.id, m1));
+  const isWin = process.platform === "win32";
+  const waitMs = isWin ? 12_000 : 4000;
+  const cmd = isWin && /^cmd(?:\.exe)?$/i.test(termDet.shell);
+  const say = (a: string, b: string) =>
+    !isWin ? `printf "${a}${b}\\n"\n` : cmd ? `echo ${a}^${b}\r\n` : `Write-Output ("${a}"+"${b}")\r\n`;
+  const [m1, m2] = ["__WB_PTY_ATTACH_OK_1__", "__WB_PTY_STILL_ALIVE_2__"];
+  eq(mgr.write(termDet.id, say("__WB_PTY_ATTACH_", "OK_1__")), true);
+  await waitFor(() => hasData(termDet.id, m1), waitMs);
   const att = mgr.attach(termDet.id, "det-beta");
   deq([att.ok, att.alive, mgr.getOwner(termDet.id), mgr.activeCount()], [true, true, "det-beta", 2]);
   ok(att.bufferedOutput.includes(m1));
@@ -701,12 +705,10 @@ test("ProjectTerminalManager: create(ownerWindowId), attach replays buffer & upd
     events.some((ev) => ev.type === "exit" && ev.id === termDet.id),
     false
   );
-
   deq([mgr.disposeByOwner("main"), mgr.activeCount(), mgr.getOwner(termMain.id)], [1, 1, null]);
   deq([mgr.attach(termMain.id).ok, mgr.getOwner(termDet.id)], [false, "det-beta"]);
-  const m2 = "__WB_PTY_STILL_ALIVE_2__";
-  eq(mgr.write(termDet.id, `printf "${m2}\\n"\n`), true);
-  await waitFor(() => hasData(termDet.id, m2));
+  eq(mgr.write(termDet.id, say("__WB_PTY_STILL_", "ALIVE_2__")), true);
+  await waitFor(() => hasData(termDet.id, m2), waitMs);
   ok(mgr.attach(termDet.id).bufferedOutput.includes(m2));
   mgr.disposeAll();
   deq([mgr.activeCount(), mgr.attach(termDet.id).ok], [0, false]);

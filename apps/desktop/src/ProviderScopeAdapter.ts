@@ -57,7 +57,7 @@ function normalizeGlobDir(dirPath: string): string | null {
   const trimmed = dirPath.trim();
   if (!trimmed || /[*?]/.test(trimmed)) return null;
   const canonical = canonicalPathForContainment(resolve(trimmed)) ?? resolve(trimmed);
-  return canonical.replace(/[\\/]+$/, "");
+  return canonical.replaceAll("\\", "/").replace(/\/+$/, "");
 }
 
 function parseJsonObjectSafe(raw: string | undefined): Record<string, unknown> {

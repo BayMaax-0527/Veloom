@@ -22,8 +22,8 @@ import { moveToQuarantineTrashDirSync, moveToSystemTrash } from "./SafeTrash.js"
 import { SPACE_INBOX_DIR_NAME } from "./SpaceInbox.js";
 import {
   assertValidFilenameSegment,
+  canonicalPathsEqualSync,
   isDirectCanonicalMatchAsync,
-  pathsEqual,
   renameSyncWithWinRetry,
   safeRelativeInsideRoot,
 } from "./WinFsHelpers.js";
@@ -85,7 +85,7 @@ export async function resolveProjectPath(
         if (
           prefixReal &&
           (await isDirectCanonicalMatchAsync(prefix, prefixReal)) &&
-          pathsEqual(prefixReal, realRoot)
+          canonicalPathsEqualSync(prefixReal, realRoot)
         ) {
           local = targetParts.slice(rootParts.length).join(sep);
         }
@@ -283,8 +283,8 @@ export async function renameProjectItem(
   newName: string
 ): Promise<string> {
   const source = await resolveProjectPath(rootPath, sourcePath);
-  if (pathsEqual(source, resolve(rootPath))) throw new Error("不能重命名项目根目录");
-  if (pathsEqual(source, join(resolve(rootPath), SPACE_INBOX_DIR_NAME))) {
+  if (canonicalPathsEqualSync(source, resolve(rootPath))) throw new Error("不能重命名项目根目录");
+  if (canonicalPathsEqualSync(source, join(resolve(rootPath), SPACE_INBOX_DIR_NAME))) {
     throw new Error(`不能重命名「${SPACE_INBOX_DIR_NAME}」根目录`);
   }
   const cleaned = assertValidFilenameSegment(newName);

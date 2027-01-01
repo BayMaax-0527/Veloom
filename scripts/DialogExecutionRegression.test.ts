@@ -47,6 +47,7 @@ const { compactSessionHistory } = await import("../apps/desktop/src/SettingsSyst
 const { handleAcpPermissionRequest, pickAllowOption } = await import("../apps/desktop/src/MainAcpPrompts.js");
 const { requestDirectPermission } = await import("../apps/desktop/src/DirectPermission.js");
 const { executeWorkspaceRunCommand } = await import("../apps/desktop/src/WorkspaceToolsCommand.js");
+const { hasNativeFileSandbox } = await import("../apps/desktop/src/OsSandboxRunner.js");
 const { invalidateSessionApprovals, invalidateTaskApprovals } = await import(
   "../apps/desktop/src/MainRuntime.js"
 );
@@ -254,29 +255,30 @@ test("C03 verified API receives only the older range, no failed text, and cancel
 
 test("T04 commands bind remembered approval to the actual cwd and environment without exposing values", async (t) => {
   const { rt, id, decision, cards, project } = fixture(t);
+  const native = hasNativeFileSandbox();
   decision.choose = "allow_always";
-  const ask = async (cwd: string, tenant: string) => {
+  const keys: string[] = [];
+  const cases = ["apps|private-a", "apps|private-a", "packages|private-a", "packages|private-b"];
+  for (const [cwd, tenant] of cases.map((s) => s.split("|"))) {
     let approved = false;
     await executeWorkspaceRunCommand({
       projectRoot: project.path,
       args: { command: "node --version", cwd },
       runtimeEnv: { extraPathDirs: [], customVars: { TENANT: tenant } },
       resolveProjectTarget: async (path) => path,
-      permit: async (request) => {
-        assert.doesNotMatch(request.rememberKey!, /private/);
-        approved = await requestDirectPermission(rt, id, request);
+      permit: async (req) => {
+        assert.doesNotMatch(req.rememberKey!, /private/);
+        keys.push(req.rememberKey!);
+        if (!native) assert.deepEqual([req.requireLiveConfirm, req.onceOnly], [true, true]);
+        approved = await requestDirectPermission(rt, id, req);
         return false;
       },
       denied: () => ({ outputText: "dry run" }),
     });
-    assert.ok(approved);
-  };
-  await ask("apps", "private-a");
-  await ask("apps", "private-a");
-  assert.equal(cards.length, 1);
-  await ask("packages", "private-a");
-  await ask("packages", "private-b");
-  assert.equal(cards.length, 3);
+    assert.equal(approved, native);
+  }
+  assert.deepEqual([keys[0], cards.length], [keys[1], native ? 3 : 4]);
+  assert.ok(keys[1] !== keys[2] && keys[2] !== keys[3]);
 });
 
 test("T05 T06 immediate responses, two conversations, A → B → A and revocation before cache writeback", async (t) => {
@@ -729,8 +731,14 @@ for (const variant of ["ask", "assist", "managed", "full", "readonly"] as const)
       if (variant === "assist" || variant === "full") {
         assert.ok(!(await run("write_project_file", { path: "original.md", content: "updated" })).isError);
         assert.equal(await readFile(original, "utf8"), "updated");
-        assert.ok(!(await run("veloom_run_command", { command: "node --version" })).isError);
-        assert.equal(cards.length, 0);
+        const runCmd = () => run("veloom_run_command", { command: "node --version" });
+        const native = hasNativeFileSandbox();
+        assert.equal(Boolean((await runCmd()).isError), !native);
+        if (!native) {
+          decision.choose = "allow_once";
+          assert.ok(!(await runCmd()).isError);
+        }
+        assert.equal(cards.length, native ? 0 : 2);
         current = false;
         assert.equal(
           (await run("write_project_file", { path: "original.md", content: "bad" })).isError,

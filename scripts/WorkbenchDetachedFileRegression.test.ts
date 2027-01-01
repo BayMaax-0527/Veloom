@@ -763,8 +763,9 @@ test("Audit #3 & #6: terminal IPC enforces PTY ownership per detached window, re
     shell?: string;
   };
   deq([liveAtt.ok, liveAtt.alive, liveAtt.shell], [true, true, det1Pty.shell]);
-  eq(((await call("veloom:terminal:write", det1Ev, det1Pty.id, "exit 0\n")) as { ok: boolean }).ok, true);
-  const deadline = Date.now() + 4000;
+  const exitCmd = process.platform === "win32" ? "exit 0\r\n" : "exit 0\n";
+  eq(((await call("veloom:terminal:write", det1Ev, det1Pty.id, exitCmd)) as { ok: boolean }).ok, true);
+  const deadline = Date.now() + (process.platform === "win32" ? 12_000 : 4000);
   while (Date.now() < deadline && !events.some((e) => e.type === "exit" && e.id === det1Pty.id)) {
     await new Promise((r) => setTimeout(r, 25));
   }

@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute } from "node:path";
 import {
   documentIdentity,
   readStructuredDocument,
   type DocumentScope,
 } from "@veloom/shared/DocumentReader.js";
 import type { PromptAttachment } from "@veloom/shared/Types.js";
+import { canonicalPathsEqualSync, isDirectCanonicalMatchAsync } from "@veloom/shared/WinFsHelpers.js";
 import { transcodeHeicFileToJpegBuffer, type TranscodeHeicOptions } from "./HeicImageIntake.js";
 import { isBlockedSensitiveHostPath } from "./SecurityRules.js";
 
@@ -41,7 +42,15 @@ export async function resolveAttachmentPath(path: string, access: DocumentAccess
   } catch {
     if (!isAbsolute(path)) return null;
     const real = await realpath(path).catch(() => null);
-    if (!real || real !== resolve(path) || !access.authorizedLocalPaths.has(real)) return null;
+    if (
+      !real ||
+      !(await isDirectCanonicalMatchAsync(path, real)) ||
+      !(
+        access.authorizedLocalPaths.has(real) ||
+        [...access.authorizedLocalPaths].some((entry) => canonicalPathsEqualSync(entry, real))
+      )
+    )
+      return null;
     readablePath = real;
     insideProject = false;
   }

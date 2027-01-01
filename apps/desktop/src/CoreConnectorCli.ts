@@ -104,7 +104,7 @@ export async function trustedSource(host: ConnectorHost, plugin: PluginManifest)
     trusted.cli?.command &&
       plugin.cli?.command &&
       trusted.version === plugin.version &&
-      basename(trusted.cli.command.trim()) === basename(plugin.cli.command.trim()) &&
+      sameCliCommandBasename(trusted.cli.command.trim(), plugin.cli.command.trim()) &&
       hash(trusted.cli.authProbe ?? null) === hash(plugin.cli.authProbe ?? null),
     "插件程序、版本或账号检查声明未通过核对"
   );
@@ -129,7 +129,7 @@ const TRUSTED_CLI_OVERRIDE_UNIX_DIRS = [
   "/Applications/LibreOffice.app/Contents/MacOS",
 ];
 
-function sameCliCommandBasename(a: string, b: string): boolean {
+export function sameCliCommandBasename(a: string, b: string): boolean {
   const ba = basename(a);
   const bb = basename(b);
   if (ba === bb) return true;

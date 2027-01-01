@@ -259,7 +259,14 @@ test("ProviderScopeAdapter enforces OpenCode v2 external_directory:ask, hard den
     assert.equal(rules[0]?.effect, "ask");
     const templateRule = rules.findIndex((r) => r.resource === "*.env.example" && r.effect === "allow");
     assert.ok(templateRule >= 0);
-    assert.ok(rules.some((r, i) => i > templateRule && r.effect === "deny" && r.resource.includes(dataDir)));
+    assert.ok(
+      rules.some(
+        (r, i) =>
+          i > templateRule &&
+          r.effect === "deny" &&
+          r.resource.replaceAll("\\", "/").includes(dataDir.replaceAll("\\", "/"))
+      )
+    );
     assert.ok(rules.some((r, i) => i > templateRule && r.effect === "deny" && r.resource.includes(".ssh")));
 
     const launch = applyProviderScopeLaunchPolicy({

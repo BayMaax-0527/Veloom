@@ -107,7 +107,7 @@ export function normalizeProjectPathForCompare(
   if (platform === process.platform) {
     candidate = resolve(candidate);
     try {
-      candidate = realpathSync(candidate);
+      candidate = (realpathSync.native ?? realpathSync)(candidate);
     } catch {
       // Directory may not exist yet (e.g. unit tests or unmounted volume); fall back to lexical path.
     }

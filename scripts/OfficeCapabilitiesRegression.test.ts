@@ -201,7 +201,7 @@ test("Direct API WorkspaceTools exposes and executes veloom_generate_docx/xlsx/p
       });
       assert.ok(!res.isError, res.outputText);
       assert.equal(written.length, 1);
-      assert.ok(written[0].endsWith("deliverables/汇报.docx"));
+      assert.ok(written[0].replaceAll("\\", "/").endsWith("deliverables/汇报.docx"));
     } finally {
       await toolset.dispose();
     }

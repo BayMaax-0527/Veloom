@@ -130,7 +130,7 @@ test("AGENT_IPC_SCHEMAS validates 2-arg and 3-arg steer/queueFollowup plus editQ
 });
 
 test("Direct API abortOnMidStreamSteer cuts in immediately during prose streaming and persists both messages", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "veloom-steer-direct-"));
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "veloom-steer-direct-")));
   const db = new VeloomDatabase(join(dir, "test.sqlite"));
   const proj = db.upsertProject("SteerProj", dir);
   const sess = db.createSession(proj.id, "api:p-steer", "gpt-test");
@@ -318,7 +318,7 @@ test("ACP 3-tier steering strategy detection, extension RPC, and concurrent_prom
   assert.equal(parseAcpExtensionSteerOutcome({ status: "error" }), "failed");
 
   // Exercise Tier 1 extension handler + unsupported downgrade + Tier 2 concurrent_prompt handler
-  const dir = mkdtempSync(join(tmpdir(), "veloom-steer-acp-"));
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "veloom-steer-acp-")));
   const db = new VeloomDatabase(join(dir, "test.sqlite"));
   const proj = db.upsertProject("AcpProj", dir);
   const sess = db.createSession(proj.id, "antigravity", "agy-1");
@@ -401,7 +401,7 @@ test("ACP 3-tier steering strategy detection, extension RPC, and concurrent_prom
   // Tier 2 concurrent_prompt launches promptConcurrent and registers in tracker
   entry.steerStrategy = "concurrent_prompt";
   const { prepareReplicationTurn } = await import("../apps/desktop/src/ReplicationTurn.js");
-  const more = join(realpathSync(dir), "more.csv");
+  const more = join(dir, "more.csv");
   writeFileSync(more, "period,amount\n3,1");
   entry.activeReplication = await prepareReplicationTurn(
     rtStub,

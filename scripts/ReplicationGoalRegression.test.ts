@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import type { MessageRecord, PromptAttachment, SessionGoalState } from "@veloom/shared/Types.js";
@@ -177,7 +177,7 @@ for (const legacy of [false, true]) {
       prepareInputCopies: async (_session: string, id: string, paths: Set<string>) => {
         copies.set(id, [...(copies.get(id) ?? []), ...paths]);
         await duringCopy?.(id);
-        return [...paths].map((source) => ({ source, path: join(root, id, source) }));
+        return [...paths].map((source) => ({ source, path: join(root, id, basename(source)) }));
       },
       existingFiles: async () => [],
       finish: async (_session: string, id: string) => copies.delete(id),
@@ -225,7 +225,7 @@ for (const legacy of [false, true]) {
         if (id === temporary) resumed = await resume();
       };
       const update = await turn.supplement([{ ...current, replicationRole: "source" }]);
-      assert.ok(update.includes(join(root, waiting.id, current.path)), update);
+      assert.ok(update.includes(JSON.stringify(join(root, waiting.id, basename(current.path)))), update);
       assert.equal(turn.roles.get(current.path), "source");
     }
     assert.ok(resumed);
@@ -235,7 +235,10 @@ for (const legacy of [false, true]) {
     assert.ok(!copies.has(temporary));
     assert.equal(turn.roles.get(inferred.path), "target");
     assert.deepEqual(turn.explicitTargets, new Set([extra.path]));
-    assert.ok(resumed.context.includes(extra.path) && !resumed.context.includes(hidden.path));
+    assert.ok(
+      resumed.context.includes(JSON.stringify(extra.path)) &&
+        !resumed.context.includes(JSON.stringify(hidden.path))
+    );
     const restarted = f.restart();
     assert.equal(restarted.replicationFiles(sid, temporary), undefined);
     const files = restarted.replicationFiles(sid, waiting.id)!;

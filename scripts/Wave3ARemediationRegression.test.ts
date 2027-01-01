@@ -79,7 +79,7 @@ test("P2-R1-A-P0-3: ProviderScopeAdapter carves out plugin-cli-runtime read-only
   await mkdir(dataDir, { recursive: true });
   await mkdir(projDir, { recursive: true });
   const { realpath } = await import("node:fs/promises");
-  const realDataDir = await realpath(dataDir);
+  const realDataDir = (await realpath(dataDir)).replaceAll("\\", "/");
   const cliDir = `${realDataDir}/plugin-cli-runtime`;
   const cuaDir = `${cliDir}/dsh-cua`;
   const v2 = buildOpenCodeV2PermissionRules({ dataDir: realDataDir, projectPath: await realpath(projDir) });

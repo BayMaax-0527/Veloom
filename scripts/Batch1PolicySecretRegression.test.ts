@@ -819,7 +819,7 @@ test("R3-P1-03 runtime: WorkspaceToolsCommand strips loader env vars from custom
       args: {
         command:
           process.platform === "win32"
-            ? "echo %SAFE_TEST_VAR%|%NODE_OPTIONS%|%LD_PRELOAD%|%DYLD_INSERT_LIBRARIES%"
+            ? `${JSON.stringify(process.execPath)} -e "console.log([process.env.SAFE_TEST_VAR,process.env.NODE_OPTIONS,process.env.LD_PRELOAD,process.env.DYLD_INSERT_LIBRARIES].join('|'))"`
             : 'printf "%s|%s|%s|%s" "$SAFE_TEST_VAR" "$NODE_OPTIONS" "$LD_PRELOAD" "$DYLD_INSERT_LIBRARIES"',
       },
       projectRoot,

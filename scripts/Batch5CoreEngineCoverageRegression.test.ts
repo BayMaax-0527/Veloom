@@ -2,21 +2,11 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import { EndpointCircuitBreaker, type TurnInbox } from "@veloom/acp-gateway";
 import { MASKED_SECRET, maskApiProfileForIpc } from "@veloom/config-store";
-import { DEFAULT_APP_PREFERENCES } from "../packages/config-store/src/Store.js";
-import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
-import type {
-  ApiProviderProfile,
-  ProviderConfigState,
-  StreamEvent,
-  TerminalEvent,
-  UsageInfo,
-} from "../packages/shared/src/Types.js";
-import type { WebSearchGroundingPayload } from "../packages/shared/src/WebSearchTypes.js";
-import { requestOpenAiResponses } from "../packages/acp-gateway/src/ApiOpenAiResponses.js";
 import { AgentTeamBoard } from "../apps/desktop/src/AgentTeamBoard.js";
 import { CrossSessionDispatchGuard } from "../apps/desktop/src/CrossSessionTools.js";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
@@ -30,6 +20,17 @@ import { ProviderConfigCache } from "../apps/desktop/src/ProviderConfigCache.js"
 import { SessionRecoveryManager } from "../apps/desktop/src/SessionRecovery.js";
 import { SessionWorkflowManager } from "../apps/desktop/src/SessionWorkflowState.js";
 import { WebSearchSessionGrantRegistry } from "../apps/desktop/src/WebSearchPolicy.js";
+import { requestOpenAiResponses } from "../packages/acp-gateway/src/ApiOpenAiResponses.js";
+import { DEFAULT_APP_PREFERENCES } from "../packages/config-store/src/Store.js";
+import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
+import type {
+  ApiProviderProfile,
+  ProviderConfigState,
+  StreamEvent,
+  TerminalEvent,
+  UsageInfo,
+} from "../packages/shared/src/Types.js";
+import type { WebSearchGroundingPayload } from "../packages/shared/src/WebSearchTypes.js";
 
 const mockElectron = {
   ipcHandlers: new Map<string, (...args: unknown[]) => unknown>(),
@@ -78,14 +79,14 @@ function noop(): void {
   // intentional no-op
 }
 
-function makeFakeWindow(events: StreamEvent[]) {
+function makeFakeWindow(events: StreamEvent[], appRoot = "/app") {
   const wc = {
     id: 101,
     isDestroyed: () => false,
     send: (ch: string, payload: unknown) => {
       if (ch === "veloom:event") events.push(payload as StreamEvent);
     },
-    mainFrame: { url: "file:///app/dist/ui/index.html" },
+    mainFrame: { url: pathToFileURL(join(appRoot, "dist", "ui", "index.html")).href },
   };
   return { isDestroyed: () => false, isFocused: () => true, on: noop, webContents: wc };
 }
@@ -432,7 +433,7 @@ test("R4-P2-05 [ProjectTerminalManager]: findExecutable and TerminalSessionManag
   const [projA, projB, binDir] = [join(workDir, "projA"), join(workDir, "projB"), join(workDir, "bin")];
   await Promise.all([projA, projB, binDir].map((d) => mkdir(d, { recursive: true })));
   const fakeBin = join(binDir, "veloom_b5_probe_bin");
-  await writeFile(fakeBin, "#!/bin/sh\necho ok\n", "utf8");
+  await writeFile(fakeBin, '#!/usr/bin/env node\nconsole.log("ok");\n', "utf8");
   await chmod(fakeBin, 0o755);
 
   const [savedPath, savedSecret] = [process.env.PATH, process.env.VELOOM_B5_TEST_SECRET];
@@ -448,7 +449,7 @@ test("R4-P2-05 [ProjectTerminalManager]: findExecutable and TerminalSessionManag
   });
 
   assert.equal(findExecutable("veloom_b5_probe_bin", [join(workDir, "missing"), fakeBin]), fakeBin);
-  process.env.PATH = `${binDir}:${savedPath ?? ""}`;
+  process.env.PATH = `${binDir}${delimiter}${savedPath ?? ""}`;
   assert.equal(findExecutable("veloom_b5_probe_bin", []), fakeBin);
   assert.equal(findExecutable("veloom_definitely_missing_9999", [join(workDir, "nope")]), null);
 

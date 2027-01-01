@@ -247,6 +247,7 @@ test("B-4: ProjectDevtools commitGitChanges and applyGitHunk work on real temp g
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: repo, encoding: "utf8", env: { ...process.env, LC_ALL: "C" } });
   git("init");
+  git("config", "core.autocrlf", "false");
   git("config", "user.email", "test@veloom.local");
   git("config", "user.name", "Veloom Test");
 
