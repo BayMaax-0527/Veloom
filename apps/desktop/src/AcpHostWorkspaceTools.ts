@@ -128,7 +128,47 @@ export function createAcpHostWorkspaceToolHandler(
         ) {
           if (branchRestricted)
             return { isError: true, outputText: "本轮仅授权导图选区，无法查询外部来源。" };
-          return executeOfficeConnectorTool(rt, name, args, signal);
+          const isReadDataCall =
+            name === "veloom_mail_search" ||
+            name === "veloom_mail_read" ||
+            name === "veloom_calendar_list_events";
+          if (isReadDataCall) {
+            const granted = await requestDirectPermission(
+              rt,
+              eventSessionId,
+              applyTaintGateToPermission(entry.turnTaintGuard, name, {
+                kind: "read",
+                title: name.startsWith("veloom_mail_") ? "读取邮箱内容" : "读取日历日程",
+                summary: JSON.stringify(args).slice(0, 400),
+                permKey: `acp_office_connector::${name}`,
+                isReadOnly: true,
+                onceOnly: false,
+                allowSessionRemember: true,
+              }),
+              signal,
+              approvalCacheKey
+            );
+            if (!granted || !entry.inTurn || signal.aborted) {
+              return { isError: true, outputText: "用户已拒绝访问邮箱/日历连接器。" };
+            }
+          }
+          const overview = await rt.loomCore?.overview?.().catch(() => null);
+          const busyCalendarIds = (overview?.options?.sources ?? [])
+            .filter((s) => s.category === "calendar" && s.localOnly)
+            .map((s) => s.account);
+          const scope = busyCalendarIds.length
+            ? { domain: rt.cachedPreferences.agent?.defaultTodoDomain ?? ("work" as const), busyCalendarIds }
+            : undefined;
+          const result = await executeOfficeConnectorTool(
+            scope ? { configStore: rt.configStore, mailOAuth: rt.mailOAuth, scope } : rt,
+            name,
+            args,
+            signal
+          );
+          if (!result.isError && isReadDataCall) {
+            entry.turnTaintGuard?.markTainted(name);
+          }
+          return result;
         }
 
         if (name === "veloom_document_convert" || name === "veloom_document_recalculate") {

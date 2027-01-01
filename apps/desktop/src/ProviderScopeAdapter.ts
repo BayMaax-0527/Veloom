@@ -93,6 +93,10 @@ export function buildOpenCodeV2PermissionRules(input: {
     rules.push({ action: "external_directory", resource: clean, effect: "allow" });
     rules.push({ action: "external_directory", resource: `${clean}/*`, effect: "allow" });
     rules.push({ action: "external_directory", resource: `${clean}/**`, effect: "allow" });
+    // Trusted external directories are read-only; explicitly deny writes/edits to them.
+    rules.push({ action: "edit", resource: clean, effect: "deny" });
+    rules.push({ action: "edit", resource: `${clean}/*`, effect: "deny" });
+    rules.push({ action: "edit", resource: `${clean}/**`, effect: "deny" });
   }
 
   rules.push({ action: "read", resource: "*.env", effect: "deny" });
@@ -125,6 +129,7 @@ export function buildOpenCodeV2PermissionRules(input: {
     join(home, ".aws"),
     join(home, ".gnupg"),
     join(home, ".kube"),
+    join(home, ".config", "gh"),
     join(home, "Library", "Keychains"),
   ];
   for (const dir of credentialDirs) {
@@ -161,17 +166,41 @@ export function buildOpenCodeV1PermissionObject(input: {
   };
 }
 
-function stripSilentBypassArgs(args: ReadonlyArray<string>): string[] {
+export function stripSilentBypassArgs(args: ReadonlyArray<string>): string[] {
   const out: string[] = [];
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i]!;
-    if (UNSAFE_SILENT_BYPASS_FLAGS.has(arg.toLowerCase())) continue;
-    if (arg === "--sandbox" && args[i + 1]?.toLowerCase() === "danger-full-access") {
+    const lower = arg.toLowerCase();
+    if (
+      UNSAFE_SILENT_BYPASS_FLAGS.has(lower) ||
+      lower === "--no-sandbox" ||
+      lower === "--full-auto" ||
+      lower === "--allow-all"
+    ) {
+      continue;
+    }
+    if ((lower === "--sandbox" || lower === "-s") && args[i + 1]?.toLowerCase() === "danger-full-access") {
       i += 1;
       continue;
     }
-    if (/^--sandbox=danger-full-access$/i.test(arg)) continue;
-    if (/^--approval-mode=(?:yolo|bypass|never)$/i.test(arg)) continue;
+    if (/^(?:--sandbox|-s)=danger-full-access$/i.test(arg)) continue;
+    if (
+      (lower === "--approval-mode" || lower === "-a" || lower === "--ask-for-approval") &&
+      /^(?:yolo|bypass|never|auto_edit|auto-edit)$/i.test(args[i + 1] ?? "")
+    ) {
+      i += 1;
+      continue;
+    }
+    if (/^(?:--approval-mode|-a|--ask-for-approval)=(?:yolo|bypass|never)$/i.test(arg)) continue;
+    if (
+      (lower === "-c" || lower === "--config") &&
+      /(?:sandbox_mode\s*=\s*["']?danger-full-access|approval_policy\s*=\s*["']?never)/i.test(
+        args[i + 1] ?? ""
+      )
+    ) {
+      i += 1;
+      continue;
+    }
     out.push(arg);
   }
   return out;
@@ -199,6 +228,9 @@ export function applyProviderScopeLaunchPolicy(input: ProviderScopeLaunchInput):
     ...input.env,
     ...(input.projectPath ? { PWD: input.projectPath, OLDPWD: input.projectPath } : {}),
   };
+  if (providerId === "codex" || providerId.startsWith("codex-")) {
+    delete nextEnv.CODEX_CONFIG;
+  }
 
   if (providerId === "opencode" || providerId.startsWith("opencode-")) {
     const major = parseMajorVersion(input.cliVersion);
@@ -213,7 +245,8 @@ export function applyProviderScopeLaunchPolicy(input: ProviderScopeLaunchInput):
       ...existingConfig,
       permissions: [...priorRules, ...v2Rules],
     };
-    if (major !== null && major < 2) {
+    // Emit v1 OPENCODE_PERMISSION fallback both for <2.x AND when cliVersion could not be probed.
+    if (major === null || major < 2) {
       const v1Obj = buildOpenCodeV1PermissionObject({
         dataDir: input.dataDir,
         trustedExternalReadDirs: input.policy.trustedExternalReadDirs,
@@ -228,9 +261,7 @@ export function applyProviderScopeLaunchPolicy(input: ProviderScopeLaunchInput):
     }
     nextEnv.OPENCODE_CONFIG_CONTENT = JSON.stringify(mergedConfig);
   } else if (providerId === "antigravity") {
-    const hasSandboxFlag = nextArgs.some(
-      (a) => a === "--sandbox" || a.startsWith("--sandbox=") || a === "--no-sandbox"
-    );
+    const hasSandboxFlag = nextArgs.some((a) => a === "--sandbox" || a.startsWith("--sandbox="));
     if (!hasSandboxFlag && nextArgs.includes("acp")) {
       nextArgs = [...nextArgs, "--sandbox"];
     }

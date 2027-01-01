@@ -1,5 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { dirname, relative } from "node:path";
+import { dirname, relative, resolve } from "node:path";
 import type * as acp from "@agentclientprotocol/sdk";
 import {
   type AcpClientFsBroker,
@@ -471,8 +471,22 @@ export function createAcpFsBroker(input: {
         (entry.activeEventSessionId ?? sessionId) !== eventId
       )
         throw new Error("当前请求所属的回合已结束");
-      if (path && entry.activeDocumentScopes?.get(path)?.allowedNodeIds?.length)
-        throw new Error("此文档仅授权所选分支，请通过 veloom_read_document 读取选区");
+      if (path) {
+        const canonPath = canonicalPathForContainment(path) ?? path;
+        const directMatch = entry.activeDocumentScopes?.get(path)?.allowedNodeIds?.length;
+        const canonMatch = entry.activeDocumentScopes?.get(canonPath)?.allowedNodeIds?.length;
+        if (directMatch || canonMatch) {
+          throw new Error("此文档仅授权所选分支，请通过 veloom_read_document 读取选区");
+        }
+        if (entry.activeDocumentScopes) {
+          for (const [scopeKey, scopeVal] of entry.activeDocumentScopes.entries()) {
+            if (!scopeVal.allowedNodeIds?.length) continue;
+            if ((canonicalPathForContainment(scopeKey) ?? scopeKey) === canonPath) {
+              throw new Error("此文档仅授权所选分支，请通过 veloom_read_document 读取选区");
+            }
+          }
+        }
+      }
     };
   };
   return {
@@ -498,13 +512,16 @@ export function createAcpFsBroker(input: {
         trustedExternalReadDirs: policy.trustedExternalReadDirs,
       });
       let targetPath = scope.resolvedPaths[0];
-      if (scope.scope !== "in_workspace_read" && scope.scope !== "trusted_external_read") {
+      const needsExplicitReadConfirm =
+        (scope.scope !== "in_workspace_read" && scope.scope !== "trusted_external_read") ||
+        (scope.scope === "in_workspace_read" && policy.autoApproveProjectReads === false);
+      if (needsExplicitReadConfirm) {
         const granted = await requestDirectPermission(
           rt,
           eventSessionId,
           {
             kind: "read",
-            title: "读取工作区外文件",
+            title: scope.scope === "in_workspace_read" ? "读取工作区文件" : "读取工作区外文件",
             onceOnly: true,
             summary: params.path,
             permKey: `acp_fs_read::${params.path}`,
@@ -512,9 +529,10 @@ export function createAcpFsBroker(input: {
           signal
         );
         if (!granted) {
-          throw new Error("未获授权读取工作区外文件");
+          throw new Error("未获授权读取目标文件");
         }
-        targetPath = canonicalPathForContainment(params.path) ?? params.path;
+        const resolvedRel = resolve(project.path, params.path);
+        targetPath = canonicalPathForContainment(resolvedRel) ?? resolvedRel;
       }
       if (!targetPath) throw new Error("无法解析目标文件路径");
       ensureCurrent(targetPath);
@@ -566,10 +584,15 @@ export function createAcpFsBroker(input: {
       }
       await entry.activeCheckpointRecorder?.captureBeforeWrite(safePath).catch(() => {});
       ensureCurrent(safePath);
-      await writeFile(safePath, params.content, "utf8");
-      markAppWritten(rt, safePath);
-      rt.loomCore?.workspaceSaved?.(safePath);
-      const relPosix = toProjectRelativePosixPath(project.path, safePath);
+      // Re-resolve right before writing to close symlink TOCTOU between approval and writeFile.
+      const verifiedPath = await resolveProjectPath(project.path, params.path, true);
+      if (verifiedPath !== safePath) {
+        throw new Error("目标路径在授权后发生变化，已中止写入");
+      }
+      await writeFile(verifiedPath, params.content, "utf8");
+      markAppWritten(rt, verifiedPath);
+      rt.loomCore?.workspaceSaved?.(verifiedPath);
+      const relPosix = toProjectRelativePosixPath(project.path, verifiedPath);
       if (relPosix) entry.turnWrittenFiles.add(relPosix);
       return {};
     },

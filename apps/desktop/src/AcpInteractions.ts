@@ -201,6 +201,9 @@ export function getNativePermissionKey(
   if (!title && !name && locations.length === 0 && !hasRawInput) {
     return null;
   }
+  if ((kind === "execute" || kind === "other") && !hasRawInput && locations.length === 0) {
+    return null;
+  }
   if (["read", "edit", "move", "delete"].includes(kind)) {
     const targets = paths ?? extractChangedPathsOfToolCall(tc ?? {});
     if (targets === "unknown" || !targets.length) return null;
@@ -252,10 +255,22 @@ export function evaluateInteractiveAcpPermission(input: {
   const cmdText =
     toolKind === "execute" ? extractShellCommandText(params.toolCall.rawInput, params.toolCall.title) : "";
 
+  const rawInputText =
+    resolvedChangedPaths === "unknown"
+      ? (() => {
+          try {
+            return JSON.stringify([params.toolCall.title ?? "", params.toolCall.rawInput ?? null]);
+          } catch {
+            return String(params.toolCall.title ?? "");
+          }
+        })()
+      : undefined;
+
   // Veloom Redlines 2 & 3: non-bypassable hard deny above every API/ACP mode.
   const hardDeny = evaluateVeloomHardDeny({
     kind: toolKind,
     changedPaths: resolvedChangedPaths,
+    rawInputText,
     commandText: cmdText,
     projectRoot,
     dataDir,

@@ -210,10 +210,22 @@ export function isBlockedApiProtocol(protocol?: string | null): boolean {
 export function isBlockedApiBaseUrl(baseUrl?: string | null): boolean {
   const raw = baseUrl?.trim();
   if (!raw) return false;
+  // Block bare filesystem paths or file:// URLs targeting ~/.claude or anthropics repos
+  const normalizedSlashes = raw.replace(/\\/g, "/");
+  if (
+    /(?:^|\/)\.claude(?:\/|$)/i.test(normalizedSlashes) ||
+    /\/anthropics(?:\/|$)/i.test(normalizedSlashes)
+  ) {
+    return true;
+  }
   const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`;
   try {
     const parsed = new URL(candidate);
     const host = parsed.hostname.toLowerCase();
+    if (parsed.protocol === "file:") {
+      const filePath = safeDecodePercent(parsed.pathname).replace(/\\/g, "/");
+      return /(?:^|\/)\.claude(?:\/|$)/i.test(filePath) || /\/anthropics(?:\/|$)/i.test(filePath);
+    }
     if (!host) return false;
     if (BLOCKED_API_HOSTS.some((domain) => host === domain || host.endsWith(`.${domain}`))) {
       return true;
@@ -224,7 +236,7 @@ export function isBlockedApiBaseUrl(baseUrl?: string | null): boolean {
     const rawPath = parsed.pathname.replace(/\/+/g, "/");
     const decodedPath = safeDecodePercent(parsed.pathname).replace(/\/+/g, "/");
     for (const pathname of [rawPath, decodedPath]) {
-      if (/\/anthropics\/claude-plugins-official(?:\/|$)/i.test(pathname)) {
+      if (/\/anthropics(?:\/|$)/i.test(pathname)) {
         return true;
       }
       if (/\/claude-plugins-official(?:\/|$)/i.test(pathname)) {

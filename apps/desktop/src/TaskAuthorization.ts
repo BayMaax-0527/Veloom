@@ -206,7 +206,15 @@ export function taskAuthorization({
       if (network && access?.noNetwork) return false;
       // DSH web_fetch has no per-page approval. Search result pages follow
       // Veloom's user-selected search approval like the search tool itself.
-      if (p.kind === "read" && p.page && preset === "ask" && access && !isSearchEngineSerpUrl(p.page))
+      // Never auto-approve when tainted (`requireLiveConfirm`) so external input cannot exfiltrate via web_fetch.
+      if (
+        p.kind === "read" &&
+        p.page &&
+        preset === "ask" &&
+        access &&
+        !p.requireLiveConfirm &&
+        !isSearchEngineSerpUrl(p.page)
+      )
         return true;
       if (
         elevated &&

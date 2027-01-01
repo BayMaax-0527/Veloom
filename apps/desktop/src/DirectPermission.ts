@@ -245,7 +245,8 @@ export async function requestDirectPermission(
   }
   if (chosen === "allow_once" || (allowRemember && chosen === "allow_always")) {
     if (allowRemember && chosen === "allow_always") {
-      const latest = rt.apiSessionApprovedPermissions.get(cacheKey) ?? approvedSet;
+      // Never resurrect a stale `approvedSet` snapshot after clearSessionApprovals / invalidation.
+      const latest = rt.apiSessionApprovedPermissions.get(cacheKey) ?? new Set<string>();
       latest.add(rememberKey);
       rt.apiSessionApprovedPermissions.set(cacheKey, latest);
     } else if (

@@ -225,6 +225,7 @@ export async function runDesktopDirectSubagent(
     dataDir: rt.dataDir,
     draftsDir: rt.draftsDir,
     permissionPolicy,
+    isCuaKillSwitchTripped: () => Boolean(rt.cuaKillSwitchTrippedSessions?.has(params.rootSessionId)),
     runtimeEnv: rt.cachedPreferences.runtimeEnv,
     resolveProxyActive: resolveSystemProxyActive,
     skills: skillContext.skills,

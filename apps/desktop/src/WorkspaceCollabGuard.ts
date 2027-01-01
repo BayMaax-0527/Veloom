@@ -130,21 +130,31 @@ export function buildCollabApprovalPermission(
       requireLiveConfirm: true,
     };
   }
-  if (toolName === SUBAGENT_SPAWN_TOOL_NAME || toolName === SUBAGENT_FORK_TOOL_NAME) {
+  if (
+    toolName === SUBAGENT_SPAWN_TOOL_NAME ||
+    toolName === SUBAGENT_FORK_TOOL_NAME ||
+    toolName === SUBAGENT_SEND_MESSAGE_TOOL_NAME
+  ) {
     const activeGuard = getActiveTaintGuard();
     const tainted = isParentTainted ?? Boolean(activeGuard?.isTainted());
     if (!tainted) return null;
     const role = typeof args.role === "string" ? sanitizeApprovalText(args.role.trim()) : "";
     const name = typeof args.name === "string" ? sanitizeApprovalText(args.name.trim()) : "";
     const promptText =
-      typeof args.prompt === "string" ? sanitizeApprovalText(args.prompt.trim()).slice(0, 300) : "";
+      typeof args.prompt === "string"
+        ? sanitizeApprovalText(args.prompt.trim()).slice(0, 300)
+        : typeof args.message === "string"
+          ? sanitizeApprovalText(args.message.trim()).slice(0, 300)
+          : "";
     const sources = activeGuard?.getTaintedSources().slice(0, 4).join(", ") ?? "";
     return {
       kind: "other",
       title:
         toolName === SUBAGENT_FORK_TOOL_NAME
           ? "派生子代理（受外部输入污点保护）"
-          : "启动子代理（受外部输入污点保护）",
+          : toolName === SUBAGENT_SEND_MESSAGE_TOOL_NAME
+            ? "向运行中子代理发送指令（受外部输入污点保护）"
+            : "启动子代理（受外部输入污点保护）",
       summary: [
         name || role ? `子代理：${[name, role].filter(Boolean).join(" / ")}` : "",
         promptText ? `任务：\n${promptText}` : "",

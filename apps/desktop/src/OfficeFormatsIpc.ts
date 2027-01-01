@@ -17,8 +17,13 @@ export function registerOfficeFormatsIpc(
 ): void {
   handle(
     "veloom:files:exportMarkdownTableXlsx",
-    (_e, input: ExportMarkdownTableXlsxInput): Promise<ExportMarkdownTableXlsxResult> =>
-      exportMarkdownTableXlsx(rt, input)
+    async (_e, input: ExportMarkdownTableXlsxInput): Promise<ExportMarkdownTableXlsxResult> => {
+      if (input.projectRoot) {
+        const safeRoot = await assertInside(input.projectRoot, input.projectRoot);
+        return exportMarkdownTableXlsx(rt, { ...input, projectRoot: safeRoot });
+      }
+      return exportMarkdownTableXlsx(rt, input);
+    }
   );
 
   handle("veloom:files:inspectZipEntries", async (_e, filePath: string, projectRoot: string) => {

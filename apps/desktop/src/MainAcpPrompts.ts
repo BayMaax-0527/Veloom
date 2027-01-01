@@ -46,6 +46,8 @@ const PLAN_MODE_SAFE_WORKSPACE_MCP_TOOLS = new Set<string>([
   ...LOOMI_INTERNAL_WORKSPACE_MCP_TOOLS,
   "veloom_read_document",
   "veloom_get_canvas_selection",
+  "veloom_loom_search",
+  "veloom_loom_work",
 ]);
 
 export function pickAllowOption(options: acp.PermissionOption[]): acp.PermissionOption | undefined {
@@ -145,24 +147,36 @@ export async function handleAcpPermissionRequest(
   }
   if (!current()) return { outcome: { outcome: "cancelled" } };
   const mcpApproval = mcpTracker.resolveMcpApproval(params);
-  if (!isLoomiSessionId(eventSessionId) && rt.sessionWorkflows?.getPlanMode(eventSessionId)) {
+  const isPlanMode =
+    !isLoomiSessionId(eventSessionId) && Boolean(rt.sessionWorkflows?.getPlanMode(eventSessionId));
+  if (isPlanMode) {
     const toolKind = params.toolCall.kind ?? "other";
+    const isCuaMcp =
+      mcpApproval?.server === "veloom-computer-use" ||
+      /computer[-_]?use|dsh[_-]?cua/i.test(mcpApproval?.server ?? "") ||
+      /computer[-_]?use|dsh[_-]?cua/i.test(params.toolCall.title ?? "");
     const isPlanReadSafeWorkspaceMcp =
-      (mcpApproval?.server === "veloom-workspace" &&
+      !isCuaMcp &&
+      ((mcpApproval?.server === "veloom-workspace" &&
         Boolean(mcpApproval.tool && PLAN_MODE_SAFE_WORKSPACE_MCP_TOOLS.has(mcpApproval.tool))) ||
-      matchScopedMcpPermissionRequest(params, "veloom-workspace", PLAN_MODE_SAFE_WORKSPACE_MCP_TOOLS);
+        matchScopedMcpPermissionRequest(params, "veloom-workspace", PLAN_MODE_SAFE_WORKSPACE_MCP_TOOLS));
+    const isPlanReadSafeExternalMcp =
+      !isCuaMcp &&
+      Boolean(mcpApproval && mcpApproval.server !== "veloom-workspace") &&
+      (toolKind === "read" || toolKind === "search") &&
+      !/write|edit|delete|remove|create|update|send|post|exec|run|click|type|move|drag|press/i.test(
+        mcpApproval?.tool ?? ""
+      );
     const isPlanReadSafe =
       isPlanReadSafeWorkspaceMcp ||
-      (!mcpApproval &&
+      isPlanReadSafeExternalMcp ||
+      (!isCuaMcp &&
+        !mcpApproval &&
         params._meta?.is_mcp_tool_approval !== true &&
         (toolKind === "read" || toolKind === "search"));
     if (!isPlanReadSafe) {
       return { outcome: { outcome: "cancelled" } };
     }
-  }
-  if (params._meta?.is_mcp_tool_approval === true || providerId !== "codex") {
-    const delegated = officeGuard.permission(params);
-    if (delegated?.outcome.outcome === "selected") return delegated;
   }
   const allowOpt = pickAllowOption(params.options);
   const branchRestricted = Array.from(entry.activeDocumentScopes?.values() ?? []).some(
@@ -186,9 +200,20 @@ export async function handleAcpPermissionRequest(
   const cuaKillSwitchTripped = Boolean(
     rt.cuaKillSwitchTrippedSessions?.has(eventSessionId) || rt.cuaKillSwitchTrippedSessions?.has(sessionId)
   );
+  const rawInputText =
+    changedPaths === "unknown"
+      ? (() => {
+          try {
+            return JSON.stringify([params.toolCall.title ?? "", params.toolCall.rawInput ?? null]);
+          } catch {
+            return String(params.toolCall.title ?? "");
+          }
+        })()
+      : undefined;
   const preHardDeny = evaluateVeloomHardDeny({
     kind: params.toolCall.kind ?? "other",
     changedPaths: changedPaths ?? candidatePaths,
+    rawInputText,
     commandText:
       (params.toolCall.kind ?? "other") === "execute"
         ? extractShellCommandText(params.toolCall.rawInput, params.toolCall.title)
@@ -200,6 +225,16 @@ export async function handleAcpPermissionRequest(
   });
   if (preHardDeny.deny) {
     return { outcome: { outcome: "cancelled" } };
+  }
+
+  // Only allow officeGuard delegation AFTER Plan Mode, branch scope, and Redline hard-deny checks,
+  // and ONLY for verified `veloom-workspace` MCP approvals (never untrusted inline rawInput on edit/execute).
+  if (
+    mcpApproval?.server === "veloom-workspace" &&
+    (params._meta?.is_mcp_tool_approval === true || providerId !== "codex")
+  ) {
+    const delegated = officeGuard.permission(params);
+    if (delegated?.outcome.outcome === "selected") return delegated;
   }
 
   let scoped: boolean[] = [];
@@ -239,8 +274,7 @@ export async function handleAcpPermissionRequest(
   const toolKind = params.toolCall.kind ?? "other";
   const isOutsideProjectEdit =
     (toolKind === "edit" || toolKind === "delete" || toolKind === "move") &&
-    scoped.length > 0 &&
-    !scoped.every(Boolean);
+    (changedPaths === "unknown" || (scoped.length > 0 && !scoped.every(Boolean)));
   const isExternalMcp = Boolean(mcpApproval && mcpApproval.server !== "veloom-workspace");
   const isTaintedHighRisk = Boolean(
     entry.turnTaintGuard?.isTainted() &&

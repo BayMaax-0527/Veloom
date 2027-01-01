@@ -208,11 +208,21 @@ export function restoreConfig(
     const incomingPrefs = sanitizePreferences(fields(safe));
     const localPrefs =
       local && typeof local === "object" && !Array.isArray(local) ? sanitizePreferences(fields(local)) : null;
-    // Never accept untrusted CLI override paths, PATH injection dirs, or custom env vars from an unsigned backup ZIP.
+    // Never accept untrusted CLI override paths, PATH injection dirs, custom env vars,
+    // read-only host mounts, or backup target dirs from an unsigned backup ZIP.
     result = {
       ...incomingPrefs,
       cliOverrides: localPrefs?.cliOverrides ?? {},
       cliInstallDir: localPrefs?.cliInstallDir ?? null,
+      projectReadOnlyMounts: localPrefs?.projectReadOnlyMounts ?? {},
+      ...(incomingPrefs.autoBackup
+        ? {
+            autoBackup: {
+              ...incomingPrefs.autoBackup,
+              backupDir: localPrefs?.autoBackup?.backupDir ?? null,
+            },
+          }
+        : {}),
       runtimeEnv: {
         customVars: localPrefs?.runtimeEnv?.customVars ?? {},
         extraPathDirs: localPrefs?.runtimeEnv?.extraPathDirs ?? [],

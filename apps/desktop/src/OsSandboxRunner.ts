@@ -430,6 +430,7 @@ function sensitiveUserDirs(home: string): string[] {
     join(home, ".aws"),
     join(home, ".gnupg"),
     join(home, ".kube"),
+    join(home, ".config", "gh"),
     join(home, "Library", "Keychains"),
   ];
 }
@@ -540,12 +541,11 @@ export function prepareSandboxedCommand(params: {
         return resolve(params.dataDir);
       }
     })();
-    if (params.isolateSelectedInputs && dataReal !== projectReal) {
-      // A managed workspace can be below the app data directory. Keep
-      // sibling workspaces and other runs private, then bind only this one.
+    if (dataReal !== projectReal) {
+      // Always deny dataDir even when projectRoot is inside dataDir (e.g. Loomi managed workspace
+      // `<dataDir>/loomi-products/<uuid>`) or an ancestor (`$HOME`); carve out only `projectReal`
+      // when nested inside `dataDir`.
       nestedProject = isContainedOrEqual(dataReal, projectReal);
-      dataDenyRaw.push(params.dataDir);
-    } else if (!isContainedOrEqual(projectReal, dataReal) && !isContainedOrEqual(dataReal, projectReal)) {
       dataDenyRaw.push(params.dataDir);
     }
   }

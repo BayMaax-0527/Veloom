@@ -28,6 +28,7 @@ import { checkTaskAccess } from "@veloom/shared/TaskAccess.js";
 import { extractLegacySummaryFromBlocks } from "@veloom/shared/Timeline.js";
 import { checkTurnCompletion } from "@veloom/shared/TurnCompletion.js";
 import { isSafeCitationHttpUrl } from "@veloom/shared/WebSearchTypes.js";
+import { resetComputerUseProxies } from "./ComputerUseApprovalBridge.js";
 import type { Access } from "./CoreAccess.js";
 import { createDynamicToolPiiShield } from "./EgressLedgerService.js";
 import {
@@ -759,7 +760,9 @@ async function executeLoomiRound(
             entry.turnTaintGuard = undefined;
           }
           rt.apiSessionApprovedPermissions.delete(poolSessionKey);
+          rt.apiSessionApprovedPermissions.delete(sessionId);
           rt.onComputerUseTurnEnded?.(poolSessionKey);
+          resetComputerUseProxies(rt, "loomi_turn_end");
           unbind();
         }
       });

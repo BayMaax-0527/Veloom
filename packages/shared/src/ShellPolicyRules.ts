@@ -173,10 +173,20 @@ function normalizeShellSegmentVariants(segment: string): string[] {
       if (rest) variants.add(rest);
       continue;
     }
-    const wrapper = rest.match(/^(?:command|builtin|exec|nohup)\s+(?:-[A-Za-z0-9-]+\s+)*/);
+    const wrapper = rest.match(
+      /^(?:command|builtin|exec|nohup|eval|xargs(?:\s+-[A-Za-z0-9]+)*|arch(?:\s+-[A-Za-z0-9_]+)*)\s+(?:-[A-Za-z0-9-]+\s+)*/
+    );
     if (wrapper) {
       rest = rest.slice(wrapper[0].length).trim();
       if (rest) variants.add(rest);
+      continue;
+    }
+    const shC = rest.match(
+      /^(?:\/bin\/|\/usr\/bin\/)?(?:sh|bash|zsh|dash)\s+-[a-z]*c\s+["']?([\s\S]+?)["']?$/i
+    );
+    if (shC?.[1]?.trim()) {
+      rest = shC[1].trim();
+      variants.add(rest);
       continue;
     }
     break;
@@ -184,8 +194,10 @@ function normalizeShellSegmentVariants(segment: string): string[] {
   const spaceIdx = rest.search(/\s/);
   const head = spaceIdx >= 0 ? rest.slice(0, spaceIdx) : rest;
   const tail = spaceIdx >= 0 ? rest.slice(spaceIdx) : "";
-  const unquotedHead = head.replace(/["'\\]/g, "");
-  const unquotedTail = tail.replace(/["'\\]/g, "");
+  // Normalize ANSI-C `$'...'` and shell quote fragments (`$'sudo'` -> `sudo`)
+  const stripShellQuotes = (s: string) => s.replace(/\$'([^']*)'/g, "$1").replace(/["'\\]/g, "");
+  const unquotedHead = stripShellQuotes(head);
+  const unquotedTail = stripShellQuotes(tail);
   if (unquotedHead) {
     variants.add(`${unquotedHead}${tail}`);
     variants.add(`${unquotedHead}${unquotedTail}`);
@@ -570,7 +582,16 @@ function matchesSemanticShellDenyRule(segment: string, rule: string): boolean {
     let subIdx = -1;
     for (let i = 0; i < args.length; i += 1) {
       const a = args[i]!;
-      if (a === "-C" || a === "-c" || a === "--git-dir" || a === "--work-tree" || a === "--namespace") {
+      if (
+        a === "-C" ||
+        a === "-c" ||
+        a === "--git-dir" ||
+        a === "--work-tree" ||
+        a === "--namespace" ||
+        a === "--config-env" ||
+        a === "--exec-path" ||
+        a === "--super-prefix"
+      ) {
         i += 1;
         continue;
       }

@@ -3,7 +3,7 @@ import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { toUnpackedAsarPath } from "@veloom/shared/AsarPath.js";
-import { assertAllowedCliProvider } from "@veloom/shared/BlockedProviders.js";
+import { assertAllowedCliProvider, isBlockedApiBaseUrl } from "@veloom/shared/BlockedProviders.js";
 import type {
   CliPluginCreateInput,
   MarketplacePluginItem,
@@ -537,8 +537,15 @@ export function registerPluginsIpc(rt: MainRuntime): void {
 
   handle("veloom:ext:addMarketplaceSource", async (_e, input: { name?: string; url: string }) => {
     try {
-      const name = normalizeMarketplaceSourceName(input.url, input.name);
-      const sources = await rt.configStore.addMarketplaceSource({ name, url: input.url });
+      const rawUrl = (input.url ?? "").trim();
+      if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) {
+        return { ok: false, error: "仅支持添加 HTTPS/HTTP 远端插件市场地址，禁止直接导入本地路径" };
+      }
+      if (isBlockedApiBaseUrl(rawUrl)) {
+        return { ok: false, error: "该插件市场地址在禁止列表中，无法添加" };
+      }
+      const name = normalizeMarketplaceSourceName(rawUrl, input.name);
+      const sources = await rt.configStore.addMarketplaceSource({ name, url: rawUrl });
       return { ok: true, sources };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
