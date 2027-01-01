@@ -166,6 +166,9 @@ export function saveTurnAssistant(
     assistant,
     acpSessionId,
     onBackupSessionCreated: retry.onBackupSessionCreated,
+    onUserMessageReplaced: (oldId, newId) => {
+      rt.goalDriver?.rebindReplicationMessageId?.(sessionId, oldId, newId);
+    },
   });
   if (retry.targetOverride) {
     const updated = rt.db.getSession(sessionId);

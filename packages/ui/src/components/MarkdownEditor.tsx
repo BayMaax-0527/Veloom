@@ -359,8 +359,10 @@ function MarkdownEditorDocument({
 
   const localSave = useDebouncedAutoSave({
     dirty,
+    isDirty: () => (managed ? managed.dirty : currentDraft.current !== source.current),
     enabled: !isManaged && !recoveryPending,
     changeKey: draft,
+    getChangeKey: () => currentDraft.current,
     delayMs: 650,
     scope: autoSaveScope,
     onSave: persistDraft,
@@ -522,6 +524,9 @@ function MarkdownEditorDocument({
       audioBarRef,
       audioPlayerState,
       setLocalDraft,
+      onFlushAutoSave: () => {
+        void handleSave();
+      },
       flashToast,
     });
   const canIngestTranscript =
@@ -603,6 +608,11 @@ function MarkdownEditorDocument({
         onBack={
           onBack
             ? async () => {
+                if (dictation.phase === "recording" || dictation.phase === "paused") {
+                  await dictation.stop();
+                } else if (dictation.phase === "starting") {
+                  await dictation.cancel();
+                }
                 if (await handleSave()) onBack();
               }
             : undefined

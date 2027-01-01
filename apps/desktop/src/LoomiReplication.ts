@@ -224,31 +224,77 @@ export async function controlLoomiReplication(
     rt.activeTurns.get(sessionId)?.abort();
     return action === "pause" ? rt.goalDriver.pauseGoal(sessionId) : rt.goalDriver.clearGoal(sessionId);
   }
-  let message: { text: string; attachments?: PromptAttachment[] } | undefined;
-  if (action === "resume") {
+  const modelOverride =
+    typeof action === "object" && action !== null
+      ? {
+          ...(typeof action.providerId === "string" ? { providerId: action.providerId } : {}),
+          ...(typeof action.modelId === "string" ? { modelId: action.modelId } : {}),
+          ...(typeof action.modeId === "string" ? { modeId: action.modeId } : {}),
+        }
+      : {};
+  const isResumeAction =
+    action === "resume" || (typeof action === "object" && "action" in action && action.action === "resume");
+  let message: { text: string; attachments?: PromptAttachment[]; privacyProtected?: boolean } | undefined;
+  if (isResumeAction) {
     if (goal.activation === "armed") return { ok: true };
     const result = rt.goalDriver.resumeGoal(sessionId, { advanceRound: true });
     if (!result.ok || result.goal?.status === "waiting_user") return result;
     message = { text: "继续当前复刻任务" };
-  } else if ("text" in action) message = action;
-  else {
-    const answer = rt.sessionWorkflows.answerQuestion(sessionId, action, () => {
+  } else if ("text" in action) {
+    message = {
+      text: action.text,
+      ...(action.attachments ? { attachments: action.attachments } : {}),
+      ...(action.privacyProtected !== undefined ? { privacyProtected: action.privacyProtected } : {}),
+    };
+  } else if ("requestId" in action) {
+    const { providerId: _p, modelId: _m, modeId: _mode, ...questionInput } = action;
+    const answer = rt.sessionWorkflows.answerQuestion(sessionId, questionInput, () => {
       // The goal already carries the original question and its ID for the model.
       // Only the user's answer belongs in the visible Loomi conversation.
-      const text = [...(action.selectedOptions ?? []), action.customText]
+      const text = [...(questionInput.selectedOptions ?? []), questionInput.customText]
         .map((value) => value?.trim())
         .filter(Boolean)
         .join("\n");
       message = {
-        text: action.skipped ? "已跳过这个问题。" : parseReplicationCommand(text) ? `“${text}”` : text,
+        text: questionInput.skipped ? "已跳过这个问题。" : parseReplicationCommand(text) ? `“${text}”` : text,
       };
     });
     if (!answer.ok) return { ok: false, error: answer.error };
   }
   if (message) {
+    const routeChanged = Boolean(
+      (modelOverride.providerId && modelOverride.providerId !== saved.route.providerId) ||
+        (modelOverride.modelId !== undefined && modelOverride.modelId !== saved.route.modelId)
+    );
+    const nextRoute: Route = modelOverride.providerId
+      ? {
+          ...saved.route,
+          providerId: modelOverride.providerId,
+          modelId: modelOverride.modelId,
+          ...(modelOverride.modeId !== undefined ? { modeId: modelOverride.modeId } : {}),
+          access: routeChanged
+            ? saved.route.access
+              ? {
+                  ...retryAccess(saved.route.access),
+                  providerId: modelOverride.providerId,
+                  modelId: modelOverride.modelId ?? null,
+                  preset:
+                    saved.route.access.preset === "full" || saved.route.access.preset === "assist"
+                      ? "ask"
+                      : saved.route.access.preset,
+                }
+              : undefined
+            : saved.route.access,
+        }
+      : saved.route;
+    if (routeChanged && db?.isOpen && goal.replication?.inputMessageId) {
+      db.prepare(
+        "UPDATE agent_turns SET execution_json=json_set(execution_json,'$.route',json(?)) WHERE turn_id=?"
+      ).run(JSON.stringify(nextRoute), goal.replication.inputMessageId);
+    }
     try {
-      const view = await rt.loomCore.lite({ ...saved.route, ...message, requestId: randomUUID() }, popup);
-      if (popup) return { ok: true, view, domain: saved.route.domain ?? "work" };
+      const view = await rt.loomCore.lite({ ...nextRoute, ...message, requestId: randomUUID() }, popup);
+      if (popup) return { ok: true, view, domain: nextRoute.domain ?? "work" };
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }

@@ -139,7 +139,7 @@ export function useLoomiDrafts(projectId?: string | null, focus = "chat") {
       const isLegacyMatch = key.endsWith(":chat") && !next[key] && next.chat === sent;
       if (next[key] !== sent && !isLegacyMatch) return all;
       if (isLegacyMatch) delete next.chat;
-      else if (sent.source || key === chatKey) delete next[key];
+      else if (sent.source || key === chatKey || key.startsWith("supplement:")) delete next[key];
       else next[key] = { ...empty, domain: sent.domain };
       const origin = sent.source ? target.origin : key === chatKey ? key : undefined;
       if (origin && (origin === key || next[origin] === sent.source)) {

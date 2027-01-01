@@ -359,6 +359,22 @@ export async function transcribeWorkspaceMediaToMarkdown(
           error: ingestRes.error,
         };
       }
+    } else if (matchedProject) {
+      const overview = await host.getLoomOverview();
+      const sources = (overview?.options?.sources ?? []) as Array<{
+        category?: string;
+        account?: string;
+        enabled?: boolean;
+      }>;
+      const isWorkspaceAuthorized = Boolean(
+        overview?.enabled &&
+          sources.some(
+            (s) => s.category === "workspace" && s.account === matchedProject.id && s.enabled !== false
+          )
+      );
+      if (isWorkspaceAuthorized) {
+        await host.notifyWorkspaceChanged(matchedProject.id, markdownPath);
+      }
     }
 
     report("done", 100, { segmentsDone: asr.segments.length });

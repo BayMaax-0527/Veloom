@@ -44,6 +44,7 @@ import {
   isRuntimeQuiescing,
   isSessionTearingDown,
   type QueuedFollowupRunner,
+  rehydratePersistedSessionLocalPaths,
   scheduleQueuedFollowupTurn,
   trackActiveTurn,
   validateDirectProfileForTurn,
@@ -211,6 +212,12 @@ export async function executeChatTurn(
         rt.crossSessionGuard?.endTurn(sessionId);
         rt.onComputerUseTurnEnded?.(sessionId);
         rt.browserBridge?.endSessionControl(sessionId);
+        if (turnOutcome === "cancelled" && !isSteerInterrupt) {
+          const waitingGoal = rt.goalDriver?.getGoal?.(sessionId);
+          if (waitingGoal && (waitingGoal.status === "waiting_user" || Boolean(waitingGoal.question))) {
+            rt.goalDriver?.pauseGoal(sessionId);
+          }
+        }
         if (turnEnteredRunning) {
           rt.sessionWorkflows?.onTurnFinished(sessionId, turnOutcome, turnErrorMessage);
         }
@@ -337,15 +344,28 @@ async function executeReservedChatTurn(
   const prior = handoff.prior;
   if (handoff.notice) await destination?.assertCurrent();
   const hasPriorAttachments = prior.some((m) => m.attachments?.length);
+  const protectedFilePatterns =
+    (handles.length || hasPriorAttachments) && rt.configStore.getPermissionPolicy
+      ? (await rt.configStore.getPermissionPolicy()).protectedFilePatterns
+      : undefined;
+  const rehydratedLocalPaths = rehydratePersistedSessionLocalPaths({
+    rt,
+    prior,
+    getAttachments: (msg) => handoff.attachments(msg),
+    retryAnchorAttachments: retry?.messages[retry.fromIndex]?.attachments,
+    projectRoot: project.path,
+    protectedFilePatterns,
+  });
+  const turnAuthorizedLocalPaths =
+    rehydratedLocalPaths.size > 0
+      ? new Set<string>([...rt.authorizedChatLocalPaths, ...rehydratedLocalPaths])
+      : rt.authorizedChatLocalPaths;
   const imageAccess = {
     projectRoot: project.path,
     signal,
     dataDir: rt.dataDir,
-    protectedFilePatterns:
-      (handles.length || hasPriorAttachments) && rt.configStore.getPermissionPolicy
-        ? (await rt.configStore.getPermissionPolicy()).protectedFilePatterns
-        : undefined,
-    authorizedLocalPaths: rt.authorizedChatLocalPaths,
+    protectedFilePatterns,
+    authorizedLocalPaths: turnAuthorizedLocalPaths,
     assertInsideProject: (path: string, root: string) => assertInsideProject(rt, path, root),
   };
   await assertProjectFileIdentities(handles, imageAccess);
@@ -389,7 +409,8 @@ async function executeReservedChatTurn(
     safeAttachments,
     prior,
     (msg) => handoff.attachments(msg),
-    documentScopes
+    documentScopes,
+    rehydratedLocalPaths
   );
   // Display the verified disclosure warning after reopening, even if the model omits it.
   // The renderer cannot clear it. Keep the original text, scope and titles out of history.
@@ -563,12 +584,13 @@ async function executeReservedChatTurn(
   }
   const retryMessages: MessageInput[] | undefined = retry ? [] : undefined;
   let handoffNoticePending = handoff.notice;
+  let retryCommitted = false;
   function saveAssistant(assistant: MessageInput, stopReason: string, acpSessionId?: string) {
     const leadingNotices = [privacyNoticePending, handoffNoticePending].filter(
       (b): b is NonNullable<typeof b> => Boolean(b)
     );
     if (leadingNotices.length > 0) assistant.blocks = [...leadingNotices, ...(assistant.blocks ?? [])];
-    return saveTurnAssistant(
+    const saved = saveTurnAssistant(
       rt,
       sessionId,
       signal,
@@ -580,6 +602,8 @@ async function executeReservedChatTurn(
       acpSessionId,
       retryMessages
     );
+    retryCommitted = true;
+    return saved;
   }
   const turnStartedAt = Date.now();
   const turnId = randomUUID();
@@ -609,20 +633,86 @@ async function executeReservedChatTurn(
   await retry?.beforeTurnExecution?.();
   signal.throwIfAborted();
 
-  if (effectiveProfile) {
-    return await runDirectTurnBranch({
+  const retryGoalRollback =
+    retry && !retry.appendToExistingAnchor
+      ? rt.goalDriver?.rollbackGoalsForRetry?.(
+          sessionId,
+          retry.messages.slice(retry.fromIndex),
+          retry.fromIndex
+        )
+      : undefined;
+  if (retryGoalRollback) {
+    rt.sessionWorkflows?.syncReplicationQuestion?.(sessionId);
+  }
+
+  try {
+    if (effectiveProfile) {
+      return await runDirectTurnBranch({
+        rt,
+        sessionId,
+        project,
+        sess: effectiveSess,
+        profile: effectiveProfile,
+        trimmed,
+        selectedSkillId: replay?.selectedSkillId,
+        brief,
+        isLikelyNativeCommand,
+        signal,
+        retry,
+        retryMessages,
+        handoff,
+        getHandoffNotice: () => handoffNoticePending,
+        consumeHandoffNotice: () => {
+          handoffNoticePending = undefined;
+        },
+        destination,
+        safeAttachments,
+        matters,
+        prior,
+        sessionAuthorizedPaths,
+        documentScopes,
+        imageAccess,
+        resolveMentions,
+        preparedWebSearch,
+        access: effectiveAccess,
+        enablePiiShield: privacyDecision.enablePiiShield,
+        blockRawCloudImages: Boolean(
+          privacyDecision.enablePiiShield &&
+            (privacyDecision.hasLocalOnlyMaterial ||
+              privacyDecision.reasons.includes("explicit_marked") ||
+              privacyDecision.reasons.includes("prior_privacy_turn") ||
+              turnOptions?.privacyProtected === true)
+        ),
+        turnStartedAt,
+        turnId,
+        getSavedUserMessageId: () => savedUserMessageId,
+        setSavedUserMessageId: (id) => {
+          savedUserMessageId = id;
+        },
+        blockAccumulator,
+        emitTurnEvent,
+        onNativeGroundingCount: (cnt) => {
+          roundNativeGroundingCount = Math.max(roundNativeGroundingCount, cnt);
+        },
+        onUsageCommitted: (searchCnt) => {
+          accNativeSearchCount += Math.max(searchCnt, roundNativeGroundingCount);
+          roundNativeGroundingCount = 0;
+        },
+        getTotalTurnSearchCount: totalTurnSearchCount,
+        saveAssistant,
+        markSavedUserTurnFailed,
+      });
+    }
+
+    return await runAcpTurnBranch({
       rt,
       sessionId,
       project,
       sess: effectiveSess,
-      profile: effectiveProfile,
       trimmed,
       selectedSkillId: replay?.selectedSkillId,
-      brief,
-      isLikelyNativeCommand,
       signal,
       retry,
-      retryMessages,
       handoff,
       getHandoffNotice: () => handoffNoticePending,
       consumeHandoffNotice: () => {
@@ -636,8 +726,9 @@ async function executeReservedChatTurn(
       documentScopes,
       imageAccess,
       resolveMentions,
-      preparedWebSearch,
-      access: effectiveAccess,
+      turnStartedAt,
+      turnId,
+      anchorMessageId: savedUserMessageId ?? retry?.messages[retry.fromIndex]?.id ?? null,
       enablePiiShield: privacyDecision.enablePiiShield,
       blockRawCloudImages: Boolean(
         privacyDecision.enablePiiShield &&
@@ -646,74 +737,30 @@ async function executeReservedChatTurn(
             privacyDecision.reasons.includes("prior_privacy_turn") ||
             turnOptions?.privacyProtected === true)
       ),
-      turnStartedAt,
-      turnId,
-      getSavedUserMessageId: () => savedUserMessageId,
-      setSavedUserMessageId: (id) => {
+      access: effectiveAccess,
+      privacyTargetOverride:
+        privacyDecision.routedToPrivacyModel && privacyDecision.targetOverride
+          ? {
+              providerId: privacyDecision.targetOverride.providerId,
+              modelId: privacyDecision.targetOverride.modelId,
+              thoughtLevel: privacyDecision.targetOverride.thoughtLevel,
+              modeId: null,
+            }
+          : undefined,
+      onUserMessageSaved: (id) => {
         savedUserMessageId = id;
       },
-      blockAccumulator,
-      emitTurnEvent,
-      onNativeGroundingCount: (cnt) => {
-        roundNativeGroundingCount = Math.max(roundNativeGroundingCount, cnt);
-      },
-      onUsageCommitted: (searchCnt) => {
-        accNativeSearchCount += Math.max(searchCnt, roundNativeGroundingCount);
-        roundNativeGroundingCount = 0;
-      },
-      getTotalTurnSearchCount: totalTurnSearchCount,
       saveAssistant,
       markSavedUserTurnFailed,
     });
+  } finally {
+    if (retryGoalRollback) {
+      if (retryCommitted) {
+        retryGoalRollback.commit();
+      } else {
+        retryGoalRollback.restore();
+        rt.sessionWorkflows?.syncReplicationQuestion?.(sessionId);
+      }
+    }
   }
-
-  return await runAcpTurnBranch({
-    rt,
-    sessionId,
-    project,
-    sess: effectiveSess,
-    trimmed,
-    selectedSkillId: replay?.selectedSkillId,
-    signal,
-    retry,
-    handoff,
-    getHandoffNotice: () => handoffNoticePending,
-    consumeHandoffNotice: () => {
-      handoffNoticePending = undefined;
-    },
-    destination,
-    safeAttachments,
-    matters,
-    prior,
-    sessionAuthorizedPaths,
-    documentScopes,
-    imageAccess,
-    resolveMentions,
-    turnStartedAt,
-    turnId,
-    anchorMessageId: savedUserMessageId ?? retry?.messages[retry.fromIndex]?.id ?? null,
-    enablePiiShield: privacyDecision.enablePiiShield,
-    blockRawCloudImages: Boolean(
-      privacyDecision.enablePiiShield &&
-        (privacyDecision.hasLocalOnlyMaterial ||
-          privacyDecision.reasons.includes("explicit_marked") ||
-          privacyDecision.reasons.includes("prior_privacy_turn") ||
-          turnOptions?.privacyProtected === true)
-    ),
-    access: effectiveAccess,
-    privacyTargetOverride:
-      privacyDecision.routedToPrivacyModel && privacyDecision.targetOverride
-        ? {
-            providerId: privacyDecision.targetOverride.providerId,
-            modelId: privacyDecision.targetOverride.modelId,
-            thoughtLevel: privacyDecision.targetOverride.thoughtLevel,
-            modeId: null,
-          }
-        : undefined,
-    onUserMessageSaved: (id) => {
-      savedUserMessageId = id;
-    },
-    saveAssistant,
-    markSavedUserTurnFailed,
-  });
 }

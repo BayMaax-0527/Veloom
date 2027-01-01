@@ -1,4 +1,5 @@
 import type { SessionGoalState, SessionGoalStatus } from "@veloom/shared/Types.js";
+import { CREATE_GOAL_TOOL_NAME } from "./GoalTools.js";
 import type { ReplicationFile } from "./ReplicationFiles.js";
 
 export const DEFAULT_GOAL_MAX_ROUNDS = 10;
@@ -266,4 +267,127 @@ export function readReplicationFiles(raw: unknown): ReplicationFile[] | undefine
       typeof file.manual === "boolean" &&
       (file.role === undefined || file.role === "source" || file.role === "target")
   );
+}
+
+export interface RetryDiscardedGoalMessage {
+  id: string;
+  role: string;
+  content: string;
+  toolCalls?: ReadonlyArray<{ title?: string; name?: string }>;
+}
+
+export function computeRetryGoalRollback(params: {
+  current: SessionGoalState | null;
+  stack: readonly SessionGoalState[];
+  discardedMessages: readonly RetryDiscardedGoalMessage[];
+  fromIndex: number;
+}): {
+  changed: boolean;
+  currentRolledBack: boolean;
+  nextForeground: SessionGoalState | null;
+  keptStack: SessionGoalState[];
+  retiredRunIds: string[];
+} {
+  const { current, stack, discardedMessages, fromIndex } = params;
+  const discardedIds = new Set(discardedMessages.map((m) => m.id));
+  const discardedObjectives = new Set<string>();
+  let discardedGoalToolCall = false;
+  for (const msg of discardedMessages) {
+    if (msg.role === "user") {
+      const parsed = parseGoalSlashCommand(msg.content);
+      if (parsed.matched && parsed.action === "create") {
+        discardedObjectives.add(parsed.objective.trim().slice(0, 4000));
+      }
+    }
+    if (
+      msg.toolCalls?.some((tc) => tc.name === CREATE_GOAL_TOOL_NAME || tc.title === CREATE_GOAL_TOOL_NAME)
+    ) {
+      discardedGoalToolCall = true;
+    }
+  }
+
+  const shouldRollback = (goal: SessionGoalState): boolean => {
+    if (goal.replication) {
+      return goal.replication.inputMessageId
+        ? discardedIds.has(goal.replication.inputMessageId)
+        : fromIndex === 0;
+    }
+    return fromIndex === 0 || discardedObjectives.has(goal.objective) || discardedGoalToolCall;
+  };
+
+  const pruneSupplements = (goal: SessionGoalState): { goal: SessionGoalState; changed: boolean } => {
+    const supps = goal.replication?.supplementIds;
+    if (!supps?.length || !goal.replication) return { goal, changed: false };
+    const filtered = supps.filter((id) => !discardedIds.has(id));
+    if (filtered.length === supps.length) return { goal, changed: false };
+    return {
+      changed: true,
+      goal: {
+        ...goal,
+        replication: {
+          ...goal.replication,
+          ...(filtered.length ? { supplementIds: filtered } : { supplementIds: undefined }),
+        },
+      },
+    };
+  };
+
+  const retiredRunIds: string[] = [];
+  const keptStack: SessionGoalState[] = [];
+  let stackChanged = false;
+  for (const item of stack) {
+    if (shouldRollback(item)) {
+      stackChanged = true;
+      if (item.replication) retiredRunIds.push(item.id);
+    } else {
+      const pruned = pruneSupplements(item);
+      if (pruned.changed) stackChanged = true;
+      keptStack.push(pruned.goal);
+    }
+  }
+
+  if (current && shouldRollback(current)) {
+    if (current.replication) retiredRunIds.push(current.id);
+    const popped = keptStack.pop();
+    const nextForeground = popped
+      ? { ...popped, revision: current.revision + 1, updatedAt: Date.now() }
+      : null;
+    return { changed: true, currentRolledBack: true, nextForeground, keptStack, retiredRunIds };
+  }
+  if (current) {
+    const pruned = pruneSupplements(current);
+    return {
+      changed: stackChanged || pruned.changed,
+      currentRolledBack: false,
+      nextForeground: pruned.goal,
+      keptStack,
+      retiredRunIds,
+    };
+  }
+  return { changed: stackChanged, currentRolledBack: false, nextForeground: null, keptStack, retiredRunIds };
+}
+
+export function rewriteReplicationGoalMessageId(
+  goal: SessionGoalState,
+  oldMessageId: string,
+  newMessageId: string
+): { goal: SessionGoalState; changed: boolean } {
+  if (!goal.replication) return { goal, changed: false };
+  const inputMatches = goal.replication.inputMessageId === oldMessageId;
+  const supps = goal.replication.supplementIds;
+  const suppMatches = Boolean(supps?.includes(oldMessageId));
+  if (!inputMatches && !suppMatches) return { goal, changed: false };
+  return {
+    changed: true,
+    goal: {
+      ...goal,
+      replication: {
+        ...goal.replication,
+        ...(inputMatches ? { inputMessageId: newMessageId } : {}),
+        ...(suppMatches && supps
+          ? { supplementIds: supps.map((id) => (id === oldMessageId ? newMessageId : id)) }
+          : {}),
+      },
+    },
+  };
 }

@@ -79,12 +79,25 @@ export const LOOMI_USABILITY_IPC_SCHEMAS: Readonly<Record<string, z.ZodType>> = 
     boundedId,
     z.union([
       z.enum(["pause", "resume", "clear"]),
-      userQuestionSubmitSchema,
+      z.strictObject({
+        action: z.literal("resume"),
+        providerId: boundedId.optional(),
+        modelId: boundedId.optional(),
+        modeId: boundedId.optional(),
+      }),
+      userQuestionSubmitSchema.extend({
+        providerId: boundedId.optional(),
+        modelId: boundedId.optional(),
+        modeId: boundedId.optional(),
+      }),
       z
         .strictObject({
           text: z.string().max(200_000),
           attachments: z.array(promptAttachmentSchema).optional(),
           privacyProtected: z.boolean().optional(),
+          providerId: boundedId.optional(),
+          modelId: boundedId.optional(),
+          modeId: boundedId.optional(),
         })
         .refine((value) => Boolean(value.text.trim() || value.attachments?.length)),
     ]),

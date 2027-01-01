@@ -149,9 +149,13 @@ export function registerAgentIpc(rt: MainRuntime): void {
   handle("veloom:agent:listInterrupted", () => rt.sessionRecovery.list());
 
   handle("veloom:agent:resumeInterrupted", async (_event, sessionId: string) => {
-    return rt.sessionRecovery.resume(sessionId, (continuationPrompt) =>
-      executeChatTurn(rt, sessionId, continuationPrompt)
-    );
+    return rt.sessionRecovery.resume(sessionId, (continuationPrompt) => {
+      const goal = rt.goalDriver?.getGoal?.(sessionId);
+      if (goal && goal.status !== "complete" && goal.activation === "disarmed") {
+        rt.goalDriver.resumeGoal(sessionId);
+      }
+      return executeChatTurn(rt, sessionId, continuationPrompt);
+    });
   });
 
   handle("veloom:agent:dismissInterrupted", (_event, sessionId: string) => {

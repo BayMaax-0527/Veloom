@@ -1,7 +1,8 @@
 import type { ReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
-import { resolveAuthorizedOfficePath } from "./OfficeDocumentPaths.js";
 import { createHash } from "node:crypto";
 import { documentIdentity } from "@veloom/shared/DocumentIdentity.js";
+import { unmaskToolArgsDeep } from "./EgressLedgerService.js";
+import { resolveAuthorizedOfficePath } from "./OfficeDocumentPaths.js";
 import type { RehearseFiles, ReviewContext } from "./PersonalSkillDraft.js";
 import type { RehearsalInput, RehearsalTurn } from "./RehearsalTypes.js";
 import type { prepareReplicationTurn } from "./ReplicationTurn.js";
@@ -12,14 +13,25 @@ type Options = Omit<RehearsalInput, "draft" | "sources" | "references" | "runId"
   shield?: ReversiblePiiShield | null;
 };
 
-export function cleanGeneration(task: RehearsalTurn, shield?: ReversiblePiiShield | null): RehearsalTurn {
-  if (!shield) return task;
+export function cleanGeneration(
+  task: RehearsalTurn,
+  shield?: ReversiblePiiShield | null,
+  localOnly?: boolean
+): RehearsalTurn {
+  if (!shield && !localOnly) return task;
   return {
     ...task,
-    prompt: shield.mask(task.prompt).text,
+    shield: shield ?? null,
+    localOnly: Boolean(localOnly || shield),
+    prompt: shield ? shield.mask(task.prompt).text : task.prompt,
     execute: async (name, args, signal) => {
-      const result = await task.execute(name, args, signal);
-      return { ...result, outputText: shield.mask(result.outputText).text };
+      const unmaskedArgs = shield ? (unmaskToolArgsDeep(shield, args) as Record<string, unknown>) : args;
+      const result = await task.execute(name, unmaskedArgs, signal);
+      return {
+        ...result,
+        outputText: shield ? shield.mask(result.outputText).text : result.outputText,
+        ...(result.images ? { images: [] } : {}),
+      };
     },
   };
 }
@@ -34,8 +46,13 @@ export function createRehearsal(options: Options): NonNullable<ReviewContext["re
       throw new Error(
         "材料清单尚未区分目标。请根据原件和来源关系，在 rehearse.sources 只列出已认领的来源路径，排除目标。"
       );
+    const hasSourceRecord = new Set(
+      replica.records?.filter((file) => file.role !== "target").map((file) => file.path)
+    );
     const mixed = new Set(
-      replica.records?.filter((file) => file.role === "source" && file.docScope).map((file) => file.path)
+      replica.records
+        ?.filter((file) => hasSourceRecord.has(file.path) && Boolean(file.docScope))
+        .map((file) => file.path)
     );
     const names =
       files.sources ??
@@ -72,7 +89,12 @@ export function createRehearsal(options: Options): NonNullable<ReviewContext["re
         throw new Error(
           "尚无彩排来源。请从用户提供的材料中认领实际来源，项目文件可在 rehearse.sources 中指定。"
         );
-      const selections = replica.records?.filter((item) => selected.has(item.path) && item.docScope) ?? [];
+      const scopedSelectedPaths = new Set(
+        replica.records
+          ?.filter((item) => selected.has(item.path) && Boolean(item.docScope))
+          .map((item) => item.path)
+      );
+      const selections = replica.records?.filter((item) => scopedSelectedPaths.has(item.path)) ?? [];
       return { sources: [...selected], references, selections };
     } finally {
       lease.release();
@@ -85,7 +107,7 @@ export function createRehearsal(options: Options): NonNullable<ReviewContext["re
       runId: replica.runId,
       draft,
       ...(await resolve(files)),
-      generate: (task) => options.generate(cleanGeneration(task, shield)),
+      generate: (task) => options.generate(cleanGeneration(task, shield, options.localOnly)),
     });
   };
   run.sourceRevision = async (files) => {

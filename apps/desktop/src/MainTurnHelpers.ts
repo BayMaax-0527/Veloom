@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import type { ApiChatTurnMessage } from "@veloom/acp-gateway";
 import { t } from "@veloom/shared/I18nRuntime.js";
+import { isBlockedSensitiveHostPath } from "@veloom/shared/SensitivePathRules.js";
 import type {
   MessageRecord,
   PromptAttachment,
@@ -8,6 +10,7 @@ import type {
   TimelineBlock,
   TurnInboxItem,
 } from "@veloom/shared/Types.js";
+import { canonicalPathsEqualSync } from "@veloom/shared/WinFsHelpers.js";
 import { parsePlanSlashCommand, TODO_WRITE_TOOL_NAME } from "./AgentWorkflowSchemas.js";
 import { computeHistoryRecipient } from "./ChatHandoff.js";
 import { buildApiChatHistory } from "./ChatImageHistory.js";
@@ -155,12 +158,56 @@ export function emitTurnErrorIfSessionPresent(rt: MainRuntime, sessionId: string
   }
 }
 
+export function rehydratePersistedSessionLocalPaths(params: {
+  rt: MainRuntime;
+  prior: readonly MessageRecord[];
+  getAttachments: (msg: MessageRecord) => PromptAttachment[] | undefined;
+  retryAnchorAttachments?: readonly PromptAttachment[];
+  projectRoot?: string | null;
+  protectedFilePatterns?: readonly string[];
+}): Set<string> {
+  const rehydrated = new Set<string>();
+  const consider = (atts?: readonly PromptAttachment[]) => {
+    if (!atts) return;
+    for (const att of atts) {
+      if (att.kind !== "file" && att.kind !== "image") continue;
+      const rawPath = att.path?.trim();
+      if (!rawPath) continue;
+      let realTarget: string;
+      try {
+        realTarget = realpathSync(rawPath);
+      } catch {
+        continue;
+      }
+      const blocked = isBlockedSensitiveHostPath({
+        realTargetPath: realTarget,
+        dataDir: params.rt.dataDir,
+        ...(params.projectRoot ? { allowedDataSubdirs: [params.projectRoot] } : {}),
+        ...(params.protectedFilePatterns?.length
+          ? { protectedFilePatterns: [...params.protectedFilePatterns] }
+          : {}),
+      });
+      if (blocked.blocked) continue;
+      rehydrated.add(realTarget);
+      if (canonicalPathsEqualSync(realTarget, rawPath)) {
+        rehydrated.add(rawPath);
+      }
+    }
+  };
+  for (const msg of params.prior) {
+    if (msg.role === "user") consider(params.getAttachments(msg));
+  }
+  consider(params.retryAnchorAttachments);
+  return rehydrated;
+}
+
 export function collectSessionAuthorizedPaths(
   rt: MainRuntime,
   safeAttachments: readonly PromptAttachment[],
   prior: readonly MessageRecord[],
   getAttachments: (msg: MessageRecord) => PromptAttachment[] | undefined,
-  verifiedScopes?: ReadonlyMap<string, { revision: string }>
+  verifiedScopes?: ReadonlyMap<string, { revision: string }>,
+  rehydratedPaths?: ReadonlySet<string>
 ): Set<string> {
   const authorized = new Set<string>();
   const add = (atts?: readonly PromptAttachment[]) => {
@@ -171,6 +218,7 @@ export function collectSessionAuthorizedPaths(
       // this turn and to the revision verified when binding the document.
       if (
         rt.authorizedChatLocalPaths.has(att.path) ||
+        rehydratedPaths?.has(att.path) ||
         (att.kind === "file" &&
           att.docScope &&
           !att.nodeIds &&

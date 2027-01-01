@@ -586,8 +586,15 @@ export function registerCoreIpc(rt: MainRuntime): void {
     "veloom:chat:cancel",
     async (_e, sessionId: string) => {
       rt.goalDriver?.cancelPendingRound(sessionId);
+      const goal = rt.goalDriver?.getGoal?.(sessionId);
+      if (goal && (goal.status === "waiting_user" || Boolean(goal.question))) {
+        rt.goalDriver?.pauseGoal(sessionId);
+      }
       const turn = rt.activeTurns.get(sessionId);
       turn?.abort(new Error("已手动停止生成"));
+      if (!turn) {
+        rt.sessionWorkflows?.syncReplicationQuestion?.(sessionId);
+      }
       clearTurnPermissions(rt, sessionId);
       const entry = rt.liveSessions.get(sessionId);
       if (entry) {

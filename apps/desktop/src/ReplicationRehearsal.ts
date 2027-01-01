@@ -103,12 +103,16 @@ async function prepare(input: RehearsalInput, parentDir: string, dir: string) {
         throw new Error("彩排材料已变更或不在本任务的参考目录中。");
       }
       const regions =
-        folder === "inputs"
-          ? input.selections?.filter((item) => item.path === path && item.docScope)
-          : undefined;
-      const spreadsheet = /\.xlsx$/i.test(name);
-      const projected = regions?.some((item) => item.role !== "target");
-      const relativeName = projected && !spreadsheet ? name + ".txt" : name;
+        folder === "inputs" ? input.selections?.filter((item) => item.path === path) : undefined;
+      const spreadsheet = /\.(?:xlsx|xlsm|xls)$/i.test(name);
+      const projected = Boolean(
+        regions?.some((item) => Boolean(item.docScope)) && regions?.some((item) => item.role !== "target")
+      );
+      const relativeName = projected
+        ? spreadsheet
+          ? name.replace(/\.(?:xlsm|xls)$/i, ".xlsx")
+          : name + ".txt"
+        : name;
       const file = join(dir, folder, relativeName);
       await mkdir(dirname(file), { recursive: true });
       if (projected && regions) {

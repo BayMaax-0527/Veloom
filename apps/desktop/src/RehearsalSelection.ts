@@ -1,10 +1,43 @@
 import { readFile, writeFile } from "node:fs/promises";
 import ExcelJS from "exceljs";
 import { selection } from "@veloom/shared/DocumentSpreadsheet.js";
+import {
+  convertLegacyOfficeViaSoffice,
+  isZipMagicBuffer,
+  LegacyXlsNeedsSofficeError,
+  parseLegacyXlsBuffer,
+} from "@veloom/shared/LegacyXlsReader.js";
 import { loadBoundedOfficeZip } from "@veloom/shared/SafeOfficeZip.js";
 import type { PromptAttachmentDocScope } from "@veloom/shared/Types.js";
 import type { ReplicationFile } from "./ReplicationFiles.js";
 import { readScopedStructuredDocument } from "./ScopedDocumentRead.js";
+
+async function loadSpreadsheetForSelection(path: string, bytes: Buffer, signal: AbortSignal) {
+  const source = new ExcelJS.Workbook();
+  if (isZipMagicBuffer(bytes)) {
+    await loadBoundedOfficeZip(bytes);
+    await source.xlsx.load(bytes as unknown as ExcelJS.Buffer);
+    return source;
+  }
+  try {
+    const parsed = parseLegacyXlsBuffer(bytes);
+    for (const sheetData of parsed.sheets) {
+      const ws = source.addWorksheet(sheetData.name);
+      for (const [r, cells] of sheetData.rows.entries()) {
+        for (const c of cells) {
+          ws.getCell(r, c.col).value = c.numeric !== undefined ? c.numeric : c.text;
+        }
+      }
+    }
+    return source;
+  } catch (err) {
+    if (!(err instanceof LegacyXlsNeedsSofficeError)) throw err;
+    const convertedBytes = await convertLegacyOfficeViaSoffice(path, "xlsx", signal);
+    await loadBoundedOfficeZip(convertedBytes);
+    await source.xlsx.load(convertedBytes as unknown as ExcelJS.Buffer);
+    return source;
+  }
+}
 
 // Never carry the answer, orphaned shared strings or hidden chart caches into the trial.
 // A fresh workbook keeps the original source coordinates and typed scalar values.
@@ -15,6 +48,7 @@ export async function writeRehearsalSelection(
   spreadsheet: boolean,
   signal: AbortSignal
 ) {
+  const hasUnscopedSource = items.some((item) => item.role !== "target" && !item.docScope);
   const regions = items.filter((item): item is ReplicationFile & { docScope: PromptAttachmentDocScope } =>
     Boolean(item.docScope)
   );
@@ -31,9 +65,7 @@ export async function writeRehearsalSelection(
     return;
   }
   const bytes = await readFile(path, { signal });
-  await loadBoundedOfficeZip(bytes);
-  const source = new ExcelJS.Workbook();
-  await source.xlsx.load(bytes as unknown as ExcelJS.Buffer);
+  const source = await loadSpreadsheetForSelection(path, bytes, signal);
   const ranges = regions.map(({ role, docScope }) => {
     const bounds = selection(docScope);
     const sheet = bounds.sheet ? source.getWorksheet(bounds.sheet) : source.worksheets[0];
@@ -49,20 +81,35 @@ export async function writeRehearsalSelection(
   const out = new ExcelJS.Workbook();
   for (const tab of source.worksheets) {
     const areas = ranges.filter((range) => range.sheet === tab);
-    if (!areas.some((area) => area.role !== "target")) continue;
-    const sheet = out.addWorksheet(tab.name);
+    if (!hasUnscopedSource && !areas.some((area) => area.role !== "target")) continue;
+    const pickedCells: Array<{ r: number; c: number; value: ExcelJS.CellValue; numFmt?: string }> = [];
     tab.eachRow((row, r) => {
       signal.throwIfAborted();
       row.eachCell((cell, c) => {
-        const picks = areas.filter((area) => area.contains(r, c));
-        if (!picks.length || picks.some((area) => area.role === "target")) return;
-        const copy = sheet.getCell(r, c);
+        const targetHit = areas.some((area) => area.role === "target" && area.contains(r, c));
+        const sourceHit =
+          hasUnscopedSource || areas.some((area) => area.role !== "target" && area.contains(r, c));
+        if (!sourceHit || targetHit) return;
         if (cell.type === ExcelJS.ValueType.Formula && cell.result === undefined)
           throw new Error("彩排来源公式缺少结果 " + tab.name + "!" + cell.address);
-        copy.value = cell.type === ExcelJS.ValueType.Formula ? cell.result : cell.value;
-        copy.numFmt = cell.numFmt;
+        pickedCells.push({
+          r,
+          c,
+          value: cell.type === ExcelJS.ValueType.Formula ? cell.result : cell.value,
+          numFmt: cell.numFmt,
+        });
       });
     });
+    if (!pickedCells.length && hasUnscopedSource && areas.some((area) => area.role === "target")) continue;
+    const sheet = out.addWorksheet(tab.name);
+    for (const item of pickedCells) {
+      const copy = sheet.getCell(item.r, item.c);
+      copy.value = item.value;
+      if (item.numFmt) copy.numFmt = item.numFmt;
+    }
+  }
+  if (out.worksheets.length === 0) {
+    out.addWorksheet("Source");
   }
   await writeFile(destination, Buffer.from(await out.xlsx.writeBuffer()), { flag: "wx", signal });
 }
