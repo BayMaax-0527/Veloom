@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
@@ -468,9 +468,26 @@ test("AUD-66, AUD-67, AUD-78, AUD-80: Excel deleteSheet/insertRow definedName lo
   }
 });
 
-test("AUD-61..65 & AUD-79: VeloomOffice Python Formula/Bands/WorkbookObjects/Word/Pivot/ChartCaches regressions", async () => {
-  const pyBin = "/home/antigravity/.cache/veloom-py-test/bin/python";
-  assert.equal(existsSync(pyBin), true, "Test Python venv must exist");
+function resolvePythonWithVeloomOfficeDeps(): string | null {
+  const candidates = [
+    process.env.VELOOM_TEST_PYTHON ?? "",
+    "/home/antigravity/.cache/veloom-py-test/bin/python",
+    "python3",
+    "python",
+  ].filter(Boolean);
+  for (const bin of candidates) {
+    const probe = spawnSync(bin, ["-c", "import numpy, lxml, openpyxl, docx"], {
+      timeout: 5_000,
+      stdio: "ignore",
+    });
+    if (probe.status === 0) return bin;
+  }
+  return null;
+}
+
+test("AUD-61..65 & AUD-79: VeloomOffice Python Formula/Bands/WorkbookObjects/Word/Pivot/ChartCaches regressions", async (t) => {
+  const pyBin = resolvePythonWithVeloomOfficeDeps();
+  if (!pyBin) return t.skip("Python with numpy/lxml/openpyxl/python-docx not available");
   const dir = await mkdtemp(join(tmpdir(), "veloom-aud61-py-"));
   try {
     const pyScript = `

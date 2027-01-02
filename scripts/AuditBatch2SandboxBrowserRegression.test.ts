@@ -306,22 +306,25 @@ test("AUD-09 & AUD-56: Linux credential stores, non-/tmp bridge sockets, and iso
     isolateSelectedInputs: true,
     readOnlyFiles: [selectedInTmp],
   });
-  t.after(() => prepared.cleanup?.());
-  if (prepared.mode === "bwrap" || prepared.mode === "seatbelt") {
-    const out = spawnSync(prepared.command, prepared.args, {
-      cwd: proj,
-      env: prepared.env,
-      encoding: "utf8",
-      timeout: 10_000,
-    });
-    assert.equal(out.status, 0, out.stderr || out.stdout);
-    assert.deepEqual(JSON.parse(out.stdout.trim()), {
-      tmpBack: "TMP_WRITE_OK",
-      selected: "SELECTED_OK",
-      sibling: null,
-      keyring: null,
-      socket: null,
-    });
+  try {
+    if (prepared.mode === "bwrap" || prepared.mode === "seatbelt") {
+      const out = spawnSync(prepared.command, prepared.args, {
+        cwd: proj,
+        env: prepared.env,
+        encoding: "utf8",
+        timeout: 10_000,
+      });
+      assert.equal(out.status, 0, out.stderr || out.stdout);
+      assert.deepEqual(JSON.parse(out.stdout.trim()), {
+        tmpBack: "TMP_WRITE_OK",
+        selected: "SELECTED_OK",
+        sibling: null,
+        keyring: null,
+        socket: null,
+      });
+    }
+  } finally {
+    prepared.cleanup?.();
   }
 });
 
@@ -456,33 +459,33 @@ test("AUD-76: AudioTranscribe readOnlyMountDirs/dataDir, HTML preview dataDir gu
     port: 0,
     token: "aud76-secret-token",
   });
-  t.after(async () => {
+  try {
+    for (const route of ["/v1/search", "/mcp"]) {
+      const code = await new Promise<number>((resolveCode, rejectCode) => {
+        const req = httpRequest(
+          {
+            host: "127.0.0.1",
+            port: handle.port,
+            path: route,
+            method: "POST",
+            headers: {
+              Host: "dns-rebind.evil.example",
+              Authorization: "Bearer aud76-secret-token",
+              "Content-Type": "application/json",
+            },
+          },
+          (res) => {
+            res.resume();
+            resolveCode(res.statusCode ?? 0);
+          }
+        );
+        req.on("error", rejectCode);
+        req.end(JSON.stringify({ query: "test" }));
+      });
+      assert.equal(code, 403, `Expected 403 Forbidden host on ${route}`);
+    }
+  } finally {
     await handle.close();
     mcp.close();
-  });
-
-  for (const route of ["/v1/search", "/mcp"]) {
-    const code = await new Promise<number>((resolveCode, rejectCode) => {
-      const req = httpRequest(
-        {
-          host: "127.0.0.1",
-          port: handle.port,
-          path: route,
-          method: "POST",
-          headers: {
-            Host: "dns-rebind.evil.example",
-            Authorization: "Bearer aud76-secret-token",
-            "Content-Type": "application/json",
-          },
-        },
-        (res) => {
-          res.resume();
-          resolveCode(res.statusCode ?? 0);
-        }
-      );
-      req.on("error", rejectCode);
-      req.end(JSON.stringify({ query: "test" }));
-    });
-    assert.equal(code, 403, `Expected 403 Forbidden host on ${route}`);
   }
 });

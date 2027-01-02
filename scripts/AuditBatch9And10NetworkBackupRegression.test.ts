@@ -224,7 +224,7 @@ test("AUD-57..60, AUD-82, AUD-83: cross-platform Windows cmd/trash, installer tr
   assert.deepEqual(multiLine.args.slice(0, 2), ["/d", "/c"]);
   const cmdFile = multiLine.args[2]!;
   const cmdText = await readFile(cmdFile, "utf8");
-  assert.match(cmdText, /^@echo off\r\necho line1\r\necho line2\r\n$/);
+  assert.match(cmdText, /^@echo off\r\n(?:[^\r\n]*chcp\.com 65001>nul\r\n)?echo line1\r\necho line2\r\n$/i);
   await multiLine.cleanup();
   await assert.rejects(stat(cmdFile), { code: "ENOENT" });
 
