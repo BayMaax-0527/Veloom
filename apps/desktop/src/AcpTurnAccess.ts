@@ -12,6 +12,8 @@ export async function writeAcpTurnAccess(entry: LiveSessionEntry): Promise<void>
     turnId: randomUUID(),
     scopes: Object.fromEntries(entry.activeDocumentScopes ?? []),
     privacyShield: shieldActive,
-    blockRawCloudImages: shieldActive,
+    blockRawCloudImages: Boolean(entry.activeBlockRawCloudImages || shieldActive),
+    planMode: Boolean(entry.activePlanMode),
+    readOnly: Boolean(entry.activeTaskAccess?.readOnly),
   });
 }

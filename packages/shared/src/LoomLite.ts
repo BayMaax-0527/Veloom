@@ -262,12 +262,22 @@ export type LoomiReplicationScope = Pick<
   Extract<LiteRequest, { op: "chat" }>,
   "projectId" | "domain" | "focusedCardId" | "focusedCardIds" | "workId" | "focusedTurnId" | "productId"
 >;
+export type LoomiReplicationModelOverride = {
+  providerId?: string;
+  modelId?: string;
+  modeId?: string;
+};
 export type LoomiReplicationAction =
   | "pause"
   | "resume"
   | "clear"
-  | import("./AgentRuntimeTypes.js").UserQuestionSubmitInput
-  | { text: string; attachments?: import("./CoreTypes.js").PromptAttachment[] };
+  | ({ action: "resume" } & LoomiReplicationModelOverride)
+  | (import("./AgentRuntimeTypes.js").UserQuestionSubmitInput & LoomiReplicationModelOverride)
+  | ({
+      text: string;
+      attachments?: import("./CoreTypes.js").PromptAttachment[];
+      privacyProtected?: boolean;
+    } & LoomiReplicationModelOverride);
 export interface LoomiReplicationState {
   sessionId: string;
   goal: import("./AgentPhase4Types.js").SessionGoalState | null;
@@ -483,6 +493,7 @@ export type LiteRequest =
       workId?: string;
       domain?: LiteDomain;
       modeId?: string;
+      privacyProtected?: boolean;
       access?: import("./TaskAccess.js").TaskAccess;
       webSearch?: import("./WebSearchTypes.js").WebSearchTurnRequest;
     }

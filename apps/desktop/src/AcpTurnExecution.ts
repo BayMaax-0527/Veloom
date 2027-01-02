@@ -137,6 +137,10 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
       undefined,
       effectiveAcpOverride
     );
+    entry.activeTaskAccess = access;
+    entry.activePlanMode =
+      !isLoomiSessionId(sessionId) &&
+      Boolean(access?.readOnly || rt.sessionWorkflows?.getPlanMode(sessionId));
     const verifyAcp = destination?.bindAcp(entry);
     signal.throwIfAborted();
     if (handoff.notice && handoff.restrictsHistory) {
@@ -247,23 +251,25 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
       saveCancelledAssistant({
         rt,
         sessionId,
-        providerId: entry.providerId,
-        rawBlocks: entry.currentBlocks,
+        providerId: liveEntry.providerId,
+        rawBlocks: liveEntry.currentBlocks,
         handoffNotice: getHandoffNotice(),
         silentSteerInterrupt: isSteerInterrupt,
         commitCancelled: () =>
           handoff.commit({
             unverified: Boolean(handoff.notice) && !isSteerInterrupt,
-            model: sess.modelId || entry?.configState?.currentModelId || null,
+            provider: liveEntry.providerId,
+            model: sess.modelId || liveEntry.configState?.currentModelId || null,
+            profile: null,
           }),
       });
       return {
         ok: true,
         outcome: "cancelled",
-        forceCloseLiveSession: Boolean(entry.client.cancelTimedOut),
+        forceCloseLiveSession: Boolean(liveEntry.client.cancelTimedOut),
       };
     }
-    const confirmedAcpModel = sess.modelId || entry.configState?.currentModelId || null;
+    const confirmedAcpModel = sess.modelId || liveEntry.configState?.currentModelId || null;
     if (!privacyTargetOverride && !sess.modelId && confirmedAcpModel) {
       rt.db.updateSessionConfig(sessionId, { modelId: confirmedAcpModel });
     }
@@ -275,13 +281,13 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
         thought: summary.thought,
         toolCalls: summary.toolCalls,
         blocks,
-        providerId: entry.providerId,
+        providerId: liveEntry.providerId,
       },
       result.stopReason,
-      entry.client.sessionId ?? undefined
+      liveEntry.client.sessionId ?? undefined
     );
-    if (!privacyTargetOverride && (entry.handoffInjected || prior.length === 0)) {
-      handoff.commit({ model: confirmedAcpModel });
+    if (liveEntry.handoffInjected || prior.length === 0) {
+      handoff.commit({ provider: liveEntry.providerId, model: confirmedAcpModel, profile: null });
     }
     recordUsage();
     const acpUsage = extractAcpPromptUsage(result, liveEntry.lastTurnUsage);
@@ -324,27 +330,30 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
       }
     }
     if (!retry && signal.aborted && entry) {
+      const abortedEntry = entry;
       const isSteerInterrupt = Boolean(rt.steerInterruptSessions?.has(sessionId));
-      if (isSteerInterrupt && !entry.client.cancelTimedOut) {
-        entry.handoffInjected = true;
+      if (isSteerInterrupt && !abortedEntry.client.cancelTimedOut) {
+        abortedEntry.handoffInjected = true;
       }
       saveCancelledAssistant({
         rt,
         sessionId,
-        providerId: entry.providerId,
-        rawBlocks: entry.currentBlocks,
+        providerId: abortedEntry.providerId,
+        rawBlocks: abortedEntry.currentBlocks,
         handoffNotice: getHandoffNotice(),
         silentSteerInterrupt: isSteerInterrupt,
         commitCancelled: () =>
           handoff.commit({
             unverified: Boolean(handoff.notice) && !isSteerInterrupt,
-            model: sess.modelId || entry?.configState?.currentModelId || null,
+            provider: abortedEntry.providerId,
+            model: sess.modelId || abortedEntry.configState?.currentModelId || null,
+            profile: null,
           }),
       });
       return {
         ok: true,
         outcome: "cancelled",
-        forceCloseLiveSession: Boolean(entry.client.cancelTimedOut),
+        forceCloseLiveSession: Boolean(abortedEntry.client.cancelTimedOut),
       };
     }
     const message = error instanceof Error ? error.message : String(error);
@@ -353,16 +362,19 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
       invalidateCoreAcpProviderCache(rt);
     }
     if (!retry && error instanceof IncompleteTurnError && entry?.currentBlocks.length) {
+      const incompleteEntry = entry;
       saveCancelledAssistant({
         rt,
         sessionId,
-        providerId: entry.providerId,
-        rawBlocks: buildInterruptedErrorBlocks(entry.currentBlocks, message),
+        providerId: incompleteEntry.providerId,
+        rawBlocks: buildInterruptedErrorBlocks(incompleteEntry.currentBlocks, message),
         handoffNotice: getHandoffNotice(),
         commitCancelled: () =>
           handoff.commit({
             unverified: Boolean(handoff.notice),
-            model: sess.modelId || entry?.configState?.currentModelId || null,
+            provider: incompleteEntry.providerId,
+            model: sess.modelId || incompleteEntry.configState?.currentModelId || null,
+            profile: null,
           }),
       });
     } else markSavedUserTurnFailed(message);
@@ -375,6 +387,8 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
     if (entry) {
       entry.activeSteerHandler = undefined;
       entry.activeCheckpointRecorder = undefined;
+      entry.activeTaskAccess = undefined;
+      entry.activePlanMode = undefined;
     }
   }
 }

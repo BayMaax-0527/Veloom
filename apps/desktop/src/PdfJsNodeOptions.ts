@@ -58,7 +58,10 @@ export function resolvePdfJsNodeAssetOptions(overrides?: {
   } else {
     try {
       const req = createRequire(import.meta.url);
-      candidates.push(dirname(req.resolve("pdfjs-dist/package.json")));
+      const pkgDir = dirname(req.resolve("pdfjs-dist/package.json"));
+      const unpackedPkgDir = pkgDir.replace(/(^|[\\/])app\.asar(?=$|[\\/])/, "$1app.asar.unpacked");
+      if (unpackedPkgDir !== pkgDir) candidates.push(unpackedPkgDir);
+      candidates.push(pkgDir);
     } catch {
       // pdfjs-dist resolution unavailable
     }

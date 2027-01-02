@@ -570,6 +570,32 @@ export async function editPptxBuffer(
         .map((sl) => '<p:sldId id="' + sl.sldId + '" r:id="' + sl.rId + '"/>')
         .join("");
       presXml = replaceSldIdLst(presXml, rebuiltLst);
+      if (removed) {
+        const escapedRemovedRId = removed.rId.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&");
+        const escapedRemovedSldId = String(removed.sldId).replace(/[.*+?^$()|[\]\\{}]/g, "\\$&");
+        presXml = presXml.replace(/<p:custShowLst\b[^>]*>[\s\S]*?<\/p:custShowLst>/g, (block) =>
+          block.replace(
+            new RegExp(
+              '<p:sld\\b[^>]*\\br:id="' + escapedRemovedRId + '"[^>]*?(?:\\/>|>\\s*<\\/p:sld>)',
+              "g"
+            ),
+            ""
+          )
+        );
+        presXml = presXml.replace(
+          /<([A-Za-z0-9]+:)?sectionLst\b[^>]*>[\s\S]*?<\/(?:\1)?sectionLst>/g,
+          (block) =>
+            block.replace(
+              new RegExp(
+                '<(?:[A-Za-z0-9]+:)?sldId\\b[^>]*\\bid="' +
+                  escapedRemovedSldId +
+                  '"[^>]*?(?:\\/>|>\\s*<\\/(?:[A-Za-z0-9]+:)?sldId>)',
+                "g"
+              ),
+              ""
+            )
+        );
+      }
       changedSlides.add(slideNo);
       appliedOps += 1;
       continue;

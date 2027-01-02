@@ -36,11 +36,12 @@ import {
 } from "./ExternalSelectionCard.js";
 import { FileMenuButton } from "./FileActionMenu.js";
 import { pushFloatingToast } from "./FloatingToast.js";
-import { disposeImageAnnotateDraft } from "./ImageAnnotateTypes.js";
+import { disposeImageAnnotateDraft, revokeTempAttachmentPathsSafe } from "./ImageAnnotateTypes.js";
 import styles from "./LoomiComposer.module.css";
 import {
   appendLoomiImages,
   attachFiles,
+  attachPickedFiles,
   isHeicImageFile,
   type LoomiComposerDrafts,
   setFileRole,
@@ -169,7 +170,12 @@ export function LoomiComposer({
   };
   const setInput = (text: string) => agent.edit(key, { text, domain });
   const remove = (item: LoomiAttachment) => {
-    if (item.kind === "image") disposeImageAnnotateDraft(item.id);
+    if (item.kind === "image") {
+      disposeImageAnnotateDraft(item.id);
+      if (item.sourcePath) {
+        void revokeTempAttachmentPathsSafe([item.sourcePath]);
+      }
+    }
     agent.edit(key, (prev) => ({
       attachments: prev.attachments.filter((a) => a.id !== item.id),
       copies: item.kind === "file" ? { ...prev.copies, [item.path]: "" } : prev.copies,
@@ -181,6 +187,10 @@ export function LoomiComposer({
     value: input,
     onChange: setInput,
     scopeKey: key,
+    projectId: project?.id ?? null,
+    projectRoot: project?.path ?? null,
+    privacyProtected,
+    domain,
     readScopedValue: (owner) => agent.read(owner).text,
     onChangeScopedValue: (owner, text) =>
       agent.edit(owner, (old) => ({ text, domain: old.domain ?? (owner === key ? domain : undefined) })),
@@ -651,13 +661,18 @@ export function LoomiComposer({
                     item={item}
                     disabled={busy}
                     onRemove={remove}
-                    onUpdate={(id, edited) =>
+                    onUpdate={(id, edited) => {
+                      if (item.sourcePath) {
+                        void revokeTempAttachmentPathsSafe([item.sourcePath]);
+                      }
                       agent.edit(key, (prev) => ({
                         attachments: prev.attachments.map((att) =>
-                          att.kind === "image" && att.id === id ? { ...att, ...edited } : att
+                          att.kind === "image" && att.id === id
+                            ? { ...att, ...edited, sourcePath: undefined }
+                            : att
                         ),
-                      }))
-                    }
+                      }));
+                    }}
                   />
                 );
               const { path } = item;
@@ -811,7 +826,15 @@ export function LoomiComposer({
                   onClick={async () => {
                     onPickingFilesChange?.(true);
                     try {
-                      attachFiles(agent, await quickInbox.pickFiles(), enabled, defaultDomain);
+                      await attachPickedFiles(
+                        agent,
+                        await quickInbox.pickFiles(),
+                        enabled,
+                        defaultDomain,
+                        project?.path ?? null,
+                        effectiveModelId,
+                        supplement
+                      );
                     } catch (err) {
                       agent.setError(formatIpcError(err, t("lc.comp.pickFilesFailed")));
                     } finally {

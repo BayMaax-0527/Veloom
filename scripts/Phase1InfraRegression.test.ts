@@ -1,26 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { parseToolArgsStrict, safeJsonParse } from "../packages/acp-gateway/src/ApiClientStream.js";
-import {
-  detectUnsupportedParamFromError,
-  EndpointModelCompatCache,
-  formatFriendlyUpstreamError,
-  InlineThinkSplitter,
-} from "../packages/acp-gateway/src/DirectModelAutoAdapt.js";
-import { RepeatToolTracker, withToolTimeout } from "../packages/acp-gateway/src/TurnGuards.js";
-import {
-  formatNumberedFileSlice,
-  HeadTailBuffer,
-  stripAnsiAndControls,
-  windowCommandOutput,
-} from "../packages/shared/src/OutputWindowing.js";
-import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
-import { redactRuntimeSecrets } from "../packages/shared/src/StructuredLogger.js";
-import { sanitizeBlocksForPersistence } from "../packages/shared/src/Timeline.js";
 import {
   isBlockedBrowserSubresourceUrl,
   validateManagedBrowserDownload,
@@ -32,7 +15,24 @@ import { McpCatalogCache } from "../apps/desktop/src/McpCatalogCache.js";
 import { applyMultiHunkTextEdits, applyTolerantTextEdit } from "../apps/desktop/src/WorkspaceFileEdit.js";
 import { compileGitignoreRules, globProjectFiles } from "../apps/desktop/src/WorkspaceFileSearch.js";
 import { executeGitInspectTool } from "../apps/desktop/src/WorkspaceGitTools.js";
-import { importSkillFromDirOp } from "../packages/config-store/src/StorePlugins.js";
+import { parseToolArgsStrict, safeJsonParse } from "../packages/acp-gateway/src/ApiClientStream.js";
+import {
+  detectUnsupportedParamFromError,
+  EndpointModelCompatCache,
+  formatFriendlyUpstreamError,
+  InlineThinkSplitter,
+} from "../packages/acp-gateway/src/DirectModelAutoAdapt.js";
+import { RepeatToolTracker, withToolTimeout } from "../packages/acp-gateway/src/TurnGuards.js";
+import { importSkillFromDirOp } from "../packages/config-store/src/StorePluginImports.js";
+import {
+  formatNumberedFileSlice,
+  HeadTailBuffer,
+  stripAnsiAndControls,
+  windowCommandOutput,
+} from "../packages/shared/src/OutputWindowing.js";
+import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
+import { redactRuntimeSecrets } from "../packages/shared/src/StructuredLogger.js";
+import { sanitizeBlocksForPersistence } from "../packages/shared/src/Timeline.js";
 import type { McpServerConfig, TimelineBlock } from "../packages/shared/src/Types.js";
 
 function withTempDir(t: test.TestContext, prefix: string): string {

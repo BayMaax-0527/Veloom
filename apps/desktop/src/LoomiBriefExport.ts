@@ -12,7 +12,7 @@ import type {
   LoomBriefExportScope,
 } from "@veloom/shared/LoomBriefExportTypes.js";
 import type { LiteDomain, LiteFacets } from "@veloom/shared/LoomLite.js";
-import { type BrowserWindow, dialog } from "electron";
+import type { BrowserWindow } from "electron";
 import { exportFolder, exportSubdir, sanitizeExportStem, writeExportBinary } from "./CoreExportFiles.js";
 import type { RecordExport } from "./CoreExportOrigins.js";
 import { extractBriefContent } from "./LoomiBriefContent.js";
@@ -192,7 +192,7 @@ export function resolveBriefExportBundle(
   };
   const domains = new Set<LiteDomain>();
   const cardsStmt = db.prepare(
-    "SELECT * FROM work_cards WHERE turn_id=? AND (card_state NOT IN ('dismissed','prepared') OR dedupe_key LIKE 'pre_meeting_brief:%') ORDER BY created_at ASC, rowid ASC"
+    "SELECT * FROM work_cards WHERE turn_id=? AND (card_state NOT IN ('dismissed','prepared') OR turn_id LIKE 'pre_meeting:%' OR status_badge='会前简报' OR dedupe_key LIKE 'pre_meeting_brief:%') ORDER BY created_at ASC, rowid ASC"
   );
 
   for (const turn of turnRows) {
@@ -741,6 +741,7 @@ export async function exportLoomiBriefInteractive(
       error: "内容或权限已发生变化，请刷新预览后重新导出。",
     };
   }
+  const { dialog } = await import("electron");
   if (resolved.bundle.sensitiveNotices.length > 0) {
     if (typeof dialog?.showMessageBox !== "function") {
       return {

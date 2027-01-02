@@ -36,6 +36,7 @@ import {
   resolveFailoverCandidates,
   runWithSamePrivacyFailover,
 } from "./ModelFailoverRouter.js";
+import { resolveTurnOfficeConnectorScope } from "./OfficeConnectorTools.js";
 import { assertApiProfileCredentialsAvailable } from "./PluginRuntimePrerequisites.js";
 import { replicationPythonArgs } from "./ReplicationPrompt.js";
 import { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
@@ -146,26 +147,45 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     profiles: allProfiles,
     acpProviders,
     text: prompt,
-    attachments: [...scheduled.inputs.values()],
-    attachedPaths: scheduled.approvedPaths,
+    attachments: scheduled.privacyInputs,
+    attachedPaths: scheduled.privacyPaths,
     protectedFilePatterns: permissionPolicy.protectedFilePatterns,
   });
   if (privacy.unavailableError) throw new Error(privacy.unavailableError);
-  const target = privacy.targetOverride;
+  let target = privacy.targetOverride;
+  let forceApiPiiShield = false;
   if (target) {
-    task = {
+    const candidateTask = {
       ...task,
       providerId: target.providerId,
       modelId: target.modelId,
       thoughtLevel: target.thoughtLevel,
     };
-    if (lacksNativeAuthorization(task)) throw new Error(nativeAuthorizationMessage);
+    if (isApiProviderId(task.providerId) && lacksNativeAuthorization(candidateTask)) {
+      // Scheduled task was explicitly configured for Direct API (`nativeAgent === false`),
+      // while the user's global privacy target is an ACP CLI agent.
+      if (privacy.hasLocalOnlyMaterial && !isLocalOnlyModelEndpoint(currentProfile?.baseUrl)) {
+        throw new Error(
+          "该仅本机项目触发定时任务，但当前配置的隐私模型为未在任务中授权的 ACP 本机引擎；请在任务权限中勾选允许 ACP 本机引擎或配置本机 API 隐私模型。"
+        );
+      }
+      target = null;
+      forceApiPiiShield = !isLocalOnlyModelEndpoint(currentProfile?.baseUrl);
+    } else {
+      task = candidateTask;
+      if (lacksNativeAuthorization(task)) throw new Error(nativeAuthorizationMessage);
+    }
   }
   const native = !isApiProviderId(task.providerId);
+  const isScheduledCloudModel =
+    native || !isLocalOnlyModelEndpoint((target?.profile ?? currentProfile)?.baseUrl);
+  const shouldBlockScheduledCloudImages = () =>
+    isScheduledCloudModel &&
+    Boolean(privacy.enablePiiShield || forceApiPiiShield || privacy.hasLocalOnlyMaterial || shield.shield);
   const shield = createDynamicToolPiiShield({
-    initialEnabled: privacy.enablePiiShield,
+    initialEnabled: privacy.enablePiiShield || forceApiPiiShield,
     privacyModeEnabled: privacy.privacyModeEnabled,
-    isCloudModel: native || !isLocalOnlyModelEndpoint((target?.profile ?? currentProfile)?.baseUrl),
+    isCloudModel: isScheduledCloudModel,
     extraVettedToolNames: new Set(["veloom_ask_user", "veloom_present_files"]),
   });
   const mask = (text: string) => shield.shield?.mask(text).text ?? text;
@@ -190,7 +210,16 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
         ? replicationPythonArgs(args, replay?.workspace.capabilities?.pythonInputPaths, shield.shield)
         : shield.unmaskArgsForTool(name, args);
     const result = await tools.executeTool(name, actual, abort);
-    return { ...result, outputText: shield.maskToolOutput(result.outputText) };
+    const maskedOut = shield.maskToolOutput(result.outputText);
+    if (shouldBlockScheduledCloudImages() && result.images?.length) {
+      const note = `[隐私保护：已拦截 ${result.images.length} 张定时任务未脱敏原图发往云端模型]`;
+      return {
+        ...result,
+        images: undefined,
+        outputText: [maskedOut, note].filter(Boolean).join("\n\n"),
+      };
+    }
+    return { ...result, outputText: maskedOut };
   };
   const prepareWorkspace = async () => {
     const options = {
@@ -214,6 +243,17 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       markAppWritten(rt, writtenPath);
       rt.loomCore?.workspaceSaved?.(writtenPath);
     };
+    const connectorAllowed = Boolean(task.permissions.externalMcp || task.selectedSkillId);
+    const scheduledLocalOnly = Boolean(
+      privacy.hasLocalOnlyMaterial || privacy.enablePiiShield || forceApiPiiShield
+    );
+    const connectorScope =
+      connectorAllowed && !scheduledLocalOnly
+        ? await resolveTurnOfficeConnectorScope(rt, {
+            sessionKey: run.id,
+            projectId: project.id,
+          })
+        : undefined;
     const workspace = {
       projectRoot: project.path,
       projectName: project.name,
@@ -227,6 +267,18 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       onWrite,
       onDraft: () => syncNewDraftsFromDisk(rt),
       ...replay?.workspace,
+      capabilities: {
+        ...replay?.workspace?.capabilities,
+        ...(connectorScope
+          ? {
+              officeConnectorRt: {
+                configStore: rt.configStore,
+                mailOAuth: rt.mailOAuth,
+                scope: connectorScope,
+              },
+            }
+          : {}),
+      },
     };
     return { skillContext, workspace, onWrite, approvedPaths: scheduled.approvedPaths };
   };
@@ -512,6 +564,11 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
                 attemptMutated = true;
                 baseCallbacks.onToolCall?.(info);
               },
+              onWebGrounding: (g) => {
+                attemptMutated = true;
+                accSearchCount += Math.max(0, g.searchCount);
+                baseCallbacks.onWebGrounding?.(g);
+              },
               onUsageProgress: baseCallbacks.onUsage,
               onUsage: (u) => {
                 baseCallbacks.onUsage?.(u);
@@ -632,20 +689,52 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     if (hostNames.length && canRunNative)
       workspaceHost = await buildApiWorkspaceToolset({ ...workspace, listMcpServers: async () => [] });
     if ((rt.loomCore || task.permissions.projectWrites || hostNames.length) && canRunNative) {
+      const rawLoom = rt.loomCore ? scopedTools(rt, project.id, undefined, signal) : undefined;
       loomBridge = await openOfficeWriteApproval(
         async () => false,
         onWrite,
-        rt.loomCore ? scopedTools(rt, project.id, undefined, signal) : undefined,
+        rawLoom
+          ? async (name, query) => {
+              const cleanQuery = shield.shield ? shield.shield.unmask(query) : query;
+              const ans = await rawLoom(name, cleanQuery);
+              return shield.maskToolOutput(ans);
+            }
+          : undefined,
         hostNames.length
           ? async (name, args, toolSignal) => {
               if (!workspaceHost || !hostNames.includes(name))
                 return { isError: true, outputText: "该定时任务未授权此工具" };
               return guardedTool(workspaceHost, name, args, AbortSignal.any([promptSignal, toolSignal]));
             }
-          : undefined
+          : undefined,
+        undefined,
+        async (shieldReq) => {
+          if (shieldReq.op === "mask_output") {
+            return {
+              text: shield.maskToolOutput(shieldReq.text),
+              shieldActive: Boolean(shield.shield),
+              blockRawCloudImages: shouldBlockScheduledCloudImages(),
+            };
+          }
+          const cleanArgs =
+            shield.shield &&
+            shieldReq.args &&
+            typeof shieldReq.args === "object" &&
+            !Array.isArray(shieldReq.args)
+              ? shield.unmaskArgsForTool(
+                  shieldReq.tool || "veloom_generate_docx",
+                  shieldReq.args as Record<string, unknown>
+                )
+              : shieldReq.args;
+          return {
+            args: cleanArgs,
+            shieldActive: Boolean(shield.shield),
+            blockRawCloudImages: shouldBlockScheduledCloudImages(),
+          };
+        }
       );
     }
-    if (approvedPaths.length > 0 || privacy.enablePiiShield) {
+    if (approvedPaths.length > 0 || privacy.enablePiiShield || privacy.hasLocalOnlyMaterial) {
       const runtimeDir = join(rt.dataDir, "runtime");
       await mkdir(runtimeDir, { recursive: true });
       scheduledAuthFile = join(runtimeDir, `sched-auth-${run.id}-${randomUUID()}.json`);
@@ -655,6 +744,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
           turnId: run.id,
           paths: [...approvedPaths],
           privacyShield: privacy.enablePiiShield,
+          blockRawCloudImages: shouldBlockScheduledCloudImages(),
         }),
         { encoding: "utf8", mode: 0o600 }
       );
@@ -694,6 +784,10 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
           dataDir: rt.dataDir,
           protectedFilePatterns: permissionPolicy.protectedFilePatterns,
           onWrite,
+        },
+        {
+          blockRawCloudImages: shouldBlockScheduledCloudImages,
+          maskToolOutput: (t) => shield.maskToolOutput(t),
         }
       );
       servers.push(guardedMcp.definition);

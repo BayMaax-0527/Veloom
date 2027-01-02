@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import type { ApiChatTurnMessage } from "@veloom/acp-gateway";
 import { t } from "@veloom/shared/I18nRuntime.js";
+import { isBlockedSensitiveHostPath } from "@veloom/shared/SensitivePathRules.js";
 import type {
   MessageRecord,
   PromptAttachment,
@@ -8,7 +10,9 @@ import type {
   TimelineBlock,
   TurnInboxItem,
 } from "@veloom/shared/Types.js";
+import { canonicalPathsEqualSync } from "@veloom/shared/WinFsHelpers.js";
 import { parsePlanSlashCommand, TODO_WRITE_TOOL_NAME } from "./AgentWorkflowSchemas.js";
+import { computeHistoryRecipient } from "./ChatHandoff.js";
 import { buildApiChatHistory } from "./ChatImageHistory.js";
 import { scopedHistory } from "./ConversationHistory.js";
 import { syncLiveAcpSessionForPlanMode } from "./MainAcpConfig.js";
@@ -154,12 +158,56 @@ export function emitTurnErrorIfSessionPresent(rt: MainRuntime, sessionId: string
   }
 }
 
+export function rehydratePersistedSessionLocalPaths(params: {
+  rt: MainRuntime;
+  prior: readonly MessageRecord[];
+  getAttachments: (msg: MessageRecord) => PromptAttachment[] | undefined;
+  retryAnchorAttachments?: readonly PromptAttachment[];
+  projectRoot?: string | null;
+  protectedFilePatterns?: readonly string[];
+}): Set<string> {
+  const rehydrated = new Set<string>();
+  const consider = (atts?: readonly PromptAttachment[]) => {
+    if (!atts) return;
+    for (const att of atts) {
+      if (att.kind !== "file" && att.kind !== "image") continue;
+      const rawPath = att.path?.trim();
+      if (!rawPath) continue;
+      let realTarget: string;
+      try {
+        realTarget = realpathSync(rawPath);
+      } catch {
+        continue;
+      }
+      const blocked = isBlockedSensitiveHostPath({
+        realTargetPath: realTarget,
+        dataDir: params.rt.dataDir,
+        ...(params.projectRoot ? { allowedDataSubdirs: [params.projectRoot] } : {}),
+        ...(params.protectedFilePatterns?.length
+          ? { protectedFilePatterns: [...params.protectedFilePatterns] }
+          : {}),
+      });
+      if (blocked.blocked) continue;
+      rehydrated.add(realTarget);
+      if (canonicalPathsEqualSync(realTarget, rawPath)) {
+        rehydrated.add(rawPath);
+      }
+    }
+  };
+  for (const msg of params.prior) {
+    if (msg.role === "user") consider(params.getAttachments(msg));
+  }
+  consider(params.retryAnchorAttachments);
+  return rehydrated;
+}
+
 export function collectSessionAuthorizedPaths(
   rt: MainRuntime,
   safeAttachments: readonly PromptAttachment[],
   prior: readonly MessageRecord[],
   getAttachments: (msg: MessageRecord) => PromptAttachment[] | undefined,
-  verifiedScopes?: ReadonlyMap<string, { revision: string }>
+  verifiedScopes?: ReadonlyMap<string, { revision: string }>,
+  rehydratedPaths?: ReadonlySet<string>
 ): Set<string> {
   const authorized = new Set<string>();
   const add = (atts?: readonly PromptAttachment[]) => {
@@ -169,7 +217,8 @@ export function collectSessionAuthorizedPaths(
       // A citation may originate directly from a project preview. It is scoped to
       // this turn and to the revision verified when binding the document.
       if (
-        rt.authorizedChatLocalPaths.has(att.path) ||
+        rt.authorizedChatLocalPaths?.has(att.path) ||
+        rehydratedPaths?.has(att.path) ||
         (att.kind === "file" &&
           att.docScope &&
           !att.nodeIds &&
@@ -189,15 +238,28 @@ export function commitOverflowRecoveredScope(
   rt: MainRuntime,
   sessionId: string,
   nextStream: string,
-  opts?: { unverified?: boolean }
+  opts?: {
+    unverified?: boolean;
+    provider?: import("@veloom/shared/Types.js").ProviderId;
+    model?: string | null;
+    profile?: import("@veloom/shared/Types.js").ApiProviderProfile | null;
+  }
 ): boolean {
   const latestScope = rt.db.historyScope?.(sessionId);
   if (!latestScope) return false;
+  const salt = latestScope.salt ?? latestScope.stream;
+  const nextRecipient = opts?.unverified
+    ? "unverified"
+    : opts?.provider !== undefined || opts?.profile !== undefined
+      ? computeHistoryRecipient(salt, opts?.profile ?? null)
+      : latestScope.recipient;
   rt.db.saveHistoryScope?.(sessionId, {
     ...latestScope,
-    salt: latestScope.salt ?? latestScope.stream,
+    salt,
     stream: nextStream,
-    ...(opts?.unverified ? { recipient: "unverified" } : {}),
+    ...(opts?.provider !== undefined ? { provider: opts.provider } : {}),
+    ...(opts?.model !== undefined ? { model: opts.model } : {}),
+    recipient: nextRecipient,
   });
   return true;
 }
@@ -662,11 +724,30 @@ export function createDirectTurnCallbacks(params: {
   meter: import("./DirectUsageCounter.js").DirectUsageCounter;
   streamUnmasker?: { push(chunk: string): string } | null;
   thoughtUnmasker?: { push(chunk: string): string } | null;
+  getShield?: () => import("@veloom/shared/ReversiblePiiShield.js").ReversiblePiiShield | null;
   onExternalTainted?: (source: string) => void;
   onNativeGroundingCount: (count: number) => void;
   onUsageCommitted: (usageSearchCount: number) => void;
 }): import("@veloom/acp-gateway").ApiTurnCallbacks {
   const { rt, sessionId, baseCallbacks, telemetry, meter } = params;
+  const unmaskVal = <T>(val: T): T => {
+    const shield = params.getShield?.();
+    if (!shield || val == null) return val;
+    const walk = (node: unknown, depth: number): unknown => {
+      if (depth > 8 || node == null) return node;
+      if (typeof node === "string") return node ? shield.unmask(node) : node;
+      if (Array.isArray(node)) return node.map((item) => walk(item, depth + 1));
+      if (typeof node === "object") {
+        const out: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+          out[k] = walk(v, depth + 1);
+        }
+        return out;
+      }
+      return node;
+    };
+    return walk(val, 0) as T;
+  };
   let lastRecoveryCheckpointAt = 0;
   const activeToolMap = new Map<string, string>();
   const touchRecovery = (phase: "llm" | "tool", force = false) => {
@@ -700,15 +781,19 @@ export function createDirectTurnCallbacks(params: {
     },
     onToolCall: (info) => {
       telemetry.markFirstToken();
-      if (info.toolCallId) activeToolMap.set(info.toolCallId, info.name || info.title || info.toolCallId);
+      const unmasked = unmaskVal(info);
+      if (unmasked.toolCallId) {
+        activeToolMap.set(unmasked.toolCallId, unmasked.name || unmasked.title || unmasked.toolCallId);
+      }
       touchRecovery("tool", true);
-      baseCallbacks.onToolCall?.(info);
+      baseCallbacks.onToolCall?.(unmasked);
     },
     onToolCallUpdate: (update) => {
-      if (update.toolCallId && (update.status === "completed" || update.status === "failed")) {
-        activeToolMap.delete(update.toolCallId);
+      const unmasked = unmaskVal(update);
+      if (unmasked.toolCallId && (unmasked.status === "completed" || unmasked.status === "failed")) {
+        activeToolMap.delete(unmasked.toolCallId);
       }
-      baseCallbacks.onToolCallUpdate?.(update);
+      baseCallbacks.onToolCallUpdate?.(unmasked);
     },
     onUsageProgress: baseCallbacks.onUsage,
     onWebGrounding: (grounding) => {

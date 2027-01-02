@@ -340,27 +340,38 @@ function parseSstWithContinuations(
   let chunkIdx = 0;
   let pos = 8;
 
-  const ensureReadable = (needed: number): boolean => {
+  const canReadAcross = (needed: number): boolean => {
+    let total = 0;
+    for (let idx = chunkIdx; idx < chunks.length; idx += 1) {
+      const start = idx === chunkIdx ? pos : 0;
+      const avail = chunks[idx]!.length - start;
+      if (avail > 0) {
+        total += avail;
+        if (total >= needed) return true;
+      }
+    }
+    return false;
+  };
+  const readU8Across = (): number => {
     while (chunkIdx < chunks.length && pos >= chunks[chunkIdx]!.length) {
       chunkIdx += 1;
       pos = 0;
     }
-    return chunkIdx < chunks.length && pos + needed <= chunks[chunkIdx]!.length;
-  };
-  const readU8 = () => {
     const v = chunks[chunkIdx]![pos]!;
     pos += 1;
     return v;
   };
-  const readU16 = () => {
-    const v = chunks[chunkIdx]!.readUInt16LE(pos);
-    pos += 2;
-    return v;
+  const readU16Across = (): number => {
+    const b0 = readU8Across();
+    const b1 = readU8Across();
+    return b0 | (b1 << 8);
   };
-  const readU32 = () => {
-    const v = chunks[chunkIdx]!.readUInt32LE(pos);
-    pos += 4;
-    return v;
+  const readU32Across = (): number => {
+    const b0 = readU8Across();
+    const b1 = readU8Across();
+    const b2 = readU8Across();
+    const b3 = readU8Across();
+    return (b0 | (b1 << 8) | (b2 << 16) | (b3 * 0x1000000)) >>> 0;
   };
   const skipBytes = (count: number) => {
     let rem = count;
@@ -379,30 +390,43 @@ function parseSstWithContinuations(
 
   const strings: string[] = [];
   for (let s = 0; s < uniqueCount; s++) {
-    if (!ensureReadable(3)) break;
-    let remainingChars = readU16();
-    const flags = readU8();
+    if (!canReadAcross(3)) break;
+    let remainingChars = readU16Across();
+    const flags = readU8Across();
     let isHighByte = (flags & 0x01) !== 0;
     const hasExtended = (flags & 0x04) !== 0;
     const hasRich = (flags & 0x08) !== 0;
-    const richRuns = hasRich && ensureReadable(2) ? readU16() : 0;
-    const extLen = hasExtended && ensureReadable(4) ? readU32() : 0;
+    const richRuns = hasRich ? (canReadAcross(2) ? readU16Across() : 0) : 0;
+    const extLen = hasExtended ? (canReadAcross(4) ? readU32Across() : 0) : 0;
+
+    const advanceCharContinueChunk = (): boolean => {
+      chunkIdx += 1;
+      pos = 0;
+      while (chunkIdx < chunks.length && chunks[chunkIdx]!.length === 0) {
+        chunkIdx += 1;
+      }
+      if (chunkIdx >= chunks.length) return false;
+      const contFlags = chunks[chunkIdx]![pos]!;
+      pos += 1;
+      isHighByte = (contFlags & 0x01) !== 0;
+      return true;
+    };
 
     let text = "";
     while (remainingChars > 0 && chunkIdx < chunks.length) {
       if (pos >= chunks[chunkIdx]!.length) {
-        chunkIdx += 1;
-        pos = 0;
-        if (chunkIdx >= chunks.length || chunks[chunkIdx]!.length === 0) break;
-        const contFlags = readU8();
-        isHighByte = (contFlags & 0x01) !== 0;
+        if (!advanceCharContinueChunk()) break;
       }
       const availBytes = chunks[chunkIdx]!.length - pos;
       const charSize = isHighByte ? 2 : 1;
       const charsHere = Math.min(remainingChars, Math.floor(availBytes / charSize));
       if (charsHere <= 0) {
-        chunkIdx += 1;
-        pos = 0;
+        if (isHighByte && availBytes === 1) {
+          // Split 2-byte UTF-16LE unit or odd chunk tail: advance into CONTINUE and read its option flag byte
+          if (!advanceCharContinueChunk()) break;
+          continue;
+        }
+        if (!advanceCharContinueChunk()) break;
         continue;
       }
       const slice = chunks[chunkIdx]!.subarray(pos, pos + charsHere * charSize);

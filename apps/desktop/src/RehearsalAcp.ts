@@ -8,6 +8,7 @@ import {
 import type { UsageInfo } from "@veloom/shared/Types.js";
 import { openOfficeWriteApproval } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
 import { extractAcpPromptUsage } from "./AcpPromptUsage.js";
+import { unmaskToolArgsDeep } from "./EgressLedgerService.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { prepareScopedAcpProviderLaunch } from "./MainRuntimeEnv.js";
 import type { RehearsalTurn } from "./RehearsalTypes.js";
@@ -83,7 +84,22 @@ export async function runRehearsalAcp(task: RehearsalTurn): Promise<string> {
         call.throwIfAborted();
         if (!names.has(name)) throw new Error("当前彩排未提供此工具。");
         return task.execute(name, args, call);
-      }
+      },
+      undefined,
+      task.shield
+        ? async (req) =>
+            req.op === "mask_output"
+              ? {
+                  text: task.shield!.mask(req.text).text,
+                  shieldActive: true,
+                  blockRawCloudImages: true,
+                }
+              : {
+                  args: unmaskToolArgsDeep(task.shield!, req.args),
+                  shieldActive: true,
+                  blockRawCloudImages: true,
+                }
+        : undefined
     );
     active.throwIfAborted();
     const workspace = {
@@ -95,6 +111,8 @@ export async function runRehearsalAcp(task: RehearsalTurn): Promise<string> {
         { name: "VELOOM_PROJECT_ROOT", value: dir },
         { name: "VELOOM_OFFICE_APPROVAL_SOCKET", value: bridge.endpoint },
         { name: "VELOOM_HOST_TOOLS", value: Array.from(names, (name) => capabilities.get(name)).join(",") },
+        ...(task.shield ? [{ name: "VELOOM_PRIVACY_SHIELD", value: "1" }] : []),
+        ...(task.shield || task.localOnly ? [{ name: "VELOOM_BLOCK_RAW_CLOUD_IMAGES", value: "1" }] : []),
       ],
     };
     const created = await client.createSession({

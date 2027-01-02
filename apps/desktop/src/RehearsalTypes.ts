@@ -1,4 +1,5 @@
 import type { ApiToolDefinition, ApiToolExecResult } from "@veloom/acp-gateway";
+import type { ReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 import type { PermissionPolicy, PersonalSkillReviewDraft } from "@veloom/shared/Types.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 import type { MainRuntime } from "./MainRuntime.js";
@@ -14,6 +15,8 @@ export interface RehearsalTurn {
   tools: ApiToolDefinition[];
   execute: (name: string, args: Record<string, unknown>, signal?: AbortSignal) => Promise<ApiToolExecResult>;
   signal: AbortSignal;
+  shield?: ReversiblePiiShield | null;
+  localOnly?: boolean;
 }
 
 export interface RehearsalInput {

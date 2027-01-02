@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
+import { evaluatePrivacySignals, isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
+import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 import type { McpServerConfig } from "@veloom/shared/Types.js";
 import { toProjectRelativePosixPath } from "@veloom/shared/WinFsHelpers.js";
+import { writeAcpTurnAccess } from "./AcpTurnAccess.js";
 import { requestDirectPermission } from "./DirectPermission.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 import { isLoomiSessionId } from "./LoomiSessionPool.js";
@@ -13,6 +16,7 @@ import {
   sendEvent,
 } from "./MainRuntime.js";
 import { openDesktopMcp } from "./ScheduledMcp.js";
+import { getAcpPiiUnmasker, markSessionPrivacyTainted, setAcpPiiUnmasker } from "./TurnPrivacyRouter.js";
 import { applyTaintGateToPermission } from "./TurnTaintGuard.js";
 
 /**
@@ -43,6 +47,27 @@ export function createInteractiveMcpTurnResolver(
     const signal = AbortSignal.any([turn.signal, entry.connectorTurn.signal]);
     return {
       signal,
+      blockRawCloudImages: () => Boolean(entry.activeBlockRawCloudImages || getAcpPiiUnmasker(entry)?.shield),
+      maskToolOutput: async (rawText: string) => {
+        if (!rawText) return rawText;
+        let activeShield = getAcpPiiUnmasker(entry)?.shield;
+        if (
+          !activeShield &&
+          isPrivacyModeEnabled(rt.cachedPreferences) &&
+          evaluatePrivacySignals({ texts: [rawText] }).isPrivate
+        ) {
+          markSessionPrivacyTainted(rt, id);
+          if (id !== sessionId) markSessionPrivacyTainted(rt, sessionId);
+          activeShield = createReversiblePiiShield();
+          setAcpPiiUnmasker(entry, {
+            shield: activeShield,
+            text: activeShield.createStreamUnmasker(),
+            thought: activeShield.createStreamUnmasker(),
+          });
+          await writeAcpTurnAccess(entry).catch(() => {});
+        }
+        return activeShield ? activeShield.mask(rawText).text : rawText;
+      },
       authorize: async (request: ToolPermission, callSignal?: AbortSignal) => {
         if (isPlanModeBlocked(id)) return false;
         await entry.foregroundHooks?.verify();

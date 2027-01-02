@@ -170,6 +170,8 @@ async function fileExists(target: string): Promise<boolean> {
   }
 }
 
+export const CUA_POLICY_BACKUP_ENTRY = "plugin-cli-runtime/dsh-cua/policy.json";
+
 export function getComputerUseRuntimeRoot(dataDir: string): string {
   return join(dataDir, "plugin-cli-runtime", "dsh-cua");
 }
@@ -182,25 +184,48 @@ export function normalizeAppKey(name: string): string {
   return name.trim().toLowerCase().replace(/\s+/g, " ");
 }
 
+export function sanitizeComputerUsePolicy(raw: unknown): ComputerUsePolicyFile {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { routePolicy: "auto", appRules: [] };
+  }
+  const parsed = raw as Partial<ComputerUsePolicyFile>;
+  const routePolicy: ComputerUseRoutePolicy =
+    parsed.routePolicy === "direct_only" || parsed.routePolicy === "force_inject"
+      ? parsed.routePolicy
+      : "auto";
+  const seenKeys = new Set<string>();
+  const appRules: ComputerUseAppRule[] = [];
+  if (Array.isArray(parsed.appRules)) {
+    for (const r of parsed.appRules) {
+      if (
+        !r ||
+        typeof r !== "object" ||
+        typeof r.appKey !== "string" ||
+        typeof r.appName !== "string" ||
+        (r.decision !== "always_allow" && r.decision !== "always_deny") ||
+        typeof r.updatedAt !== "string"
+      ) {
+        continue;
+      }
+      const key = normalizeAppKey(r.appKey);
+      if (!key || seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      appRules.push({
+        appKey: key,
+        appName: r.appName.trim().slice(0, 120) || key,
+        decision: r.decision,
+        updatedAt: r.updatedAt.slice(0, 64),
+      });
+      if (appRules.length >= 120) break;
+    }
+  }
+  return { routePolicy, appRules };
+}
+
 export async function readComputerUsePolicy(dataDir: string): Promise<ComputerUsePolicyFile> {
   try {
     const raw = await readFile(getComputerUsePolicyPath(dataDir), "utf8");
-    const parsed = JSON.parse(raw) as Partial<ComputerUsePolicyFile>;
-    const routePolicy: ComputerUseRoutePolicy =
-      parsed.routePolicy === "direct_only" || parsed.routePolicy === "force_inject"
-        ? parsed.routePolicy
-        : "auto";
-    const appRules = Array.isArray(parsed.appRules)
-      ? parsed.appRules.filter(
-          (r): r is ComputerUseAppRule =>
-            Boolean(r) &&
-            typeof r.appKey === "string" &&
-            typeof r.appName === "string" &&
-            (r.decision === "always_allow" || r.decision === "always_deny") &&
-            typeof r.updatedAt === "string"
-        )
-      : [];
-    return { routePolicy, appRules };
+    return sanitizeComputerUsePolicy(JSON.parse(raw));
   } catch {
     return { routePolicy: "auto", appRules: [] };
   }

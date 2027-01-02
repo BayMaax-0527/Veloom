@@ -41,6 +41,7 @@ export function queryVerifiedVoiceSamples(
     sourceIds?: readonly string[];
     maxSamples?: number;
     aliasIndex?: EntityAliasIndex;
+    external?: boolean;
     now?: number;
   }
 ): Original[] {

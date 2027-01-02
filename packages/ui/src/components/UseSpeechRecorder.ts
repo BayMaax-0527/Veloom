@@ -53,6 +53,10 @@ export interface UseSpeechRecorderOptions {
   value: string;
   onChange: (next: string) => void;
   scopeKey?: string;
+  projectId?: string | null;
+  projectRoot?: string | null;
+  privacyProtected?: boolean;
+  domain?: "work" | "personal";
   readScopedValue?: (scopeKey: string) => string;
   onChangeScopedValue?: (scopeKey: string, next: string) => void;
   textareaRef?: React.RefObject<HTMLTextAreaElement | null>;
@@ -89,6 +93,10 @@ export function useSpeechRecorder({
   value,
   onChange,
   scopeKey,
+  projectId,
+  projectRoot,
+  privacyProtected,
+  domain,
   readScopedValue,
   onChangeScopedValue,
   textareaRef,
@@ -114,6 +122,14 @@ export function useSpeechRecorder({
   onChangeRef.current = onChange;
   const scopeKeyRef = useRef(scopeKey);
   scopeKeyRef.current = scopeKey;
+  const projectIdRef = useRef(projectId);
+  projectIdRef.current = projectId;
+  const projectRootRef = useRef(projectRoot);
+  projectRootRef.current = projectRoot;
+  const privacyProtectedRef = useRef(privacyProtected);
+  privacyProtectedRef.current = privacyProtected;
+  const domainRef = useRef(domain);
+  domainRef.current = domain;
   const readScopedRef = useRef(readScopedValue);
   readScopedRef.current = readScopedValue;
   const onChangeScopedRef = useRef(onChangeScopedValue);
@@ -335,19 +351,22 @@ export function useSpeechRecorder({
       }
     });
 
-    const offProgress = speech.onInstallProgress((progress: SpeechInstallProgress) => {
-      setInstallProgress(progress);
-      if (progress.state === "ready") {
-        setNeedsInstallPrompt(false);
-        void refreshStatus();
-      } else if (progress.state === "error" || progress.state === "not_installed") {
-        void refreshStatus();
-      }
-    });
+    const offProgress =
+      typeof speech.onInstallProgress === "function"
+        ? speech.onInstallProgress((progress: SpeechInstallProgress) => {
+            setInstallProgress(progress);
+            if (progress.state === "ready") {
+              setNeedsInstallPrompt(false);
+              void refreshStatus();
+            } else if (progress.state === "error" || progress.state === "not_installed") {
+              void refreshStatus();
+            }
+          })
+        : undefined;
 
     return () => {
       offEvent();
-      offProgress();
+      offProgress?.();
     };
   }, [available, abortActiveLocally, applyTranscript, refreshStatus, reportError]);
 
@@ -446,7 +465,14 @@ export function useSpeechRecorder({
         return;
       }
 
-      const res = await speech.startSession();
+      const res = await speech.startSession({
+        ...(projectIdRef.current !== undefined ? { projectId: projectIdRef.current } : {}),
+        ...(projectRootRef.current !== undefined ? { projectRoot: projectRootRef.current } : {}),
+        ...(privacyProtectedRef.current !== undefined
+          ? { privacyProtected: privacyProtectedRef.current }
+          : {}),
+        ...(domainRef.current !== undefined ? { domain: domainRef.current } : {}),
+      });
       if (!res.ok || !res.sessionId) {
         if (isStale()) return void (await abortStaleStart());
         if (res.needsInstall) {

@@ -171,7 +171,11 @@ export async function editPdfFromUi(
         };
         const srcBytes = await readValidatedPdfBytes(ctx.safeSourcePath, basename(ctx.safeSourcePath));
         const currentRevision = computeBufferSha256(srcBytes);
-        if (input.expectedRevision && input.expectedRevision !== currentRevision) {
+        if (
+          targetPath === ctx.safeSourcePath &&
+          input.expectedRevision &&
+          input.expectedRevision !== currentRevision
+        ) {
           return {
             ok: false,
             conflict: true,

@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -43,6 +42,7 @@ import {
   chunkCompactionTranscript,
   hasCompactionLocalOnlyMaterial,
   needsCompactionAcpLookup,
+  persistCompactedSessionHistory,
 } from "./SettingsCompactHelper.js";
 import { dirSizeBytes, fileSizeBytes, probeSingleTool, RUNTIME_PROBES } from "./SettingsRuntimeProbes.js";
 import { sweepLongTermStorage } from "./StorageHygiene.js";
@@ -648,7 +648,15 @@ export async function compactSessionHistory(
           .then((m) => m.detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true }))
           .catch(() => [])
       : [];
-    const hasLocalOnlyMaterial = hasCompactionLocalOnlyMaterial(validToCompact);
+    const hasLocalOnlyMaterial =
+      hasCompactionLocalOnlyMaterial(validToCompact) ||
+      (await import("./WebSearchTurnRuntime.js").then((m) =>
+        m.hasLocalOnlyTurnMaterial(
+          rt,
+          sess.projectId,
+          validToCompact.flatMap((msg) => msg.attachments ?? [])
+        )
+      ));
     const target = resolveCompactionTarget({
       rt,
       session: sess,
@@ -856,76 +864,18 @@ export async function compactSessionHistory(
       if (!(await authorized())) return stopped(unavailable);
       if (!options?.allowActiveTurn) await closeLiveSession(rt, sessionId);
       if (!(await authorized()) || !current()) return stopped(unavailable);
-      const summary =
-        "### 对话上下文压缩摘要（已压缩 " +
-        toCompactIds.length +
-        " 条历史消息" +
-        (extractiveFallback ? " · 本地抽取兜底" : "") +
-        "）\n\n" +
-        collected.trim();
-      if (scope) {
-        const ids = validToCompact.map((m) => m.originMessageId || m.id);
-        const nextStream = randomUUID();
-        const nextScope = {
-          ...scope,
-          salt: scope.salt ?? scope.stream,
-          stream: nextStream,
-          exclude: [...new Set([...scope.exclude, ...ids])],
-          summary: { through: ids.at(-1)!, text: summary },
-        };
-        const lastCompacted = validToCompact.at(-1);
-        const firstKept = allMessages[split];
-        if (typeof rt.db.applyScopedCompaction === "function") {
-          rt.db.applyScopedCompaction(
-            sessionId,
-            nextScope,
-            summary,
-            lastCompacted?.createdAt ?? null,
-            firstKept?.createdAt ?? null
-          );
-        } else {
-          const compactionId = `compact-${Date.now().toString(36)}`;
-          const summaryMsg = rt.db.addMessage({
-            sessionId,
-            role: "system",
-            content: summary,
-            blocks: [
-              {
-                id: `blk-${compactionId}`,
-                type: "compaction",
-                compactionId,
-                status: "completed",
-                summary,
-              },
-            ],
-          });
-          rt.db.saveHistoryScope(sessionId, {
-            ...nextScope,
-            exclude: [...new Set([...nextScope.exclude, summaryMsg.id])],
-          });
-          rt.db.updateSessionConfig?.(sessionId, { resetAcp: true });
-        }
-        return {
-          ok: true,
-          compactedCount: ids.length,
-          summary,
-          nextStream,
-          ...(extractiveFallback ? { extractiveFallback: true } : {}),
-        };
-      }
-      const { compactedCount } = rt.db.replaceSessionMessagesWithCompaction(
+      return persistCompactedSessionHistory({
+        rt,
         sessionId,
-        summary,
+        scope,
+        validToCompact,
+        allMessages,
+        split,
+        toCompactIds,
         keepRecent,
-        toCompactIds
-      );
-      return {
-        ok: true,
-        compactedCount,
-        summary,
-        nextStream: randomUUID(),
-        ...(extractiveFallback ? { extractiveFallback: true } : {}),
-      };
+        collectedText: collected,
+        extractiveFallback,
+      });
     } catch {
       return stopped(signal.aborted ? "压缩取消或超时，已保留原文。" : "当前模型未能完成压缩，已保留原文。");
     } finally {

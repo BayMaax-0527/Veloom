@@ -85,8 +85,24 @@ class Sheet:
         self.retired = retired
         self.epoch = epoch
         self.data = root.find(MAIN + "sheetData")
-        self.rows = {int(row.get("r")): row for row in self.data.iter(MAIN + "row")}
-        self.cells = {coordinate_to_tuple(c.get("r")): c for c in self.data.iter(MAIN + "c")}
+        self.rows = {}
+        self.cells = {}
+        cur_row = 0
+        for row in self.data.iter(MAIN + "row"):
+            r_attr = row.get("r")
+            cur_row = int(r_attr) if r_attr else cur_row + 1
+            if not r_attr:
+                row.set("r", str(cur_row))
+            self.rows[cur_row] = row
+            cur_col = 0
+            for c in row.findall(MAIN + "c"):
+                c_attr = c.get("r")
+                if c_attr:
+                    r_num, cur_col = coordinate_to_tuple(c_attr)
+                else:
+                    r_num, cur_col = cur_row, cur_col + 1
+                    c.set("r", address(cur_col, r_num))
+                self.cells[r_num, cur_col] = c
         self.modified = set()
         self.changes = []
 
@@ -159,11 +175,11 @@ class Sheet:
 
     def clear_excess(self, old, new):
         self.changes.append((old, new))
-        for row, col in self.cells:
+        for row, col in list(self.cells):
             if old[0] <= col <= old[2] and old[1] <= row <= old[3] and (row > new[3] or col > new[2]):
                 self.write(row, col, None)
 
-    def replace(self, replacement):
+    def replace(self, replacement, tables=()):
         if isinstance(replacement, Mapping) and "rows" not in replacement:
             for ref, value in replacement.items():
                 row, col = coordinate_to_tuple(ref.replace("$", ""))
@@ -171,23 +187,67 @@ class Sheet:
                 point = (col, row, col, row)
                 self.changes.append((point, point))
             return
+        primary_table = None
         if isinstance(replacement, Mapping):
             old = range_boundaries(replacement["range"])
             rows = replacement["rows"]
         else:
             rows = replacement
-            old = (1, 1, max((c for _, c in self.cells), default=1),
-                   max((r for r, _ in self.cells), default=1))
+            if len(tables) == 1 and tables[0][0][0] == 1:
+                primary_table = tables[0]
+                t_bounds, t_totals = primary_table
+                old = (1, t_bounds[1], max(t_bounds[2], max((c for _, c in self.cells), default=1)),
+                       t_bounds[3] - t_totals)
+            else:
+                old = (1, 1, max((c for _, c in self.cells), default=1),
+                       max((r for r, _ in self.cells), default=1))
         left, top, right, bottom = old
         rows = [list(row) for row in rows]
         width = max((len(row) for row in rows), default=0)
-        new = (left, top, left + width - 1, top + len(rows) - 1)
-        self.clear_excess(old, new)
-        for r, values in enumerate(rows, top):
-            for c in range(left, left + width):
-                value = values[c - left] if c - left < len(values) else None
-                style = self.style(bottom, c) if r > bottom else None
-                self.write(r, c, value, style)
+        if primary_table is not None:
+            t_bounds, t_totals = primary_table
+            t_bottom = t_bounds[3]
+            new_bottom = len(rows)
+            delta = new_bottom - bottom
+            trailing = []
+            for r, c in sorted(list(self.cells)):
+                if r > t_bottom:
+                    cell = self.cells[r, c]
+                    fn = cell.find(MAIN + "f")
+                    trailing.append((
+                        r,
+                        c,
+                        self.read(r, c),
+                        cell.get("s"),
+                        xml.fromstring(xml.tostring(fn)) if fn is not None else None,
+                    ))
+                    self.write(r, c, None)
+            # Capture data-row style before clearing old table data/totals rows.
+            data_styles = {c: self.style(bottom, c) for c in range(1, max(right, width) + 1)}
+            for r, c in list(self.cells):
+                if r <= t_bottom:
+                    self.write(r, c, None)
+            self.changes.append(((1, t_bounds[1], max(t_bounds[2], width), bottom),
+                                 (1, t_bounds[1], max(1, width), new_bottom)))
+            for r, values in enumerate(rows, 1):
+                for c in range(1, width + 1):
+                    value = values[c - 1] if c - 1 < len(values) else None
+                    style = data_styles.get(c) if r > bottom else None
+                    self.write(r, c, value, style)
+            for orig_r, c, val, st, fn in trailing:
+                dest_r = orig_r + delta
+                if dest_r >= new_bottom + t_totals + 1:
+                    self.write(dest_r, c, val, st)
+                    if fn is not None and (dest_r, c) in self.cells:
+                        self.cells[dest_r, c].insert(0, fn)
+        else:
+            new = (left, top, left + width - 1, top + len(rows) - 1)
+            self.clear_excess(old, new)
+            for r, values in enumerate(rows, top):
+                for c in range(left, left + width):
+                    value = values[c - left] if c - left < len(values) else None
+                    style = self.style(bottom, c) if r > bottom else None
+                    self.write(r, c, value, style)
         for auto in self.root.findall(MAIN + "autoFilter"):
             auto.set("ref", area(self.adjust(range_boundaries(auto.get("ref")))))
 

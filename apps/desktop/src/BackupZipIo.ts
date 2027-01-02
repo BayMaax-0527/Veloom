@@ -126,7 +126,11 @@ export function allowedBackupEntryName(
     );
   }
   return (
-    !legacy && (inboxArchiveName(name) || name === "state/workspace.json" || name === SNAPSHOT_ENTRY_NAME)
+    !legacy &&
+    (inboxArchiveName(name) ||
+      name === "state/workspace.json" ||
+      name === SNAPSHOT_ENTRY_NAME ||
+      name === "plugin-cli-runtime/dsh-cua/policy.json")
   );
 }
 

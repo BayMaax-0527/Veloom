@@ -376,7 +376,11 @@ export function makeContext(
   io: LiteIO,
   domain: LiteDomain,
   pending: Original[],
-  question?: string
+  question?: string,
+  options?: {
+    relatedWorks?: readonly Work[];
+    extraTargets?: readonly string[];
+  }
 ): EnrichedContext {
   const db = store.db;
   const { dedicatedSourceId, allowedDedicatedSources, allowPrimaryLaneOwnerRules } =
@@ -563,7 +567,12 @@ export function makeContext(
     ...terminalCounterWorks,
   ].slice(0, 40);
 
-  const targets = extractTargetHints(pending, chosen.filter(related));
+  const explicitWorks = options?.relatedWorks ?? [];
+  const targets = extractTargetHints(
+    pending,
+    [...chosen.filter(related), ...explicitWorks],
+    options?.extraTargets ?? []
+  );
   const selectedFacts = selectApplicableFacts(db, {
     domain,
     now: io.now,
@@ -670,7 +679,11 @@ export function makeContext(
     .slice(0, 18);
 
   const pendingCounterparties = [
-    ...new Set(pending.filter((o) => o.origin_class !== "owner" && o.actor_id).map((o) => o.actor_id)),
+    ...new Set([
+      ...pending.filter((o) => o.origin_class !== "owner" && o.actor_id).map((o) => o.actor_id),
+      ...explicitWorks.flatMap((w) => [w.counterparty_id, w.counterparty_name].filter(Boolean)),
+      ...(options?.extraTargets ?? []).filter((t) => !t.startsWith("file:")),
+    ]),
   ];
   const voiceSamples =
     pendingCounterparties.length > 0

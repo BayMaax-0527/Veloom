@@ -647,4 +647,124 @@ describe("Batch 2 Speech / Dictation / Sidechat / Preemption UI regressions", ()
       speechMock.restore();
     }
   });
+
+  it("AUD-15 & AUD-71: active dictation seals via stopSession on unmount with veloom-audio comment, and rich focus defers partial churn", async () => {
+    const audio = installFakeAudioEnv();
+    const speechMock = createSpeechMock({
+      onStop: async () => ({
+        ok: true,
+        text: "Final sealed text",
+        recordedAudioPath: "/tmp/proj/notes/.assets/note_unmount.wav",
+      }),
+    });
+
+    function RichAndUnmountHarness({ isRich }: { isRich: boolean }) {
+      const [draft, setDraft] = useState("# Notes\n");
+      const draftRef = useRef(draft);
+      draftRef.current = draft;
+      const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+      const previewRef = useRef<HTMLDivElement | null>(null);
+      const bodyHostRef = useRef<HTMLDivElement | null>(null);
+      const richRef = useRef(null);
+      const audioBarRef = useRef(null);
+      const { dictation } = useMarkdownEditorDictation({
+        isMarkdown: true,
+        managed: false,
+        mode: isRich ? "rich" : "edit",
+        isRichMode: isRich,
+        draft,
+        documentFilePath: "/tmp/proj/notes/note.md",
+        projectRoot: "/tmp/proj",
+        currentDraftRef: draftRef,
+        textareaRef,
+        previewRef,
+        bodyHostRef,
+        richRef,
+        audioBarRef,
+        audioPlayerState: { playing: false, viewMode: "closed", currentTime: 0 },
+        setLocalDraft: (next) => {
+          draftRef.current = next;
+          setDraft(next);
+        },
+        flashToast: vi.fn(),
+      });
+      return (
+        <div ref={bodyHostRef}>
+          <div className="vl-mdx-page">
+            <input aria-label="RichFocusInput" />
+          </div>
+          <button type="button" onClick={() => void dictation.start()}>
+            StartRichDoc
+          </button>
+          <span data-testid="rich-phase">{dictation.phase}</span>
+          <pre data-testid="rich-draft">{draft}</pre>
+        </div>
+      );
+    }
+
+    let latestDraft = "# Notes\n";
+    function TrackingUnmountHarness() {
+      const [draft, setDraft] = useState(latestDraft);
+      const draftRef = useRef(draft);
+      draftRef.current = draft;
+      const d = useDocDictation({
+        enabled: true,
+        documentFilePath: "/tmp/proj/notes/note.md",
+        projectRoot: "/tmp/proj",
+        getDraft: () => draftRef.current,
+        applyDraftUpdate: (next) => {
+          latestDraft = next;
+          draftRef.current = next;
+          setDraft(next);
+        },
+        onNotice: vi.fn(),
+      });
+      return (
+        <div>
+          <button type="button" onClick={() => void d.start()}>
+            StartTrack
+          </button>
+          <span data-testid="track-phase">{d.phase}</span>
+        </div>
+      );
+    }
+
+    try {
+      // 1) AUD-71: focused .vl-mdx-page skips partial draft churn until segment commits
+      const richView = render(<RichAndUnmountHarness isRich={true} />);
+      fireEvent.click(screen.getByRole("button", { name: "StartRichDoc" }));
+      await waitFor(() => expect(screen.getByTestId("rich-phase").textContent).toBe("recording"));
+      const richInput = screen.getByLabelText("RichFocusInput");
+      richInput.focus();
+      expect(document.activeElement).toBe(richInput);
+
+      act(() => {
+        speechMock.emit({ type: "partial", sessionId: "sp-1", text: "transient partial" });
+      });
+      expect(screen.getByTestId("rich-draft").textContent).toBe("# Notes\n");
+
+      act(() => {
+        speechMock.emit({ type: "segment", sessionId: "sp-1", text: "committed clause", offsetSec: 4 });
+      });
+      await waitFor(() => expect(screen.getByTestId("rich-draft").textContent).toContain("committed clause"));
+      expect(screen.getByTestId("rich-draft").textContent).toContain("<!-- veloom-audio: .assets/");
+      richView.unmount();
+
+      // 2) AUD-15: unmounting active recording calls stopSession (NOT cancelSession) and binds veloom-audio
+      speechMock.stopSession.mockClear();
+      speechMock.cancelSession.mockClear();
+      latestDraft = "# Notes\n";
+      const trackView = render(<TrackingUnmountHarness />);
+      fireEvent.click(screen.getByRole("button", { name: "StartTrack" }));
+      await waitFor(() => expect(screen.getByTestId("track-phase").textContent).toBe("recording"));
+
+      trackView.unmount();
+      expect(speechMock.stopSession).toHaveBeenCalledWith("sp-2");
+      expect(speechMock.cancelSession).not.toHaveBeenCalled();
+      expect(latestDraft).toContain("<!-- veloom-audio: .assets/");
+    } finally {
+      audio.restore();
+      speechMock.restore();
+    }
+  });
 });

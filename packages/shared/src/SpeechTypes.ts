@@ -72,6 +72,8 @@ export interface SpeechStartSessionInput {
   language?: SpeechLanguage;
   projectId?: string | null;
   projectRoot?: string | null;
+  privacyProtected?: boolean;
+  domain?: "work" | "personal";
   recordAudioPath?: string | null;
 }
 

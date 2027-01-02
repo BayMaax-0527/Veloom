@@ -21,10 +21,10 @@ import { formatSessionMarkdownExport } from "./ChatWordExport.js";
 import { ownsLoomFrame } from "./CoreLoomIpc.js";
 import { readTranscript } from "./DatabaseMessages.js";
 import { normalizeProjectPathForCompare } from "./DatabaseSchema.js";
-import { revokeProjectHtmlPreviewGrants } from "./LocalHtmlPreviewServer.js";
 import { revokeSelectedFiles } from "./LoomiFiles.js";
 import { ensureDefaultPersonalProject } from "./LoomiSessionPool.js";
 import { probeProviderConfig } from "./MainAcpSession.js";
+import { revokeAttestedNativeDropPaths } from "./NativeDropGuard.js";
 import { registerAgentIpc } from "./MainIpcAgent.js";
 import { registerApiProfiles } from "./MainIpcApiProfiles.js";
 import { CODEX_ISOLATED_CLI_VERSION_RE, detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
@@ -32,10 +32,10 @@ import { registerPhase2Ipc } from "./MainIpcPhase2.js";
 import { registerSearchAndUsageIpc } from "./MainIpcSearchUsage.js";
 import {
   deleteSessionWithTeardown,
+  quiesceProjectRuntimeForRebind,
   removeProjectWithTeardown,
   type SessionConfigUpdatePatch,
   setSessionArchivedWithTeardown,
-  unwatchProjectFilesUnderRoot,
   updateSessionConfigWithPlanGuard,
 } from "./MainIpcSessionLifecycle.js";
 import { registerCoreSettingsIpc } from "./MainIpcSettings.js";
@@ -262,13 +262,8 @@ export function registerCoreIpc(rt: MainRuntime): void {
           copiedFiles = migrated.copiedFiles;
           skippedConflicts = migrated.skippedConflicts;
         }
+        await quiesceProjectRuntimeForRebind(rt, projectId, current.path);
         const updated = rebindProjectPath(rt.db, projectId, resolvedDir);
-        const sessions = rt.db.listSessions(projectId);
-        await Promise.allSettled(sessions.map((sess) => closeLiveSession(rt, sess.id)));
-        revokeProjectHtmlPreviewGrants(current.path);
-        rt.terminalManager?.disposeProject?.(current.path);
-        unwatchProjectFilesUnderRoot(rt, current.path);
-        rt.workbenchHub?.closeWindowsForProject?.(projectId);
         await rt.loomCore.settingsChanged().catch(() => {});
         return {
           ok: true,
@@ -585,8 +580,15 @@ export function registerCoreIpc(rt: MainRuntime): void {
     "veloom:chat:cancel",
     async (_e, sessionId: string) => {
       rt.goalDriver?.cancelPendingRound(sessionId);
+      const goal = rt.goalDriver?.getGoal?.(sessionId);
+      if (goal && (goal.status === "waiting_user" || Boolean(goal.question))) {
+        rt.goalDriver?.pauseGoal(sessionId);
+      }
       const turn = rt.activeTurns.get(sessionId);
       turn?.abort(new Error("已手动停止生成"));
+      if (!turn) {
+        rt.sessionWorkflows?.syncReplicationQuestion?.(sessionId);
+      }
       clearTurnPermissions(rt, sessionId);
       const entry = rt.liveSessions.get(sessionId);
       if (entry) {
@@ -656,6 +658,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
         rt.selectedExternalPaths
       );
       await revokeSelectedFiles(e.sender, paths);
+      revokeAttestedNativeDropPaths(e.sender, paths);
       return { ok: true, revokedCount };
     }
   );

@@ -235,7 +235,9 @@ export async function assembleAcpPromptLead(input: {
   const isManagedWorkspace = project.id.startsWith("loomi:");
   const planPrompt =
     !nativeCommand && !isLoomiSession && rt.sessionWorkflows
-      ? buildPlanModeSystemPrompt(rt.sessionWorkflows.getPlanMode(sessionId), { hasExitPlanTool: true })
+      ? buildPlanModeSystemPrompt(rt.sessionWorkflows.getPlanMode(sessionId), {
+          hasExitPlanTool: !entry.activeTaskAccess?.readOnly,
+        })
       : "";
   const workspaceInstructions = isManagedWorkspace
     ? { prompt: "", sources: [] }

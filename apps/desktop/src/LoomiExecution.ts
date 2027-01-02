@@ -21,7 +21,6 @@ import {
   LOOMI_SETTINGS_TOOL_NAME,
   type LoomiSettingsAction,
 } from "@veloom/shared/LoomTools.js";
-import { resolveTurnCostsByCurrency } from "./DirectUsageCounter.js";
 import { evaluatePrivacySignals } from "@veloom/shared/PrivacyRouting.js";
 import { hasInlineSurface, surfaceProgress } from "@veloom/shared/surface/SurfaceStream.js";
 import { checkTaskAccess } from "@veloom/shared/TaskAccess.js";
@@ -39,6 +38,7 @@ import {
 } from "./LoomiContext.js";
 import {
   recordLoomiDirectEgress,
+  recordLoomiDirectTurnUsage,
   stripCloudMessageImages,
   stripCloudToolResultImages,
 } from "./LoomiEgressHelper.js";
@@ -199,13 +199,7 @@ async function executeLoomiRound(
   const { privacyModeEnabled, loomiNeedsPrivacy, effectiveModel, selectedProfile, profileId, isCloudModel } =
     privacyRouteState;
   let { loomiPrivacyShieldEnabled } = privacyRouteState;
-  if (
-    privacyModeEnabled &&
-    isLocalOnlyProject &&
-    isCloudModel &&
-    explicitProject &&
-    effectiveModel === model
-  ) {
+  if (privacyModeEnabled && isLocalOnlyProject && isCloudModel && explicitProject) {
     const allowedLocalOnly = await requestDirectPermission(
       rt,
       sessionId,
@@ -273,7 +267,7 @@ async function executeLoomiRound(
     activeDomain: ctx.domain,
     localOnlyProjectIds,
     localOnlyChatIds,
-    externalModel: isCloudModel,
+    externalModel: privacyModeEnabled && isCloudModel,
   };
   await verifyCardArtifacts(context.focus);
   assertVerifiedQuoteAttachments(quoteVerifyCtx, r.attachments);
@@ -490,50 +484,15 @@ async function executeLoomiRound(
           pendingToolSearchCount + Math.max(u.searchCount ?? 0, pendingNativeSearchCount);
         pendingToolSearchCount = 0;
         pendingNativeSearchCount = 0;
-        try {
-          const rawCosts: Record<string, number> = {};
-          const currency = u.cost?.currency?.toUpperCase();
-          if (
-            u.cost &&
-            currency &&
-            /^[A-Z]{3}$/.test(currency) &&
-            Number.isFinite(u.cost.amount) &&
-            u.cost.amount > 0
-          ) {
-            rawCosts[currency] = u.cost.amount;
-          }
-          const { costsByCurrency, costEstimated } = resolveTurnCostsByCurrency({
-            modelId,
-            protocol: profile.protocol,
-            baseUrl: profile.baseUrl,
-            inputTokens: u.inputTokens ?? 0,
-            outputTokens: u.outputTokens ?? 0,
-            thoughtTokens: u.thoughtTokens ?? 0,
-            cachedTokens: u.cachedTokens ?? 0,
-            searchCount: roundSearchCount,
-            costsByCurrency: rawCosts,
-            searchCostAmount: u.searchCostAmount,
-          });
-          rt.db.recordUsageEvent({
-            ...usage,
-            modelId,
-            tokensReported: true,
-            inputTokens: u.inputTokens,
-            outputTokens: u.outputTokens,
-            thoughtTokens: u.thoughtTokens,
-            cachedTokens: u.cachedTokens,
-            totalTokens: u.totalTokens ?? u.used,
-            contextUsed: u.used,
-            contextSize: u.size,
-            costsByCurrency,
-            costEstimated,
-            actorKind: "loomi",
-            searchCount: roundSearchCount,
-            durationMs,
-          });
-        } catch {
-          // Ignore usage DB write errors so the foreground reply is never lost.
-        }
+        recordLoomiDirectTurnUsage({
+          rt,
+          baseUsage: usage,
+          modelId,
+          profile,
+          usageInfo: u,
+          roundSearchCount,
+          durationMs,
+        });
       };
       const guardedFetch: typeof fetch = async (url, init) => {
         await verify();
@@ -582,6 +541,17 @@ async function executeLoomiRound(
         if (toolset.mcpWarnings.length) notices.push("部分外部工具未连接");
         const panel = surfaceProgress();
         const dataMessages = context.buildDataMessages(apiPrompt(blocks), dynamicTurnParts);
+        if (
+          !loomiPrivacyShieldEnabled &&
+          privacyModeEnabled &&
+          isCloudModel &&
+          evaluatePrivacySignals({
+            texts: dataMessages.flatMap((m) => [m.content, ...(m.materials?.map((mat) => mat.text) ?? [])]),
+          }).isPrivate
+        ) {
+          loomiPrivacyShieldEnabled = true;
+          loomiShield.ensureShield();
+        }
         const blockLoomiCloudImages =
           isCloudModel &&
           (loomiPrivacyShieldEnabled ||
@@ -647,7 +617,10 @@ async function executeLoomiRound(
             for (const path of saved) run.receipt("已写入 " + basename(path));
             if (saved.length && managed && !context.focus?.execution)
               run.saved(await writtenProducts(rt, project, saved));
-            const safeOutput = stripCloudToolResultImages(output, blockLoomiCloudImages);
+            const safeOutput = stripCloudToolResultImages(
+              output,
+              blockLoomiCloudImages || (isCloudModel && Boolean(loomiShield.shield))
+            );
             return { ...safeOutput, outputText: maskLoomiToolOut(attachUpdate(safeOutput.outputText)) };
           };
         };
@@ -727,6 +700,7 @@ async function executeLoomiRound(
             verify,
           });
           entry.activeEventSessionId = sessionId;
+          entry.activeTaskAccess = r.access;
           await verify();
           activeMarkExternalTainted = (source: string) => {
             entry?.turnTaintGuard?.markTainted(source);
@@ -750,7 +724,13 @@ async function executeLoomiRound(
             privacyModeEnabled &&
             (hasLocalOnlySelectedOrCtx() ||
               collectMatchedProtectedPaths([...sessionAuthorizedPaths], files.protectedFilePatterns).length >
-                0);
+                0 ||
+              evaluatePrivacySignals({
+                texts: [
+                  context.acpInstructions,
+                  ...safeAttachments.map((a) => (a.kind === "pasted_text" ? (a.previewText ?? "") : "")),
+                ],
+              }).isPrivate);
           if (lateAcpPrivacy && isCloudModel) {
             loomiPrivacyShieldEnabled = true;
           }
@@ -807,6 +787,7 @@ async function executeLoomiRound(
           activeMarkExternalTainted = undefined;
           if (entry) {
             entry.activeEventSessionId = undefined;
+            entry.activeTaskAccess = undefined;
             entry.approvedPermissionKeys.clear();
             entry.foregroundHooks = undefined;
             entry.turnTaintGuard = undefined;

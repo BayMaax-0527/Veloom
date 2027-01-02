@@ -67,6 +67,7 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
           codeFontSize: prefs.codeFontSize,
           enterKeyMode: prefs.enterKeyMode,
           locale: prefs.locale,
+          loomEnabled: prefs.loomEnabled,
         } as typeof prefs;
       }
       return prefs;
@@ -99,6 +100,22 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
       rt.refreshTray?.();
       broadcastWorkbenchEvent(rt, "veloom:settings:localeChanged", { preference, resolved });
       sendTypedRendererEvent(rt.loomiPopup, "veloom:settings:localeChanged", { preference, resolved });
+    }
+    if (
+      previous.theme !== updated.theme ||
+      previous.contentFontSize !== updated.contentFontSize ||
+      previous.codeFontSize !== updated.codeFontSize ||
+      previous.enterKeyMode !== updated.enterKeyMode ||
+      previous.loomEnabled !== updated.loomEnabled
+    ) {
+      sendEvent(rt, {
+        type: "workbench_preferences_changed",
+        theme: updated.theme,
+        contentFontSize: updated.contentFontSize,
+        codeFontSize: updated.codeFontSize,
+        enterKeyMode: updated.enterKeyMode,
+        loomEnabled: updated.loomEnabled,
+      });
     }
     if (previous.loomiImportExternalSelection && !updated.loomiImportExternalSelection) {
       rt.clearLoomiExternalSelection?.();

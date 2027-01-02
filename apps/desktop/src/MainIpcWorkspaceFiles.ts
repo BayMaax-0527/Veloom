@@ -5,7 +5,7 @@ import { createTextFile, isExistingFile, renameProjectItem } from "@veloom/share
 import { isBlockedSensitiveHostPath } from "@veloom/shared/SecurityRules.js";
 import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
 import { canonicalPathsEqualSync } from "@veloom/shared/WinFsHelpers.js";
-import { dialog, type IpcMainInvokeEvent, shell } from "electron";
+import { BrowserWindow, dialog, type IpcMainInvokeEvent, shell } from "electron";
 import { z } from "zod";
 import { sanitizeExternalHttpUrl } from "./CrashGuardPolicy.js";
 import { type SuspendedWatchersHandle, suspendWatchersUnderPath } from "./FileWatcherPool.js";
@@ -17,6 +17,7 @@ import {
   type createScopedIpcRegistrar,
   resolveIpcSenderWindowId,
 } from "./SecureIpc.js";
+import { withLoomiPopupModalGuard } from "./SurfaceGovernance.js";
 
 export function registerWorkspaceFileMutationIpc(
   rt: MainRuntime,
@@ -24,6 +25,7 @@ export function registerWorkspaceFileMutationIpc(
   helpers: {
     checkedRegisteredRoot: (projectRoot: string) => string;
     assertInside: (targetPath: string, projectRoot: string, allowMissing?: boolean) => Promise<string>;
+    handleAll?: ReturnType<typeof createScopedIpcRegistrar>;
   }
 ): void {
   const { checkedRegisteredRoot, assertInside } = helpers;
@@ -297,35 +299,48 @@ export function registerWorkspaceFileMutationIpc(
     }
   );
 
-  handleWb("veloom:files:exportHtmlToPdf", async (_e, params: { defaultFileName: string; html: string }) => {
-    const safeName = basename(params.defaultFileName || "document.pdf") || "document.pdf";
-    const res = await dialog.showSaveDialog({
-      title: "导出 PDF 文档",
-      defaultPath: safeName.toLowerCase().endsWith(".pdf") ? safeName : `${safeName}.pdf`,
-      filters: [{ name: "PDF 文档", extensions: ["pdf"] }],
-    });
-    if (res.canceled || !res.filePath) {
-      return { ok: false, canceled: true };
-    }
-    try {
-      const { printHtmlToPdfBuffer } = await import("./IsolatedPdfPrint.js");
-      const pdfBytes = await printHtmlToPdfBuffer(String(params.html ?? ""));
-      await writeFile(res.filePath, pdfBytes);
-      return { ok: true, savedPath: res.filePath };
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
-    }
-  });
+  const handleExport = helpers.handleAll ?? handleWb;
 
-  handleWb(
+  handleExport(
+    "veloom:files:exportHtmlToPdf",
+    async (e, params: { defaultFileName: string; html: string }) => {
+      const safeName = basename(params.defaultFileName || "document.pdf") || "document.pdf";
+      const parent = BrowserWindow.fromWebContents(e.sender) ?? undefined;
+      const dialogOpts: Electron.SaveDialogOptions = {
+        title: "导出 PDF 文档",
+        defaultPath: safeName.toLowerCase().endsWith(".pdf") ? safeName : `${safeName}.pdf`,
+        filters: [{ name: "PDF 文档", extensions: ["pdf"] }],
+      };
+      const res = await withLoomiPopupModalGuard(rt, e.sender, () =>
+        parent ? dialog.showSaveDialog(parent, dialogOpts) : dialog.showSaveDialog(dialogOpts)
+      );
+      if (res.canceled || !res.filePath) {
+        return { ok: false, canceled: true };
+      }
+      try {
+        const { printHtmlToPdfBuffer } = await import("./IsolatedPdfPrint.js");
+        const pdfBytes = await printHtmlToPdfBuffer(String(params.html ?? ""));
+        await writeFile(res.filePath, pdfBytes);
+        return { ok: true, savedPath: res.filePath };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+  );
+
+  handleExport(
     "veloom:files:exportHtmlToPng",
-    async (_e, params: { defaultFileName: string; html: string; width?: number }) => {
+    async (e, params: { defaultFileName: string; html: string; width?: number }) => {
       const safeName = basename(params.defaultFileName || "document.png") || "document.png";
-      const res = await dialog.showSaveDialog({
+      const parent = BrowserWindow.fromWebContents(e.sender) ?? undefined;
+      const dialogOpts: Electron.SaveDialogOptions = {
         title: "导出高清长图 (PNG)",
         defaultPath: safeName.toLowerCase().endsWith(".png") ? safeName : `${safeName}.png`,
         filters: [{ name: "PNG 图片", extensions: ["png"] }],
-      });
+      };
+      const res = await withLoomiPopupModalGuard(rt, e.sender, () =>
+        parent ? dialog.showSaveDialog(parent, dialogOpts) : dialog.showSaveDialog(dialogOpts)
+      );
       if (res.canceled || !res.filePath) {
         return { ok: false, canceled: true };
       }

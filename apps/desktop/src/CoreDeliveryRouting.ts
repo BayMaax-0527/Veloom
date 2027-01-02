@@ -53,7 +53,7 @@ export type DeliveryRuntime = {
     listPlugins?(): Promise<PluginManifest[]>;
     listMcpServers?(): Promise<McpServerConfig[]>;
     listSkills?(projectPath?: string): Promise<SkillInfo[]>;
-    listMcpServersWithSecrets?(): Promise<McpReadServer[]>;
+    listMcpServersWithAuth?(): Promise<McpReadServer[]>;
   };
 };
 
@@ -295,7 +295,7 @@ export async function routeDeliveryTarget(params: {
       };
     }
     check(binding.category === "mcp", noGrant);
-    const servers = (await rt.configStore.listMcpServersWithSecrets?.()) ?? [];
+    const servers = (await rt.configStore.listMcpServersWithAuth?.()) ?? [];
     const server = requireItem(
       servers.find(
         (s) =>

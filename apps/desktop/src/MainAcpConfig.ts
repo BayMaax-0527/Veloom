@@ -47,7 +47,7 @@ export async function filterAcpMcpServersForPolicy(
 }
 
 export const INTERACTIVE_ACP_HOST_TOOLS =
-  "skill,pdf_read,pdf_edit,present_files,goal,python,jobs,skill_save,document_render,office_convert,git_inspect,audio_transcribe,workbench_focus,mail_calendar,ask_user,plan_exit,project_glob";
+  "skill,pdf_read,pdf_edit,present_files,goal,python,jobs,skill_save,document_render,office_convert,git_inspect,audio_transcribe,workbench_focus,mail_calendar,todo,ask_user,plan_exit,project_glob,browser";
 
 export async function buildMcpServersForSession(
   rt: MainRuntime,

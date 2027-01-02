@@ -36,6 +36,66 @@ export interface MediaTranscribeRunner {
   run: (filePath: string, ingestToLoomi: boolean) => Promise<void>;
 }
 
+interface SharedTranscribeJobState {
+  jobId: string;
+  projectRoot: string;
+  filePath: string;
+  busyMode: "doc" | "ingest";
+  progressPct: number | null;
+  cancellable: boolean;
+}
+
+interface MountedTranscribeSubscriber {
+  projectRoot: string;
+  notifyState: () => void;
+  onRefreshedFiles?: () => void | Promise<void>;
+  onCreatedMarkdown?: (markdownPath: string) => void;
+  showSuccess: (
+    ingestToLoomi: boolean,
+    res: {
+      markdownPath: string;
+      relativeMarkdownPath?: string;
+      ingestedToLoomi?: boolean;
+      error?: string;
+    }
+  ) => void;
+  showCancelled: () => void;
+  showError: (message?: string) => void;
+}
+
+const sharedJobsByRoot = new Map<string, SharedTranscribeJobState>();
+const mountedSubscribers = new Set<MountedTranscribeSubscriber>();
+let globalProgressUnsub: (() => void) | null = null;
+let globalProgressApiRef: unknown = null;
+
+function notifyRootSubscribers(projectRoot: string): void {
+  for (const sub of mountedSubscribers) {
+    if (sub.projectRoot === projectRoot) sub.notifyState();
+  }
+}
+
+function ensureGlobalTranscribeProgressSubscription(): void {
+  const sub = tryGetVeloomClient()?.speech?.onFileTranscribeProgress;
+  if (!sub) return;
+  if (globalProgressUnsub && globalProgressApiRef === sub) return;
+  globalProgressUnsub?.();
+  globalProgressApiRef = sub;
+  globalProgressUnsub = sub((evt) => {
+    for (const [root, job] of sharedJobsByRoot.entries()) {
+      if (job.jobId !== evt.jobId) continue;
+      if (evt.phase !== "transcribing" && evt.phase !== "decoding") {
+        job.cancellable = false;
+      }
+      if (evt.phase === "done" || evt.phase === "error" || evt.phase === "cancelled") {
+        job.progressPct = null;
+      } else {
+        job.progressPct = Math.max(0, Math.min(99, Math.round(evt.percent)));
+      }
+      notifyRootSubscribers(root);
+    }
+  });
+}
+
 export function useMediaTranscribeRunner({
   projectId,
   projectRoot,
@@ -44,62 +104,89 @@ export function useMediaTranscribeRunner({
 }: UseMediaTranscribeRunnerOptions): MediaTranscribeRunner {
   const { t } = useT();
   const toast = useFloatingToast();
-  const [busyMode, setBusyMode] = useState<"doc" | "ingest" | null>(null);
-  const [progressPct, setProgressPct] = useState<number | null>(null);
-  const [cancelPath, setCancelPath] = useState<string>();
-  const activeJobIdRef = useRef<string | null>(null);
-  const busyRef = useRef(false);
-  const mountedRef = useRef(true);
-  const projectRootRef = useRef<string | null | undefined>(projectRoot);
-  projectRootRef.current = projectRoot;
-  const prevRootRef = useRef<string | null | undefined>(projectRoot);
+  const [, setVersion] = useState(0);
+  const subscriberRef = useRef<MountedTranscribeSubscriber | null>(null);
+
+  const callbacksRef = useRef({ onCreatedMarkdown, onRefreshedFiles, t, toast });
+  callbacksRef.current = { onCreatedMarkdown, onRefreshedFiles, t, toast };
 
   useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
+    if (!projectRoot) return;
+    ensureGlobalTranscribeProgressSubscription();
+    const entry: MountedTranscribeSubscriber = {
+      projectRoot,
+      notifyState: () => setVersion((v) => v + 1),
+      onRefreshedFiles: () => callbacksRef.current.onRefreshedFiles?.(),
+      onCreatedMarkdown: (mdPath) => callbacksRef.current.onCreatedMarkdown?.(mdPath),
+      showSuccess: (ingestToLoomi, res) => {
+        const { t: tr, toast: ts } = callbacksRef.current;
+        const label = res.relativeMarkdownPath || res.markdownPath;
+        if (ingestToLoomi && res.ingestedToLoomi) {
+          ts.show(tr("sf.catalog.transcribedAndIngested", { path: label }), { durationMs: 3600 });
+        } else {
+          ts.show(tr("sf.catalog.transcribedDocCreated", { path: label }), { durationMs: 3200 });
+          if (ingestToLoomi && res.error) {
+            ts.error(tr("mr.dictation.ingestFailed", { message: res.error }));
+          }
+        }
+      },
+      showCancelled: () => {
+        const { t: tr, toast: ts } = callbacksRef.current;
+        ts.show(tr("sf.catalog.transcribeCancelled"));
+      },
+      showError: (message) => {
+        const { t: tr, toast: ts } = callbacksRef.current;
+        ts.error(tr("sf.catalog.transcribeFailed", { message: message || tr("error.actionFailed") }));
+      },
     };
-  }, []);
-
-  useEffect(() => {
-    if (prevRootRef.current === projectRoot) return;
-    prevRootRef.current = projectRoot;
-    activeJobIdRef.current = null;
-    busyRef.current = false;
-    setBusyMode(null);
-    setCancelPath(undefined);
-    setProgressPct(null);
+    subscriberRef.current = entry;
+    mountedSubscribers.add(entry);
+    setVersion((v) => v + 1);
+    return () => {
+      mountedSubscribers.delete(entry);
+      if (subscriberRef.current === entry) subscriberRef.current = null;
+      if (mountedSubscribers.size === 0 && sharedJobsByRoot.size === 0 && globalProgressUnsub) {
+        globalProgressUnsub();
+        globalProgressUnsub = null;
+        globalProgressApiRef = null;
+      }
+    };
   }, [projectRoot]);
 
-  useEffect(() => {
-    const sub = tryGetVeloomClient()?.speech?.onFileTranscribeProgress;
-    if (!sub) return;
-    return sub((evt) => {
-      if (!activeJobIdRef.current || evt.jobId !== activeJobIdRef.current) return;
-      if (!mountedRef.current) return;
-      if (evt.phase !== "transcribing" && evt.phase !== "decoding") setCancelPath(undefined);
-      if (evt.phase === "done" || evt.phase === "error" || evt.phase === "cancelled") {
-        setProgressPct(null);
-      } else {
-        setProgressPct(Math.max(0, Math.min(99, Math.round(evt.percent))));
-      }
-    });
-  }, []);
+  const activeJob = projectRoot ? (sharedJobsByRoot.get(projectRoot) ?? null) : null;
 
   const run = useCallback(
     async (filePath: string, ingestToLoomi: boolean) => {
       const api = tryGetVeloomClient()?.speech?.transcribeWorkspaceMedia;
-      if (!api || !projectRoot || busyRef.current) return;
+      if (!api || !projectRoot || sharedJobsByRoot.has(projectRoot)) return;
+      ensureGlobalTranscribeProgressSubscription();
       const targetRoot = projectRoot;
+      const initiator = subscriberRef.current;
       const jobId =
         typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
           ? crypto.randomUUID()
           : `asr-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      activeJobIdRef.current = jobId;
-      busyRef.current = true;
-      setBusyMode(ingestToLoomi ? "ingest" : "doc");
-      setProgressPct(0);
-      setCancelPath(filePath);
+      const jobState: SharedTranscribeJobState = {
+        jobId,
+        projectRoot: targetRoot,
+        filePath,
+        busyMode: ingestToLoomi ? "ingest" : "doc",
+        progressPct: 0,
+        cancellable: true,
+      };
+      sharedJobsByRoot.set(targetRoot, jobState);
+      notifyRootSubscribers(targetRoot);
+
+      const pickRecipient = (): MountedTranscribeSubscriber | null => {
+        if (initiator && mountedSubscribers.has(initiator) && initiator.projectRoot === targetRoot) {
+          return initiator;
+        }
+        for (const sub of mountedSubscribers) {
+          if (sub.projectRoot === targetRoot) return sub;
+        }
+        return null;
+      };
+
       try {
         const res = await api({
           projectRoot: targetRoot,
@@ -108,56 +195,60 @@ export function useMediaTranscribeRunner({
           ingestToLoomi,
           jobId,
         });
-        if (!mountedRef.current || projectRootRef.current !== targetRoot) return;
+        const recipient = pickRecipient();
+        if (!recipient) return;
         if (res.cancelled) {
-          toast.show(t("sf.catalog.transcribeCancelled"));
+          recipient.showCancelled();
           return;
         }
         if (!res.ok || !res.markdownPath) {
-          toast.error(t("sf.catalog.transcribeFailed", { message: res.error || t("error.actionFailed") }));
+          recipient.showError(res.error);
           return;
         }
-        const label = res.relativeMarkdownPath || res.markdownPath;
-        if (ingestToLoomi && res.ingestedToLoomi) {
-          toast.show(t("sf.catalog.transcribedAndIngested", { path: label }), { durationMs: 3600 });
-        } else {
-          toast.show(t("sf.catalog.transcribedDocCreated", { path: label }), { durationMs: 3200 });
-          if (ingestToLoomi && res.error) {
-            toast.error(t("mr.dictation.ingestFailed", { message: res.error }));
+        recipient.showSuccess(ingestToLoomi, {
+          markdownPath: res.markdownPath,
+          relativeMarkdownPath: res.relativeMarkdownPath,
+          ingestedToLoomi: res.ingestedToLoomi,
+          error: res.error,
+        });
+        for (const sub of mountedSubscribers) {
+          if (sub.projectRoot === targetRoot) {
+            await sub.onRefreshedFiles?.();
           }
         }
-        await onRefreshedFiles?.();
-        if (!mountedRef.current || projectRootRef.current !== targetRoot) return;
-        onCreatedMarkdown?.(res.markdownPath);
+        const postRefreshRecipient = pickRecipient();
+        if (postRefreshRecipient === initiator) {
+          postRefreshRecipient?.onCreatedMarkdown?.(res.markdownPath);
+        }
       } catch (err) {
-        if (!mountedRef.current || projectRootRef.current !== targetRoot) return;
+        const recipient = pickRecipient();
+        if (!recipient) return;
         const message = err instanceof Error ? err.message : String(err);
-        toast.error(t("sf.catalog.transcribeFailed", { message }));
+        recipient.showError(message);
       } finally {
-        if (activeJobIdRef.current === jobId) {
-          activeJobIdRef.current = null;
-          busyRef.current = false;
-          if (mountedRef.current && projectRootRef.current === targetRoot) {
-            setBusyMode(null);
-            setCancelPath(undefined);
-            setProgressPct(null);
-          }
+        if (sharedJobsByRoot.get(targetRoot)?.jobId === jobId) {
+          sharedJobsByRoot.delete(targetRoot);
+          notifyRootSubscribers(targetRoot);
+        }
+        if (mountedSubscribers.size === 0 && sharedJobsByRoot.size === 0 && globalProgressUnsub) {
+          globalProgressUnsub();
+          globalProgressUnsub = null;
+          globalProgressApiRef = null;
         }
       }
     },
-    [onCreatedMarkdown, onRefreshedFiles, projectId, projectRoot, t, toast]
+    [projectId, projectRoot]
   );
 
   return {
     available: canTranscribeWorkspaceMedia() && Boolean(projectRoot),
-    busyMode,
-    progressPct,
-    cancelPath,
+    busyMode: activeJob?.busyMode ?? null,
+    progressPct: activeJob?.progressPct ?? null,
+    cancelPath: activeJob?.cancellable ? activeJob.filePath : undefined,
     cancel: () => {
-      const jobId = activeJobIdRef.current;
-      if (!jobId || !cancelPath) return;
+      if (!activeJob?.cancellable) return;
       void tryGetVeloomClient()
-        ?.speech.cancelFileTranscribe(jobId)
+        ?.speech.cancelFileTranscribe(activeJob.jobId)
         .catch(() => toast.error(t("error.actionFailed")));
     },
     run,

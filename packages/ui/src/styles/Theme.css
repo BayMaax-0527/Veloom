@@ -39,6 +39,7 @@
 @import "./theme/ThemeErrorBoundary.css" layer(components);
 @import "./theme/ThemeUnifiedSidebar.css" layer(components);
 @import "./theme/ThemeModalsRefined.css" layer(components);
+@import "./theme/ThemeModalDialogs.css" layer(components);
 @import "./theme/ThemeOnboardingRefined.css" layer(components);
 @import "./theme/ThemeCommandPaletteRefined.css" layer(components);
 @import "./theme/ThemeLoomConfigRefined.css" layer(components);

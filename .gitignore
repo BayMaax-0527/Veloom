@@ -11,6 +11,8 @@ release/
 # Runtime & test scratch directories
 .runtime/
 coverage/
+__pycache__/
+*.py[cod]
 
 # Environment & secrets
 .env

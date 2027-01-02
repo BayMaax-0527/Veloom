@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { isApiProviderId } from "@veloom/acp-gateway";
 import { resolveModelContextWindow } from "@veloom/shared/ModelRegistry.js";
 import type { AppPreferences, MessageRecord } from "@veloom/shared/Types.js";
-import { historyText } from "./ConversationHistory.js";
+import { type HistoryScope, historyText } from "./ConversationHistory.js";
+import type { MainRuntime } from "./MainRuntime.js";
 
 export function needsCompactionAcpLookup(
   isCliSession: boolean,
@@ -61,4 +63,106 @@ export function chunkCompactionTranscript(transcript: string, modelId: string): 
     chunks.push(transcript.slice(offset, offset + chunkChars));
   }
   return chunks;
+}
+
+export function persistCompactedSessionHistory(params: {
+  rt: MainRuntime;
+  sessionId: string;
+  scope: HistoryScope | null | undefined;
+  validToCompact: readonly MessageRecord[];
+  allMessages: readonly MessageRecord[];
+  split: number;
+  toCompactIds: string[];
+  keepRecent: number;
+  collectedText: string;
+  extractiveFallback: boolean;
+}): {
+  ok: true;
+  compactedCount: number;
+  summary: string;
+  nextStream: string;
+  extractiveFallback?: boolean;
+} {
+  const {
+    rt,
+    sessionId,
+    scope,
+    validToCompact,
+    allMessages,
+    split,
+    toCompactIds,
+    keepRecent,
+    collectedText,
+    extractiveFallback,
+  } = params;
+  const summary =
+    "### 对话上下文压缩摘要（已压缩 " +
+    toCompactIds.length +
+    " 条历史消息" +
+    (extractiveFallback ? " · 本地抽取兜底" : "") +
+    "）\n\n" +
+    collectedText.trim();
+  if (scope) {
+    const ids = validToCompact.map((m) => m.originMessageId || m.id);
+    const nextStream = randomUUID();
+    const nextScope: HistoryScope = {
+      ...scope,
+      salt: scope.salt ?? scope.stream,
+      stream: nextStream,
+      exclude: [...new Set([...scope.exclude, ...ids])],
+      summary: { through: ids.at(-1)!, text: summary },
+    };
+    const lastCompacted = validToCompact.at(-1);
+    const firstKept = allMessages[split];
+    if (typeof rt.db.applyScopedCompaction === "function") {
+      rt.db.applyScopedCompaction(
+        sessionId,
+        nextScope,
+        summary,
+        lastCompacted?.createdAt ?? null,
+        firstKept?.createdAt ?? null
+      );
+    } else {
+      const compactionId = `compact-${Date.now().toString(36)}`;
+      const summaryMsg = rt.db.addMessage({
+        sessionId,
+        role: "system",
+        content: summary,
+        blocks: [
+          {
+            id: `blk-${compactionId}`,
+            type: "compaction",
+            compactionId,
+            status: "completed",
+            summary,
+          },
+        ],
+      });
+      rt.db.saveHistoryScope(sessionId, {
+        ...nextScope,
+        exclude: [...new Set([...nextScope.exclude, summaryMsg.id])],
+      });
+      rt.db.updateSessionConfig?.(sessionId, { resetAcp: true });
+    }
+    return {
+      ok: true,
+      compactedCount: ids.length,
+      summary,
+      nextStream,
+      ...(extractiveFallback ? { extractiveFallback: true } : {}),
+    };
+  }
+  const { compactedCount } = rt.db.replaceSessionMessagesWithCompaction(
+    sessionId,
+    summary,
+    keepRecent,
+    toCompactIds
+  );
+  return {
+    ok: true,
+    compactedCount,
+    summary,
+    nextStream: randomUUID(),
+    ...(extractiveFallback ? { extractiveFallback: true } : {}),
+  };
 }

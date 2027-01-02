@@ -24,6 +24,7 @@ function idleBrowserBridgeState(): BrowserBridgeControlState {
 
 export function createBrowserBridge(rt: MainRuntime): BrowserBridge {
   return new BrowserBridge({
+    dataDir: rt.dataDir,
     openBrowserTab: (url: string, meta?: { sessionId?: string; projectRoot?: string }) => {
       const sessionId = meta?.sessionId ?? rt.browserBridge?.getState()?.sessionId ?? undefined;
       const projectId = sessionId ? (rt.db?.getSession?.(sessionId)?.projectId ?? undefined) : undefined;
@@ -35,8 +36,12 @@ export function createBrowserBridge(rt: MainRuntime): BrowserBridge {
         source: "bridge",
       });
     },
-    emitState: (state: BrowserBridgeControlState) => {
-      const targets = resolveScopedWorkbenchTargetIds(rt, { sessionId: state.sessionId });
+    emitState: (
+      state: BrowserBridgeControlState,
+      meta?: { previousSessionId?: string | null; previousTabWebContentsId?: number | null }
+    ) => {
+      const scopeSessionId = state.sessionId ?? meta?.previousSessionId ?? null;
+      const targets = resolveScopedWorkbenchTargetIds(rt, { sessionId: scopeSessionId });
       broadcastWorkbenchEvent(rt, "veloom:browserBridge:state", state, undefined, targets);
     },
     onDownloadSaved: (absPath: string) => {

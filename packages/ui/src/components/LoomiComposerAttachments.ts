@@ -81,6 +81,7 @@ async function transcodeHeicBlobViaCanvas(
 
 async function convertHeicImage(file: File, projectRoot?: string | null): Promise<LoomiAttachment> {
   const client = tryGetVeloomClient();
+  const droppedPath = client?.quickInbox?.getDroppedFilePaths?.([file])?.[0];
   const resolveDropped = client?.files?.resolveDroppedFiles;
   if (typeof resolveDropped === "function") {
     try {
@@ -96,6 +97,7 @@ async function convertHeicImage(file: File, projectRoot?: string | null): Promis
           mimeType: img.mimeType || "image/jpeg",
           dataBase64: img.dataBase64,
           size: img.size ?? estimateDecodedBase64Bytes(img.dataBase64),
+          ...(img.path || droppedPath ? { sourcePath: img.path ?? droppedPath } : {}),
         };
       }
     } catch {
@@ -103,7 +105,6 @@ async function convertHeicImage(file: File, projectRoot?: string | null): Promis
     }
   }
 
-  const droppedPath = client?.quickInbox?.getDroppedFilePaths?.([file])?.[0];
   const readImageDataUrl = client?.files?.readImageDataUrl;
   if (droppedPath && typeof readImageDataUrl === "function") {
     try {
@@ -117,6 +118,7 @@ async function convertHeicImage(file: File, projectRoot?: string | null): Promis
           mimeType: parsed.mimeType,
           dataBase64: parsed.dataBase64,
           size: res.size || estimateDecodedBase64Bytes(parsed.dataBase64),
+          sourcePath: droppedPath,
         };
       }
     } catch {
@@ -133,10 +135,85 @@ async function convertHeicImage(file: File, projectRoot?: string | null): Promis
       mimeType: decoded.mimeType,
       dataBase64: decoded.dataBase64,
       size: decoded.size,
+      ...(droppedPath ? { sourcePath: droppedPath } : {}),
     };
   }
 
   throw Error(t("lc.readImageFailed"));
+}
+
+const PICKED_IMAGE_PATH_RE = /\.(?:png|jpe?g|gif|webp|heic|heif)$/i;
+
+export async function attachPickedFiles(
+  agent: LoomiComposerDrafts,
+  paths: string[],
+  enabled: boolean,
+  defaultDomain: LoomiProps["defaultDomain"],
+  projectRoot?: string | null,
+  model?: string | null,
+  supplement?: "replicate" | "replay"
+): Promise<void> {
+  if (!paths.length || agent.locked.current) return;
+  const { mode: effectiveMode, key, draft } = agent.current(enabled);
+  const chat = effectiveMode === "chat";
+  const inReplication = Boolean(chat && (parseReplicationCommand(draft.text)?.mode ?? supplement));
+  const readImageDataUrl = tryGetVeloomClient()?.files?.readImageDataUrl;
+  if (!chat || inReplication || typeof readImageDataUrl !== "function") {
+    attachFiles(agent, paths, enabled, defaultDomain);
+    return;
+  }
+  if ((agent.selection || agent.brief) && !agent.focusedDomain) {
+    agent.setError(t("lc.attach.unconfirmedDomain"));
+    return;
+  }
+  const uniquePaths = [...new Set(paths)];
+  const imagePaths = uniquePaths.filter((p) => PICKED_IMAGE_PATH_RE.test(p));
+  const ordinaryPaths = uniquePaths.filter((p) => !PICKED_IMAGE_PATH_RE.test(p));
+  if (ordinaryPaths.length) {
+    attachFiles(agent, ordinaryPaths, enabled, defaultDomain);
+  }
+  if (!imagePaths.length) return;
+  if (model && !modelSupportsVision(model)) {
+    pushFloatingToast(t("lc.comp.noVisionToast", { model }), { tone: "info" });
+  }
+  agent.setReading((n) => n + 1);
+  try {
+    const loadedImages: LoomiAttachment[] = [];
+    const fallbackFilePaths: string[] = [];
+    for (const imgPath of imagePaths) {
+      try {
+        const res = await readImageDataUrl(imgPath, projectRoot ?? null);
+        const parsed = res?.dataUrl ? parseRasterDataUrl(res.dataUrl) : null;
+        if (!parsed) {
+          fallbackFilePaths.push(imgPath);
+          continue;
+        }
+        const rawName = imgPath.split(/[\\/]/).at(-1) || imgPath;
+        loadedImages.push({
+          id: crypto.randomUUID(),
+          kind: "image",
+          name: replaceHeicExtensionWithJpg(rawName),
+          mimeType: parsed.mimeType,
+          dataBase64: parsed.dataBase64,
+          size: res.size || estimateDecodedBase64Bytes(parsed.dataBase64),
+          sourcePath: imgPath,
+        });
+      } catch {
+        fallbackFilePaths.push(imgPath);
+      }
+    }
+    if (loadedImages.length) {
+      agent.edit(key, (prev) => ({
+        attachments: [...prev.attachments, ...loadedImages],
+        domain: prev.domain ?? (agent.focusedDomain || defaultDomain),
+      }));
+    }
+    if (fallbackFilePaths.length) {
+      attachFiles(agent, fallbackFilePaths, enabled, defaultDomain);
+    }
+  } finally {
+    agent.setReading((n) => n - 1);
+  }
 }
 
 export function attachFiles(

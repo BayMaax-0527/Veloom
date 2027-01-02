@@ -83,6 +83,8 @@ export function buildApiProviderInfo(profile: ApiProviderProfile): ProviderInfo 
   };
 }
 
+import { findModelSpec } from "@veloom/shared/ModelRegistry.js";
+
 export function buildApiProviderConfigState(profile: ApiProviderProfile): ProviderConfigState {
   const blocked = isBlockedApiProfile(profile);
   const models = blocked
@@ -104,7 +106,20 @@ export function buildApiProviderConfigState(profile: ApiProviderProfile): Provid
             options.filter((option) => geminiThinkingConfig(model, option.value)),
           ])
         )
-      : undefined;
+      : models.length > 0
+        ? Object.fromEntries(
+            models.map((model) => {
+              const spec = findModelSpec(model);
+              if (spec && !spec.supportsReasoning) return [model, []];
+              if (!spec && /(?:^|\/)gpt-4(?:[.-]|o|$)/i.test(model.trim())) return [model, []];
+              if (options.length > 0) return [model, options];
+              if (spec?.thoughtLevels?.length) {
+                return [model, spec.thoughtLevels.map((value) => ({ value, name: value }))];
+              }
+              return [model, []];
+            })
+          )
+        : undefined;
   const levels = thoughtLevelsByModel ? (thoughtLevelsByModel[currentModelId ?? ""] ?? []) : options;
   const hasAnyThoughtLevels = thoughtLevelsByModel
     ? Object.values(thoughtLevelsByModel).some((list) => list.length > 0)

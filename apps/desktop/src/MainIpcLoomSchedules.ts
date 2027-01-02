@@ -8,6 +8,7 @@ import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { discardCollectionCheckpoint } from "./MainScheduledRuns.js";
 import { refreshTrayMenu } from "./MainWindow.js";
+import { assertApiProfileCredentialsAvailable } from "./PluginRuntimePrerequisites.js";
 import { approvedExternalPath, scheduledCalendarFeeds } from "./ScheduledContext.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 import {
@@ -17,15 +18,24 @@ import {
   taskPermissions,
 } from "./TaskPermissions.js";
 
-async function assertScheduledProviderReady(rt: MainRuntime, providerId: string): Promise<void> {
+async function assertScheduledProviderReady(
+  rt: MainRuntime,
+  providerId: string,
+  modelId?: string | null
+): Promise<void> {
   if (isApiProviderId(providerId)) {
     if (!rt.configStore || typeof rt.configStore.listApiProfiles !== "function") return;
     const profileId = extractApiProfileId(providerId);
     const profiles = await rt.configStore.listApiProfiles();
     const matched = profiles.find((p) => p.id === profileId);
-    if (!matched || !matched.enabled || !matched.defaultModel) {
+    const effectiveModel =
+      (typeof modelId === "string" && modelId.trim()) ||
+      matched?.defaultModel ||
+      (Array.isArray(matched?.models) ? matched.models[0] : "");
+    if (!matched || !matched.enabled || !effectiveModel) {
       throw new Error(`所选模型引擎（${providerId}）尚未就绪，请先在设置中配置并启用`);
     }
+    assertApiProfileCredentialsAvailable(matched, "schedule");
     return;
   }
   if (!rt.cliAgentInstaller || typeof rt.cliAgentInstaller.loadCachedDynamicRecipes !== "function") return;
@@ -60,7 +70,7 @@ export function registerLoomSchedulesIpc(rt: MainRuntime): void {
     if (reason) throw new Error(reason);
     const permissions = taskPermissions(input.permissions);
     if (input.enabled) {
-      await assertScheduledProviderReady(rt, input.providerId);
+      await assertScheduledProviderReady(rt, input.providerId, input.modelId);
     }
     if (input.enabled && lacksNativeAuthorization({ providerId: input.providerId, permissions })) {
       throw new Error(nativeAuthorizationMessage);
@@ -91,7 +101,7 @@ export function registerLoomSchedulesIpc(rt: MainRuntime): void {
     async (_e, taskId: string, enabled: boolean) => {
       const task = rt.db.getScheduledTask(taskId);
       if (enabled && task?.retiredReason) throw new Error(task.retiredReason);
-      if (enabled && task) await assertScheduledProviderReady(rt, task.providerId);
+      if (enabled && task) await assertScheduledProviderReady(rt, task.providerId, task.modelId);
       if (enabled && task && lacksNativeAuthorization(task)) throw new Error(nativeAuthorizationMessage);
       const updated = rt.db.toggleScheduledTask(taskId, enabled);
       if (!enabled) await rt.scheduler.cancel(taskId);

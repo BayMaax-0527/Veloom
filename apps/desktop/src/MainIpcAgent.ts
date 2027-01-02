@@ -14,13 +14,14 @@ import { getOrCreateTurnInbox, type MainRuntime, sendEvent } from "./MainRuntime
 import { enrichInboxSnapshot } from "./MainRuntimeAgent.js";
 import { executeChatTurn, queuedFollowupRunner } from "./MainTurnExecution.js";
 import { scheduleQueuedFollowupTurn } from "./MainTurnHelpers.js";
-import { createScopedIpcRegistrar } from "./SecureIpc.js";
+import { assertDetachedWindowSessionScope, createScopedIpcRegistrar } from "./SecureIpc.js";
 import { attachInboxItemAccess } from "./SessionAccessSnapshot.js";
 
 const EMPTY_SNAPSHOT: TurnInboxSnapshot = { nextStep: [], nextTurn: [] };
 
 export function registerAgentIpc(rt: MainRuntime): void {
   const handle = createScopedIpcRegistrar(rt, "main-only");
+  const handleWb = createScopedIpcRegistrar(rt, "main-or-workbench");
   const snapshotFor = (sessionId: string): TurnInboxSnapshot =>
     enrichInboxSnapshot(rt, sessionId, rt.turnInboxes.get(sessionId)?.snapshot() ?? EMPTY_SNAPSHOT);
   handle(
@@ -148,9 +149,13 @@ export function registerAgentIpc(rt: MainRuntime): void {
   handle("veloom:agent:listInterrupted", () => rt.sessionRecovery.list());
 
   handle("veloom:agent:resumeInterrupted", async (_event, sessionId: string) => {
-    return rt.sessionRecovery.resume(sessionId, (continuationPrompt) =>
-      executeChatTurn(rt, sessionId, continuationPrompt)
-    );
+    return rt.sessionRecovery.resume(sessionId, (continuationPrompt) => {
+      const goal = rt.goalDriver?.getGoal?.(sessionId);
+      if (goal && goal.status !== "complete" && goal.activation === "disarmed") {
+        rt.goalDriver.resumeGoal(sessionId);
+      }
+      return executeChatTurn(rt, sessionId, continuationPrompt);
+    });
   });
 
   handle("veloom:agent:dismissInterrupted", (_event, sessionId: string) => {
@@ -158,7 +163,8 @@ export function registerAgentIpc(rt: MainRuntime): void {
     return { ok: true, dismissed };
   });
 
-  handle("veloom:agent:getWorkflowState", (_event, sessionId: string) => {
+  handleWb("veloom:agent:getWorkflowState", (event, sessionId: string) => {
+    assertDetachedWindowSessionScope(rt, event, sessionId);
     return rt.sessionWorkflows.getSnapshot(sessionId);
   });
 
@@ -199,9 +205,10 @@ export function registerAgentIpc(rt: MainRuntime): void {
     return { ok: true, planMode: snapshot.planMode, snapshot };
   });
 
-  handle(
+  handleWb(
     "veloom:agent:resolvePlanReview",
-    async (_event, sessionId: string, decision: PlanReviewDecisionInput) => {
+    async (event, sessionId: string, decision: PlanReviewDecisionInput) => {
+      assertDetachedWindowSessionScope(rt, event, sessionId);
       const res = rt.sessionWorkflows.resolvePlanReview(sessionId, decision);
       if (res.ok && decision.action === "approve") {
         await syncLiveAcpSessionForPlanMode(rt, sessionId, false);

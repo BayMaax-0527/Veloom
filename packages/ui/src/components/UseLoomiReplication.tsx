@@ -10,6 +10,7 @@ import styles from "./ComposerInteractionTakeover.module.css";
 import { MinimizedQuestionPill } from "./ComposerWorkflowControls.js";
 import { GoalBar } from "./GoalBar.js";
 import type { LoomiComposer } from "./LoomiComposer.js";
+import { readSavedLoomiModelChoice } from "./LoomiModelChoice.js";
 import { QuestionComposerCard } from "./QuestionComposerCard.js";
 
 type Conversation = ComponentProps<typeof LoomiComposer>["agent"];
@@ -95,7 +96,10 @@ export function useLoomiReplication(
       <GoalBar
         goal={goal}
         onPause={(id) => control(id, "pause")}
-        onResume={(id) => control(id, "resume")}
+        onResume={(id) => {
+          const savedModel = readSavedLoomiModelChoice();
+          return control(id, savedModel ? { action: "resume", ...savedModel } : "resume");
+        }}
         onClear={(id) => control(id, "clear")}
       />
       {question &&
@@ -104,7 +108,7 @@ export function useLoomiReplication(
           <QuestionComposerCard
             key={question.id}
             request={question}
-            onAnswer={(answer) => control(goal.sessionId, answer)}
+            onAnswer={(answer) => control(goal.sessionId, { ...answer, ...readSavedLoomiModelChoice() })}
             onMinimize={minimize}
           />
         ) : (
@@ -133,8 +137,15 @@ export function useLoomiReplication(
         current: () => ({ mode: "chat", key, draft }),
         run: async (request) => {
           if (!live || request.op !== "chat") return agent.run(request);
-          const { text, attachments } = request;
-          const result = await control(goal.sessionId, { text, attachments });
+          const { text, attachments, privacyProtected, providerId, modelId, modeId } = request;
+          const result = await control(goal.sessionId, {
+            text,
+            attachments,
+            ...(privacyProtected !== undefined ? { privacyProtected } : {}),
+            ...(providerId !== undefined ? { providerId } : {}),
+            ...(modelId !== undefined ? { modelId } : {}),
+            ...(modeId !== undefined ? { modeId } : {}),
+          });
           if (!result.ok && result.error) agent.setError(result.error);
           return result.ok;
         },

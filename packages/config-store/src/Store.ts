@@ -63,10 +63,12 @@ import {
   togglePersonalSkillOp,
 } from "./StorePersonalSkills.js";
 import {
-  createOrUpdateCliPluginOp,
   importPluginFromDirOp,
   importSkillFromDirOp,
   importSmartPluginFromDirOp,
+} from "./StorePluginImports.js";
+import {
+  createOrUpdateCliPluginOp,
   listPluginsOp,
   listSkillsOp,
   readPluginState,

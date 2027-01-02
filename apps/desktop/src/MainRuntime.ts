@@ -109,6 +109,9 @@ export interface LiveSessionEntry {
   activeReplication?: Awaited<ReturnType<typeof import("./ReplicationTurn.js").prepareReplicationTurn>>;
   activePythonRunId?: string;
   activeDocumentScopes?: ReadonlyMap<string, DocumentScope>;
+  activeBlockRawCloudImages?: boolean;
+  activeTaskAccess?: import("@veloom/shared/TaskAccess.js").TaskAccess;
+  activePlanMode?: boolean;
   activeEventSessionId?: string;
   foregroundHooks?: LiveSessionForegroundHooks;
   materialReply?: string;

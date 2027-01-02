@@ -71,6 +71,7 @@ export function SidechatTab({
     value: draft,
     onChange: setDraft,
     scopeKey: thread?.id,
+    projectRoot,
     textareaRef,
     disabled: isRunning || !thread || !active,
     active,

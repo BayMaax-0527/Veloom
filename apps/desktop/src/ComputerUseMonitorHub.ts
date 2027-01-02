@@ -125,7 +125,13 @@ export class ComputerUseMonitorHub {
   }
 
   getSnapshot(): ComputerUseMonitorSnapshot {
-    if (this.phase === "idle" && this.windows.size === 0 && this.steps.length === 0 && !this.pendingAuth) {
+    if (
+      this.phase === "idle" &&
+      this.windows.size === 0 &&
+      this.steps.length === 0 &&
+      !this.pendingAuth &&
+      this.sessionGrants.size === 0
+    ) {
       return { ...EMPTY_COMPUTER_USE_MONITOR_SNAPSHOT, runId: this.runId };
     }
     return {
@@ -333,6 +339,22 @@ export class ComputerUseMonitorHub {
   dropSessionGrantLocal(appKey: string): void {
     const normalized = normalizeAppKey(appKey);
     if (this.sessionGrants.delete(normalized)) {
+      this.broadcast();
+    }
+  }
+
+  clearAllSessionGrants(): void {
+    const hadGrants = this.sessionGrants.size > 0 || this.pendingAuth !== null;
+    const keys = [...this.sessionGrants.keys()];
+    this.sessionGrants.clear();
+    this.pendingAuth = null;
+    if (this.phase === "pending_auth") {
+      this.phase = "idle";
+    }
+    for (const key of keys) {
+      void this.onRevokeGrantCallback(key).catch(() => {});
+    }
+    if (hadGrants) {
       this.broadcast();
     }
   }

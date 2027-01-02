@@ -299,5 +299,15 @@ test("P2-R2-F-P1-3 & P2-2: packageRelease rejects cross-arch staging and POSIX c
   assert.match(shim, /^#!\/bin\/sh\n/);
   assert.match(shim, /ELECTRON_RUN_AS_NODE=1/);
   assert.match(shim, /Veloom/);
+  assert.equal(
+    shim.includes("$SCRIPT_DIR/../../@agentclientprotocol"),
+    false,
+    "Must not traverse 2 levels up out of node_modules"
+  );
+  assert.match(shim, /\$SCRIPT_DIR\/\.\.\/@agentclientprotocol\/codex-acp\/dist\/index\.js/);
+  assert.match(
+    shim,
+    /\$SCRIPT_DIR\/\.\.\/\.\.\/\.\.\/app\.asar\/node_modules\/@agentclientprotocol\/codex-acp\/dist\/index\.js/
+  );
   assert.equal(/\bnode\b/.test(shim), false, "POSIX shim must not invoke global node");
 });

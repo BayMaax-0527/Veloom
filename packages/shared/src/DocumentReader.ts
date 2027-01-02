@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, extname, isAbsolute, join, resolve } from "node:path";
-import { isChartFileName } from "./AttachmentTypes.js";
+import { isChartFileName, isHeicImageExt } from "./AttachmentTypes.js";
 import { documentIdentity, documentStamp } from "./DocumentIdentity.js";
 import { readOffice } from "./DocumentOffice.js";
 import {
@@ -234,7 +234,7 @@ export async function readStructuredDocument(
   const ext = extname(path).toLowerCase();
   const map = ext === ".vmap" || path.toLowerCase().endsWith(".mindmap.json");
   const chart = isChartFileName(path);
-  const image = [".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(ext);
+  const image = [".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(ext) || isHeicImageExt(ext);
   const mode = selectors.mode ?? (selectors.query ? "search" : "read");
   const layer =
     mode !== "read" && selectors.layer === "auto"

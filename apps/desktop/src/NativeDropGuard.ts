@@ -48,3 +48,12 @@ export function filterAttestedNativeDropPaths(sender: object, paths: readonly st
   }
   return out;
 }
+
+export function revokeAttestedNativeDropPaths(sender: object, paths: readonly string[]): void {
+  const map = attestedDropsBySender.get(sender);
+  if (!map || map.size === 0) return;
+  for (const raw of paths) {
+    const clean = typeof raw === "string" ? raw.trim() : "";
+    if (clean) map.delete(clean);
+  }
+}

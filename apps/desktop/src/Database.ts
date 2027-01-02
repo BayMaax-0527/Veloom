@@ -408,6 +408,7 @@ export class VeloomDatabase {
     onIntermediateSaved?: (messages: MessageRecord[]) => void;
     acpSessionId?: string;
     onBackupSessionCreated?: (backup: SessionRecord) => void;
+    onUserMessageReplaced?: (oldId: string, newId: string) => void;
   }): MessageRecord {
     return replaceTurnFromRows(
       this.db,

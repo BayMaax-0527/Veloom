@@ -186,9 +186,36 @@ export function verifySurfaceDeliveryDisclosure(
   return warning;
 }
 
+const loomiModalDepthByRuntime = new WeakMap<MainRuntime, number>();
+
+export async function withLoomiPopupModalGuard<T>(
+  rt: MainRuntime,
+  senderOrWindow: Electron.WebContents | Electron.BrowserWindow | null | undefined,
+  fn: () => Promise<T>
+): Promise<T> {
+  const popupWin = rt.loomiPopup;
+  const isPopup = Boolean(
+    popupWin &&
+      !popupWin.isDestroyed() &&
+      senderOrWindow &&
+      (senderOrWindow === popupWin || senderOrWindow === popupWin.webContents)
+  );
+  if (!isPopup) return fn();
+  const nextDepth = (loomiModalDepthByRuntime.get(rt) ?? 0) + 1;
+  loomiModalDepthByRuntime.set(rt, nextDepth);
+  rt.pickingLoomiFile = true;
+  try {
+    return await fn();
+  } finally {
+    const rem = Math.max(0, (loomiModalDepthByRuntime.get(rt) ?? 1) - 1);
+    loomiModalDepthByRuntime.set(rt, rem);
+    rt.pickingLoomiFile = rem > 0;
+  }
+}
+
 export async function confirmSurfaceAction(
   rt: MainRuntime,
-  event: Electron.IpcMainInvokeEvent,
+  event: electron.IpcMainInvokeEvent,
   params: {
     kind: "mail" | "calendar";
     target: string;
@@ -201,7 +228,15 @@ export async function confirmSurfaceAction(
   const dialog = (electron as { dialog?: typeof Electron.dialog }).dialog;
   const BrowserWindow = (electron as { BrowserWindow?: typeof Electron.BrowserWindow }).BrowserWindow;
   const senderWin = BrowserWindow?.fromWebContents?.(event.sender);
-  const host = senderWin && !senderWin.isDestroyed() ? senderWin : rt.mainWindow;
+  const host =
+    senderWin && !senderWin.isDestroyed()
+      ? senderWin
+      : rt.loomiPopup &&
+          event.sender &&
+          rt.loomiPopup.webContents === event.sender &&
+          !rt.loomiPopup.isDestroyed()
+        ? rt.loomiPopup
+        : rt.mainWindow;
   if (!dialog?.showMessageBox || !host || host.isDestroyed() || !host.isVisible()) {
     throw new Error("请回到 Veloom 窗口核对后确认执行");
   }
@@ -217,15 +252,17 @@ export async function confirmSurfaceAction(
   if (BIDI_CONTROL_RE.test(detail)) {
     throw new Error("待审内容包含不可见控制符，请先修订");
   }
-  const answer = await dialog.showMessageBox(host, {
-    type: "warning",
-    message: `确认${actionLabel}？`,
-    detail,
-    buttons: ["取消", `确认${actionLabel}`],
-    cancelId: 0,
-    defaultId: 0,
-    noLink: true,
-    normalizeAccessKeys: false,
-  });
+  const answer = await withLoomiPopupModalGuard(rt, event.sender, () =>
+    dialog.showMessageBox(host, {
+      type: "warning",
+      message: `确认${actionLabel}？`,
+      detail,
+      buttons: ["取消", `确认${actionLabel}`],
+      cancelId: 0,
+      defaultId: 0,
+      noLink: true,
+      normalizeAccessKeys: false,
+    })
+  );
   return answer.response === 1 && !host.isDestroyed() && !rt.isQuitting;
 }

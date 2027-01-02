@@ -316,7 +316,10 @@ export function AgentDelivery({
                   JSON.stringify((view.cc ?? []).map((addr) => addr.trim().toLowerCase())) ||
                 (p.attachmentRefs?.length ?? 0) !== (view.attachmentNames?.length ?? 0) ||
                 (view.attachmentNames?.length ?? 0) !== (view.attachmentVersions?.length ?? 0) ||
-                (p.recipient && p.recipient !== view.target)
+                (p.recipient &&
+                  (p.recipient.includes("@") || view.target.includes("@")
+                    ? p.recipient.trim().toLowerCase() !== view.target.trim().toLowerCase()
+                    : p.recipient !== view.target))
               : view.kind !== "patch" || view.body !== p.preview)
           )
             throw new Error(t("dr.agentDel.targetChangedRefresh"));

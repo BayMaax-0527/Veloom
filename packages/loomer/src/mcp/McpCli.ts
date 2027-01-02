@@ -34,6 +34,7 @@ export interface McpCliArgs {
   readonly http?: McpCliHttpTarget;
   readonly token?: string;
   readonly allowLocalOnly: boolean;
+  readonly allowPrincipalIngest: boolean;
   readonly locale: LocaleCode;
   readonly preset: DomainPresetId;
   readonly maxBodyBytes: number;
@@ -132,6 +133,7 @@ export function parseMcpCliArgs(
   let http: McpCliHttpTarget | undefined;
   let token: string | undefined = env.LOOMER_HTTP_TOKEN?.trim() || undefined;
   let allowLocalOnly = false;
+  let allowPrincipalIngest = false;
   let locale: LocaleCode = DEFAULT_LOCALE;
   let preset: DomainPresetId = DEFAULT_DOMAIN_PRESET;
   let maxBodyBytes = DEFAULT_MAX_BODY_BYTES;
@@ -145,6 +147,10 @@ export function parseMcpCliArgs(
     }
     if (raw === "--allow-local-only") {
       allowLocalOnly = true;
+      continue;
+    }
+    if (raw === "--allow-principal-ingest") {
+      allowPrincipalIngest = true;
       continue;
     }
 
@@ -244,6 +250,7 @@ export function parseMcpCliArgs(
     ...(http !== undefined ? { http } : {}),
     ...(token !== undefined ? { token } : {}),
     allowLocalOnly,
+    allowPrincipalIngest,
     locale,
     preset,
     maxBodyBytes,
@@ -266,6 +273,7 @@ export function formatMcpCliHelp(): string {
     "                            (127.0.0.1, ::1, or localhost; default: 127.0.0.1:4318)",
     "  --token <secret>          Bearer auth token for --http (or env LOOMER_HTTP_TOKEN)",
     "  --allow-local-only        Reveal local_only facts/originals (trusted local models ONLY)",
+    "  --allow-principal-ingest  Enable owner-grade ingest & loomer_correct_fact (trusted principal ONLY)",
     "  --locale <en|zh-CN>       Cognitive locale policy pack (default: 'en')",
     `  --preset <id>             Domain preset (${DOMAIN_PRESET_IDS.join(" | ")})`,
     "  --max-body-bytes <n>      Max HTTP request body bytes (default: 2097152)",
@@ -313,6 +321,7 @@ export async function runMcpCli(
     namespace: args.namespace,
     principal: args.principal,
     allowLocalOnly: args.allowLocalOnly,
+    allowPrincipalIngest: args.allowPrincipalIngest,
     actionJournal: options.actionJournal,
     materialResolver: options.materialResolver,
     now: options.now,

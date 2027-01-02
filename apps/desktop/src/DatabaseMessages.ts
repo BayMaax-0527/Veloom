@@ -391,6 +391,7 @@ export function replaceTurnFromRows(
     onIntermediateSaved?: (messages: MessageRecord[]) => void;
     acpSessionId?: string;
     onBackupSessionCreated?: (backup: SessionRecord) => void;
+    onUserMessageReplaced?: (oldId: string, newId: string) => void;
     dataDir?: string | null;
     retryTurnId?: string | null;
   }
@@ -404,9 +405,10 @@ export function replaceTurnFromRows(
     assistant,
     acpSessionId,
     onBackupSessionCreated,
+    onUserMessageReplaced,
     dataDir,
   } = params;
-  const { saved, createdBackup, intermediate } = runTransaction(db, () => {
+  const { saved, createdBackup, intermediate, replacedUserPair } = runTransaction(db, () => {
     const current = listMessagesRows(db, user.sessionId);
     const sourceSession = helpers.getSession(user.sessionId);
     const requiredProviderId = expectedProviderId ?? user.providerId;
@@ -421,6 +423,7 @@ export function replaceTurnFromRows(
       throw new Error("对话已更新，请重新选择要重试的消息");
     }
     let createdBackup: SessionRecord | null = null;
+    let replacedUserPair: { oldId: string; newId: string } | null = null;
     if (params.appendToExistingAnchor) {
       markMessageBlocksRow(db, current[fromIndex].id, []);
     } else {
@@ -447,6 +450,7 @@ export function replaceTurnFromRows(
       }
       const insertedUser = addMessageRow(db, fts, user, dataDir);
       if (replacedUserId) {
+        replacedUserPair = { oldId: replacedUserId, newId: insertedUser.id };
         db.prepare(
           "UPDATE sessions SET branch_origin_message_id = ? WHERE id = ? AND branch_origin_message_id = ?"
         ).run(insertedUser.id, user.sessionId, replacedUserId);
@@ -482,8 +486,11 @@ export function replaceTurnFromRows(
     );
     const saved = addMessageRow(db, fts, assistant, dataDir);
     if (acpSessionId) helpers.updateSessionAcpId(user.sessionId, acpSessionId);
-    return { saved, createdBackup, intermediate };
+    return { saved, createdBackup, intermediate, replacedUserPair };
   });
+  if (replacedUserPair) {
+    onUserMessageReplaced?.(replacedUserPair.oldId, replacedUserPair.newId);
+  }
   if (intermediate.length) params.onIntermediateSaved?.(intermediate);
   if (createdBackup) {
     onBackupSessionCreated?.(createdBackup);

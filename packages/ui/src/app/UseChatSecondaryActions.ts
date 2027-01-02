@@ -615,20 +615,23 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
   }
 
   async function handleAttachMediaAssetToChat(entry: FileEntry) {
-    const modelSupportedImageExts = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif"]);
-    if (activeProject && isImageMediaExt(entry.ext) && modelSupportedImageExts.has(entry.ext.toLowerCase())) {
+    const lowerExt = entry.ext.toLowerCase();
+    const isHeic = lowerExt === ".heic" || lowerExt === ".heif";
+    const modelSupportedImageExts = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic", ".heif"]);
+    if (activeProject && isImageMediaExt(entry.ext) && modelSupportedImageExts.has(lowerExt)) {
       try {
         const img = await getVeloomClient().files.readImageDataUrl(entry.path, activeProject.path);
         if (activeProjectPathRef.current !== activeProject.path) return;
         const commaIdx = img.dataUrl.indexOf(",");
         const dataBase64 = commaIdx >= 0 ? img.dataUrl.slice(commaIdx + 1) : "";
         if (dataBase64) {
+          const displayName = isHeic ? entry.name.replace(/\.(?:heic|heif)$/i, ".jpg") : entry.name;
           setAttachments((prev) => [
             ...prev,
             {
               id: `media-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
               kind: "image",
-              name: entry.name,
+              name: displayName,
               path: entry.path,
               relativePath: entry.relativePath,
               mimeType: img.mimeType,

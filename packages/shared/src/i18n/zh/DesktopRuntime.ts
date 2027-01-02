@@ -203,4 +203,6 @@ export const ZH_DESKTOP_RUNTIME = {
     "本轮已自动路由至隐私信息模型（{model}），并在发往外部前完成本机可逆脱敏、回包自动还原。",
   "rt.privacy.shieldedOnly": "本轮识别到敏感内容，已在发往外部模型前完成本机可逆脱敏，回包自动还原。",
   "rt.privacy.modelUnavailable": "隐私信息模型（{provider}）当前不可用，请检查模型配置或关闭隐私模式。",
+  "rt.privacy.imageCaveat": "（图片/扫描页像素未自动脱敏，发往云端前请确认已手动打码或改用本机隐私模型）",
+  "rt.mediaTranscript.tooManyCompanions": "同目录下已存在过多同名转写文档，请先整理后重试。",
 } as const;

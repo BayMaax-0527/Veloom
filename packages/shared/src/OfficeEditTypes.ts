@@ -1,3 +1,18 @@
+export const DOCUMENT_CONVERT_TARGET_FORMATS = [
+  "pdf",
+  "docx",
+  "xlsx",
+  "pptx",
+  "html",
+  "txt",
+  "odt",
+  "ods",
+  "odp",
+  "csv",
+] as const;
+
+export type DocumentConvertTargetFormat = (typeof DOCUMENT_CONVERT_TARGET_FORMATS)[number];
+
 export type XlsxCellScalar = string | number | boolean | null;
 
 export type XlsxEditOp =

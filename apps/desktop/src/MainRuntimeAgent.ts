@@ -25,7 +25,7 @@ import { SessionRecoveryManager } from "./SessionRecovery.js";
 import { SessionWorkflowManager } from "./SessionWorkflowState.js";
 import { SidechatService } from "./SidechatService.js";
 import { SubagentService } from "./SubagentService.js";
-import { hasSessionPrivacyTainted } from "./TurnPrivacyRouter.js";
+import { hasSessionPrivacyTainted, resolveConfiguredPrivacyTarget } from "./TurnPrivacyRouter.js";
 
 async function isProjectLocalOnly(rt: MainRuntime, projectId: string): Promise<boolean> {
   if (!projectId) return false;
@@ -128,7 +128,8 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
     },
     onWorkflowUpdated: (snapshot) => {
       if (isLoomiReplication(snapshot.sessionId)) return notifyLoomiReplication(rt, snapshot.sessionId);
-      sendTypedRendererEvent(rt.mainWindow, "veloom:agent:workflowUpdated", snapshot);
+      const targets = resolveScopedWorkbenchTargetIds(rt, { sessionId: snapshot.sessionId });
+      broadcastWorkbenchEvent(rt, "veloom:agent:workflowUpdated", snapshot, undefined, targets);
     },
     onSessionStatusesUpdated: (statuses) => {
       sendTypedRendererEvent(rt.mainWindow, "veloom:agent:sessionStatusesUpdated", statuses, {
@@ -155,6 +156,18 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
       );
     },
   });
+  const resolveChatPrivacyTarget = async (
+    profiles: readonly import("@veloom/shared/Types.js").ApiProviderProfile[]
+  ) => {
+    const { detectDesktopAcpProviders } = await import("./MainIpcCliAgents.js");
+    const acpProviders = await detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true }).catch(() => []);
+    return resolveConfiguredPrivacyTarget({
+      prefs: rt.cachedPreferences,
+      scope: "chat",
+      profiles,
+      acpProviders,
+    });
+  };
   (rt as { sidechatService: SidechatService }).sidechatService = new SidechatService({
     getSession: (sessionId) => rt.db?.getSession(sessionId),
     getProjectPath: (projectId) => rt.db?.getProject(projectId)?.path,
@@ -163,6 +176,7 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
     isProjectLocalOnly: (projectId) => isProjectLocalOnly(rt, projectId),
     isPrivacyModeEnabled: () => rt.cachedPreferences?.privacyModeEnabled !== false,
     isSessionPrivacyTainted: (sessionId) => hasSessionPrivacyTainted(rt, sessionId),
+    resolvePrivacyTarget: resolveChatPrivacyTarget,
     listApiProfiles: () => rt.configStore?.listApiProfiles() ?? Promise.resolve([]),
     getDefaultProviderId: () => rt.cachedPreferences?.defaultProviderId ?? null,
     getCustomInstructions: () => rt.cachedPreferences?.agent?.customInstructions?.trim() ?? "",
@@ -260,6 +274,7 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
     isProjectLocalOnly: (projectId) => isProjectLocalOnly(rt, projectId),
     isPrivacyModeEnabled: () => rt.cachedPreferences?.privacyModeEnabled !== false,
     isSessionPrivacyTainted: (sessionId) => hasSessionPrivacyTainted(rt, sessionId),
+    resolvePrivacyTarget: resolveChatPrivacyTarget,
     listApiProfiles: () => rt.configStore?.listApiProfiles() ?? Promise.resolve([]),
     getDefaultProviderId: () => rt.cachedPreferences?.defaultProviderId ?? null,
     getMaxConcurrent: () => rt.cachedPreferences?.agentRuntime?.subagentMaxConcurrent ?? 4,

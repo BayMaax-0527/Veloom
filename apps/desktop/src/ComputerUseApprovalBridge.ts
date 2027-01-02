@@ -132,6 +132,16 @@ export async function clearComputerUseAppGrantState(rt: MainRuntime, appKeyOrNam
   await revokeExtensionConnections(rt, { preserveActiveTurns: true, preserveDirect: true }).catch(() => {});
 }
 
+export function registerComputerUseMonitorHub(rt: MainRuntime, hub: ComputerUseMonitorHub): void {
+  monitorHubByRuntime.set(rt, hub);
+}
+
+export function clearAllComputerUseRuntimeGrants(rt: MainRuntime): void {
+  getComputerUseMonitorHub(rt)?.clearAllSessionGrants();
+  resetComputerUseProxies(rt, "backup_restore");
+  rt.cuaKillSwitchTrippedSessions?.clear();
+}
+
 const killSwitchByRuntime = new WeakMap<MainRuntime, ComputerUseKillSwitch>();
 const monitorHubByRuntime = new WeakMap<MainRuntime, ComputerUseMonitorHub>();
 

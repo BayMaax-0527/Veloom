@@ -34,8 +34,12 @@ import {
 import { routeManagedBrowserDownload } from "./BrowserDownloadGuard.js";
 
 export interface BrowserBridgeHost {
+  dataDir?: string | null;
   openBrowserTab: (url: string, meta?: { sessionId?: string; projectRoot?: string }) => void;
-  emitState: (state: BrowserBridgeControlState) => void;
+  emitState: (
+    state: BrowserBridgeControlState,
+    meta?: { previousSessionId?: string | null; previousTabWebContentsId?: number | null }
+  ) => void;
   onDownloadSaved?: (absPath: string, relativePath: string) => void;
   lookupImpl?: Parameters<typeof inspectBrowserNavigationTarget>[1];
 }
@@ -126,6 +130,24 @@ export class BrowserBridge {
 
   getState(): BrowserBridgeControlState {
     return { ...this.state };
+  }
+
+  getGuestHostWebContentsId(guestId: number): number | null {
+    const rec = this.guests.get(guestId);
+    if (!rec || rec.webContents.isDestroyed()) return null;
+    const hostWc = (rec.webContents as WebContents & { hostWebContents?: WebContents | null })
+      .hostWebContents;
+    return hostWc && !hostWc.isDestroyed?.() ? hostWc.id : null;
+  }
+
+  getSessionGuestHostWebContentsId(sessionId: string): number | null {
+    const tabId =
+      (this.state.phase !== "idle" && this.state.sessionId === sessionId
+        ? this.state.tabWebContentsId
+        : null) ??
+      this.sessionTabs.get(sessionId) ??
+      null;
+    return tabId !== null ? this.getGuestHostWebContentsId(tabId) : null;
   }
 
   approvePrivateHost(sessionId: string, host: string): void {
@@ -356,9 +378,10 @@ export class BrowserBridge {
       record.snapshotUrl = "";
     });
     const guardGuestNavigation = (
-      event: { preventDefault: () => void },
+      event: { preventDefault: () => void; isMainFrame?: boolean },
       targetUrl: string,
-      isRedirect: boolean
+      isRedirect: boolean,
+      isMainFrame?: boolean
     ) => {
       if (!targetUrl || targetUrl === "about:blank") return;
       if (this.consumePreApprovedNavUrl(guest, targetUrl)) return;
@@ -367,12 +390,17 @@ export class BrowserBridge {
         event.preventDefault();
         return;
       }
+      const effectiveMainFrame = typeof isMainFrame === "boolean" ? isMainFrame : event?.isMainFrame;
+      if (effectiveMainFrame === false) return;
       const ownerSessionId = this.getOwnerSessionIdForGuest(id);
-      if (!ownerSessionId && !isRedirect) return;
+      if (!ownerSessionId) return;
       const scope = classifyBrowserHostScope(targetUrl);
       const isIpHost = /^[0-9.]+$/.test(scope.host) || scope.host.includes(":");
       if (scope.scope === "public" && !isIpHost) {
-        event.preventDefault();
+        const interceptWithReload = Boolean(this.host.lookupImpl) && !isRedirect;
+        if (interceptWithReload) {
+          event.preventDefault();
+        }
         void this.inspectNavigationTarget(targetUrl)
           .then((target) => {
             if (guest.isDestroyed()) return;
@@ -387,10 +415,15 @@ export class BrowserBridge {
                 id,
                 `安全拦截：导航/重定向域名「${target.host}」解析至未授权的本机/内网或元数据地址${target.resolvedIp ? `（${target.resolvedIp}）` : ""}。`
               );
+              if (!interceptWithReload) {
+                guest.stop?.();
+              }
               return;
             }
-            this.grantPreApprovedNavUrl(guest, target.safeUrl);
-            void guest.loadURL?.(target.safeUrl)?.catch?.(() => {});
+            if (interceptWithReload) {
+              this.grantPreApprovedNavUrl(guest, target.safeUrl);
+              void guest.loadURL?.(target.safeUrl)?.catch?.(() => {});
+            }
           })
           .catch((err) => {
             if (guest.isDestroyed()) return;
@@ -398,11 +431,26 @@ export class BrowserBridge {
               id,
               err instanceof Error ? err.message : `安全拦截：无法核验跳转域名（${scope.host}）。`
             );
+            if (!interceptWithReload) {
+              guest.stop?.();
+            }
           });
       }
     };
-    guest.on("will-navigate", (event, targetUrl) => guardGuestNavigation(event, targetUrl, false));
-    guest.on("will-redirect", (event, targetUrl) => guardGuestNavigation(event, targetUrl, true));
+    guest.on(
+      "will-navigate",
+      (event: { preventDefault: () => void; isMainFrame?: boolean }, targetUrl: string) =>
+        guardGuestNavigation(event, targetUrl, false)
+    );
+    guest.on(
+      "will-redirect",
+      (
+        event: { preventDefault: () => void; isMainFrame?: boolean },
+        targetUrl: string,
+        _isInPlace?: boolean,
+        isMainFrame?: boolean
+      ) => guardGuestNavigation(event, targetUrl, true, isMainFrame)
+    );
 
     const onPhysicalInput = (inputType?: string) => {
       if (record.dispatchingCdpInput) return;
@@ -423,6 +471,10 @@ export class BrowserBridge {
     });
 
     guest.once("destroyed", () => {
+      const wasActivelyControlled = this.state.phase !== "idle" && this.state.tabWebContentsId === id;
+      const controlledSessionId = wasActivelyControlled
+        ? (this.state.sessionId ?? this.tabOwners.get(id) ?? null)
+        : null;
       this.guests.delete(id);
       this.blockedSsrfByGuest.delete(id);
       this.tabControlGraceUntil.delete(id);
@@ -431,7 +483,16 @@ export class BrowserBridge {
         this.tabOwners.delete(id);
         if (this.sessionTabs.get(owner) === id) this.sessionTabs.delete(owner);
       }
-      if (this.state.tabWebContentsId === id) {
+      if (wasActivelyControlled) {
+        if (controlledSessionId) {
+          this.cancelledSessions.add(controlledSessionId);
+          this.clearGraceForSession(controlledSessionId);
+          rejectPendingOpensForSession(
+            this.pendingOpens,
+            controlledSessionId,
+            "浏览器标签页已关闭，已中止本轮浏览器操控。"
+          );
+        }
         this.resetToIdle("cancelled");
       }
     });
@@ -468,6 +529,7 @@ export class BrowserBridge {
 
     return routeManagedBrowserDownload({
       projectRoot,
+      dataDir: this.host.dataDir,
       item,
       reservedPaths: this.reservedDownloadPaths,
       onSaved: (absPath, relativePath) => {
@@ -567,13 +629,15 @@ export class BrowserBridge {
   }
 
   private resetToIdle(decision: "cancelled" = "cancelled"): void {
+    const previousSessionId = this.state.sessionId;
+    const previousTabWebContentsId = this.state.tabWebContentsId;
     const human = this.pendingHuman;
     this.pendingHuman = null;
     if (human) human.resolve(decision);
     for (const w of this.pauseResumeWaiters.splice(0)) w(decision);
     for (const wake of [...this.settleWakeups]) wake();
     this.state = { ...IDLE_STATE, updatedAt: Date.now() };
-    this.host.emitState(this.getState());
+    this.host.emitState(this.getState(), { previousSessionId, previousTabWebContentsId });
   }
 
   private async checkPostAwait(

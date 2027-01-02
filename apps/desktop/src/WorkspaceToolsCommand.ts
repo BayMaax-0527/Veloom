@@ -1,6 +1,7 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { type Dirent, existsSync } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
+import { mkdir, readdir, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { extname, join, relative } from "node:path";
 import type { ApiToolExecResult } from "@veloom/acp-gateway";
 import { t } from "@veloom/shared/I18nRuntime.js";
@@ -8,6 +9,7 @@ import { safeSliceUtf16 } from "@veloom/shared/OfficeXmlHelpers.js";
 import { HeadTailBuffer, windowCommandOutput } from "@veloom/shared/OutputWindowing.js";
 import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { resolveGeneratedDeliverableRelPath } from "@veloom/shared/SpaceInbox.js";
 import { redactRuntimeSecrets } from "@veloom/shared/StructuredLogger.js";
 import type { FileEntry, PermissionPolicy, PluginManifest, RuntimeEnvConfig } from "@veloom/shared/Types.js";
@@ -38,6 +40,38 @@ import {
 } from "./WorkspaceToolsWriteOps.js";
 
 const FOREGROUND_MAX_BUFFER_BYTES = 512 * 1024;
+
+export async function prepareWindowsCommandInvocation(
+  command: string,
+  winSysRoot: string,
+  scratchRoot?: string
+): Promise<{ args: string[]; cleanup: () => Promise<void> }> {
+  const chcpExe = join(winSysRoot, "System32", "chcp.com");
+  const hasChcp = existsSync(chcpExe);
+  const quotedChcp = hasChcp ? `${/\s/.test(chcpExe) ? `"${chcpExe}"` : chcpExe} 65001>nul` : "";
+  if (!/[\r\n]/.test(command)) {
+    const chcpPrefix = quotedChcp ? `${quotedChcp} & ` : "";
+    return {
+      args: ["/d", "/s", "/c", `${chcpPrefix}${command}`],
+      cleanup: async () => {},
+    };
+  }
+  const baseScratch = scratchRoot ?? join(tmpdir(), "veloom-win-cmd");
+  await mkdir(baseScratch, { recursive: true });
+  const scriptPath = join(baseScratch, `veloom-cmd-${randomUUID()}.cmd`);
+  const normalizedBody = command.replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\n/g, "\r\n");
+  const lines = ["@echo off", ...(quotedChcp ? [quotedChcp] : []), normalizedBody, ""];
+  await writeFile(scriptPath, lines.join("\r\n"), { encoding: "utf8", mode: 0o600 });
+  let cleaned = false;
+  return {
+    args: ["/d", "/c", scriptPath],
+    cleanup: async () => {
+      if (cleaned) return;
+      cleaned = true;
+      await moveToSystemTrash(scriptPath).catch(() => {});
+    },
+  };
+}
 
 export interface WorkspaceOfficeGenContext {
   name: "veloom_generate_docx" | "veloom_generate_xlsx" | "veloom_generate_pptx";
@@ -284,13 +318,12 @@ export async function executeWorkspaceRunCommand(
     ]);
     let shellBin: string;
     let shellArgs: string[];
+    let winCmdCleanup: (() => Promise<void>) | null = null;
     if (platformAdapter.isWindows) {
       shellBin = process.env.ComSpec || process.env.COMSPEC || "cmd.exe";
-      const chcpExe = join(winSysRoot, "System32", "chcp.com");
-      const chcpPrefix = existsSync(chcpExe)
-        ? `${/\s/.test(chcpExe) ? `"${chcpExe}"` : chcpExe} 65001>nul & `
-        : "";
-      shellArgs = ["/d", "/s", "/c", `${chcpPrefix}${command}`];
+      const winInvocation = await prepareWindowsCommandInvocation(command, winSysRoot);
+      shellArgs = winInvocation.args;
+      winCmdCleanup = winInvocation.cleanup;
     } else if (existsSync("/bin/zsh")) {
       shellBin = "/bin/zsh";
       shellArgs = ["-c", command];
@@ -336,7 +369,7 @@ export async function executeWorkspaceRunCommand(
     }
     if (platformAdapter.isWindows && env.PYTHONUTF8 === undefined) env.PYTHONUTF8 = "1";
     setSingleEnvPath(env, mergedPath);
-    const sandboxed = prepareSandboxedCommand({
+    const rawSandboxed = prepareSandboxedCommand({
       command: shellBin,
       args: shellArgs,
       cwd: runCwd,
@@ -347,6 +380,15 @@ export async function executeWorkspaceRunCommand(
       allowNetwork: true,
       extraAllowedEnvKeys,
     });
+    const sandboxed = {
+      ...rawSandboxed,
+      cleanup: () => {
+        rawSandboxed.cleanup?.();
+        if (winCmdCleanup) {
+          void winCmdCleanup();
+        }
+      },
+    };
     const unsandboxedFallback = sandboxed.mode === "win-job" || sandboxed.mode === "env-only";
     const baseSummary = t("rt.perm.runCmdSummary", {
       cwd: relative(projectRoot, runCwd) || ".",
@@ -368,7 +410,7 @@ export async function executeWorkspaceRunCommand(
         rememberKey:
           "execute::" +
           createHash("sha256")
-            .update(JSON.stringify([projectRoot, runCwd, shellBin, shellArgs, env]))
+            .update(JSON.stringify([projectRoot, runCwd, shellBin, command, env]))
             .digest("hex"),
         permKey: `execute::${command}`,
       });

@@ -179,6 +179,6 @@ def audit_native(book, source, baseline, sheets, calc, report):
             if not any(item["cache"] == slicer["cache"] for item in actual.get("slicers", ())):
                 report["issues"].append(dict(sheet=sheet["name"], code="slicer_binding", name=slicer["name"]))
         for item in sheet.get("controls", ()):
-            if not any(all(item[k] == current[k] for k in ("kind", "macro"))
+            if not any(all(item.get(k) == current.get(k) for k in ("kind", "macro"))
                        for current in actual.get("controls", ())):
-                report["issues"].append(dict(sheet=sheet["name"], code="control_binding", macro=item["macro"]))
+                report["issues"].append(dict(sheet=sheet["name"], code="control_binding", macro=item.get("macro")))

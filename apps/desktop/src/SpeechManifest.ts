@@ -435,7 +435,8 @@ export function normalizePunctuatedTranscript(
 }
 
 /**
- * Pure Node RIFF WAVE decoder -> 16kHz mono PCM16 Int16Array (supports 16-bit PCM & 32-bit IEEE float).
+ * Pure Node RIFF WAVE decoder -> 16kHz mono PCM16 Int16Array
+ * (supports 16/24/32-bit signed PCM, 32-bit IEEE float, and WAVE_FORMAT_EXTENSIBLE 0xFFFE).
  */
 export function decodeWavToPcm16Mono16k(
   wavBuf: Buffer
@@ -445,6 +446,7 @@ export function decodeWavToPcm16Mono16k(
   if (wavBuf.subarray(8, 12).toString("ascii") !== "WAVE") return null;
 
   let audioFormat = 0;
+  let extSubFormat = 0;
   let numChannels = 0;
   let sampleRate = 0;
   let bitsPerSample = 0;
@@ -462,6 +464,9 @@ export function decodeWavToPcm16Mono16k(
       numChannels = wavBuf.readUInt16LE(bodyStart + 2);
       sampleRate = wavBuf.readUInt32LE(bodyStart + 4);
       bitsPerSample = wavBuf.readUInt16LE(bodyStart + 14);
+      if (audioFormat === 0xfffe && size >= 40 && bodyStart + 26 <= wavBuf.byteLength) {
+        extSubFormat = wavBuf.readUInt16LE(bodyStart + 24);
+      }
     } else if (id === "data") {
       dataOffset = bodyStart;
       dataSize = Math.min(size, wavBuf.byteLength - bodyStart);
@@ -481,8 +486,12 @@ export function decodeWavToPcm16Mono16k(
     return null;
   }
 
+  const effectiveFormat = audioFormat === 0xfffe ? extSubFormat : audioFormat;
   const bytesPerSample = bitsPerSample / 8;
-  if (!((audioFormat === 1 && bitsPerSample === 16) || (audioFormat === 3 && bitsPerSample === 32))) {
+  const isPcmInt =
+    effectiveFormat === 1 && (bitsPerSample === 16 || bitsPerSample === 24 || bitsPerSample === 32);
+  const isIeeeFloat = effectiveFormat === 3 && bitsPerSample === 32;
+  if (!isPcmInt && !isIeeeFloat) {
     return null;
   }
   const frameBytes = numChannels * bytesPerSample;
@@ -495,7 +504,20 @@ export function decodeWavToPcm16Mono16k(
     const framePos = dataOffset + i * frameBytes;
     for (let ch = 0; ch < numChannels; ch += 1) {
       const pos = framePos + ch * bytesPerSample;
-      const sample = audioFormat === 1 ? wavBuf.readInt16LE(pos) / 32768 : wavBuf.readFloatLE(pos);
+      let sample: number;
+      if (effectiveFormat === 3) {
+        sample = wavBuf.readFloatLE(pos);
+      } else if (bitsPerSample === 16) {
+        sample = wavBuf.readInt16LE(pos) / 32768;
+      } else if (bitsPerSample === 24) {
+        const b0 = wavBuf[pos]!;
+        const b1 = wavBuf[pos + 1]!;
+        const b2 = wavBuf[pos + 2]!;
+        const signed24 = ((b2 << 24) | (b1 << 16) | (b0 << 8)) >> 8;
+        sample = signed24 / 8388608;
+      } else {
+        sample = wavBuf.readInt32LE(pos) / 2147483648;
+      }
       acc += sample;
     }
     monoFloat[i] = acc / numChannels;

@@ -120,6 +120,37 @@ export type OfficeConnectorToolRuntime = Pick<MainRuntime, "configStore" | "mail
   scope?: { domain: "work" | "personal"; busyCalendarIds: readonly string[] };
 };
 
+export async function resolveTurnOfficeConnectorScope(
+  rt: Partial<Pick<MainRuntime, "loomCore" | "cachedPreferences" | "configStore">>,
+  options?: { domain?: "work" | "personal"; sessionKey?: string; projectId?: string }
+): Promise<{ domain: "work" | "personal"; busyCalendarIds: string[] }> {
+  let inferredDomain = options?.domain;
+  if (!inferredDomain) {
+    const hay = `${options?.sessionKey ?? ""} ${options?.projectId ?? ""}`;
+    if (/:personal(?::|$)/.test(hay)) inferredDomain = "personal";
+    else if (/:work(?::|$)/.test(hay)) inferredDomain = "work";
+  }
+  const overview = await rt.loomCore?.overview?.().catch(() => null);
+  const personalProjIds = new Set(overview?.options?.selection?.personalProjectIds ?? []);
+  if (!inferredDomain && options?.projectId && personalProjIds.has(options.projectId)) {
+    inferredDomain = "personal";
+  }
+  const domain = inferredDomain ?? rt.cachedPreferences?.agent?.defaultTodoDomain ?? ("work" as const);
+  const busyFromOverview = (overview?.options?.sources ?? [])
+    .filter((s) => s.category === "calendar" && s.localOnly)
+    .map((s) => s.account);
+  const feeds = (await rt.configStore?.listCalendarFeeds?.().catch(() => [])) ?? [];
+  const busyFromFeeds = feeds
+    .filter(
+      (f) =>
+        (f as { privacyMode?: string; busyOnly?: boolean }).privacyMode === "busy_only" ||
+        (f as { busyOnly?: boolean }).busyOnly === true
+    )
+    .map((f) => f.id);
+  const busyCalendarIds = Array.from(new Set([...busyFromOverview, ...busyFromFeeds]));
+  return { domain, busyCalendarIds };
+}
+
 function clampInt(raw: unknown, fallback: number, min: number, max: number): number {
   const n = typeof raw === "number" ? raw : Number(raw);
   if (!Number.isFinite(n)) return fallback;

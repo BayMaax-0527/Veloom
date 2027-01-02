@@ -257,8 +257,15 @@ export async function executeSavePersonalSkillTool(
   if (win.isDestroyed()) return { outputText: "窗口已关闭，保存已取消。" };
   const requestId = `psr-${randomUUID()}`;
   return new Promise<ApiToolExecResult>((resolve) => {
+    const wc = win.webContents;
     const onAbort = () => finish({ outputText: "本次保存已取消，未写入任何文件。" });
     const onWindowClosed = () => finish({ outputText: "窗口已关闭，保存已取消。" });
+    const onRendererReloaded = () => finish({ outputText: "窗口已刷新或重载，保存审阅已取消。" });
+    const onDidStartNav = (_event: unknown, _url: string, isInPlace?: boolean, isMainFrame?: boolean) => {
+      if (isMainFrame !== false && !isInPlace) {
+        onRendererReloaded();
+      }
+    };
     const finish = (result: ApiToolExecResult, reviewed = false, staged = false) => {
       const pending = pendingReviews.get(requestId);
       if (!pending) return;
@@ -269,6 +276,10 @@ export async function executeSavePersonalSkillTool(
       pendingReviews.delete(requestId);
       signal?.removeEventListener("abort", onAbort);
       if (!win.isDestroyed()) win.off("closed", onWindowClosed);
+      if (wc && !wc.isDestroyed?.()) {
+        wc.off?.("did-start-navigation", onDidStartNav);
+        wc.off?.("render-process-gone", onRendererReloaded);
+      }
       if (loomi)
         rt.loomiSkillReviewOpen = [...pendingReviews.values()].some((item) => item.rt === rt && item.loomi);
       if (reviewed) onReviewed?.();
@@ -280,9 +291,11 @@ export async function executeSavePersonalSkillTool(
       });
       resolve(result);
     };
-    pendingReviews.set(requestId, { rt, sender: win.webContents, loomi, finish, draft, context, signal });
+    pendingReviews.set(requestId, { rt, sender: wc, loomi, finish, draft, context, signal });
     signal?.addEventListener("abort", onAbort, { once: true });
     win.once("closed", onWindowClosed);
+    wc?.on?.("did-start-navigation", onDidStartNav);
+    wc?.once?.("render-process-gone", onRendererReloaded);
     if (context?.rehearsalInputs) {
       const approved = editedReviews.get(reviewKey(context));
       if (approved?.version === reviewedVersion(draft)) {

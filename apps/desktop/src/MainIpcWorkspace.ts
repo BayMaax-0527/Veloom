@@ -16,8 +16,9 @@ import {
   resolveProjectPath,
   saveEditableText,
 } from "@veloom/shared/ProjectFiles.js";
+import { isBlockedSensitiveHostPath, isProtectedSensitiveFile } from "@veloom/shared/SecurityRules.js";
 import { writeStateJson } from "@veloom/shared/StateFiles.js";
-import { toProjectRelativePosixPath } from "@veloom/shared/WinFsHelpers.js";
+import { canonicalPathsEqualSync, toProjectRelativePosixPath } from "@veloom/shared/WinFsHelpers.js";
 import { isDetachedWorkbenchWindowId } from "@veloom/shared/WorkbenchWindowTypes.js";
 import { dialog, type IpcMainInvokeEvent, shell } from "electron";
 import { z } from "zod";
@@ -31,6 +32,7 @@ import {
 } from "./CliToolMediaStore.js";
 import { saveImageAssetToProject } from "./DocumentPromptCompiler.js";
 import { MAX_HEIC_SOURCE_BYTES, transcodeHeicFileToJpegBuffer } from "./HeicImageIntake.js";
+import { isSelectedFileForSender } from "./LoomiFiles.js";
 import { registerWorkspaceFileMutationIpc } from "./MainIpcWorkspaceFiles.js";
 import {
   assertInsideProject,
@@ -77,6 +79,7 @@ import { walkProjectFiles } from "./WorkspaceTools.js";
 
 export function registerWorkspaceIpc(rt: MainRuntime): void {
   const handleMain = createScopedIpcRegistrar(rt, "main-only");
+  const handleAll = createScopedIpcRegistrar(rt, "all-windows");
   const rawHandleWb = createScopedIpcRegistrar(rt, "main-or-workbench");
   const activeWbEvent = new AsyncLocalStorage<IpcMainInvokeEvent>();
   const handleWb = (<TArgs extends unknown[], TResult>(
@@ -177,25 +180,57 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     { argsSchema: twoPathsArgs }
   );
 
-  handleWb("veloom:files:readImageDataUrl", async (e, filePath: string, projectRoot?: string | null) => {
+  handleAll("veloom:files:readImageDataUrl", async (e, filePath: string, projectRoot?: string | null) => {
     const senderWindowId = resolveIpcSenderWindowId(rt, e);
+    const isPopup = rt.loomiPopup?.webContents === e.sender;
     const cliEnv = {
       dataDir: rt.dataDir,
       codexHome: rt.cachedPreferences?.runtimeEnv?.customVars?.CODEX_HOME,
     };
-    const isCliRoot = await isPathInsideCliScreenshotRoots(filePath, cliEnv);
-    if (isCliRoot) {
-      if (senderWindowId !== "main") {
-        const cliSessionId = await extractCliScreenshotSessionId(filePath, cliEnv);
-        assertDetachedWindowSessionScope(rt, e, cliSessionId);
+    if (!isPopup) {
+      const isCliRoot = await isPathInsideCliScreenshotRoots(filePath, cliEnv);
+      if (isCliRoot) {
+        if (senderWindowId !== "main") {
+          const cliSessionId = await extractCliScreenshotSessionId(filePath, cliEnv);
+          assertDetachedWindowSessionScope(rt, e, cliSessionId);
+        }
+        const cliMedia = await readCliScreenshotDataUrl(filePath, cliEnv);
+        if (cliMedia) return cliMedia;
       }
-      const cliMedia = await readCliScreenshotDataUrl(filePath, cliEnv);
-      if (cliMedia) return cliMedia;
     }
-    if (!projectRoot) {
-      throw new Error("目标图片不在允许访问的目录范围内");
+    let safeFile: string | null = null;
+    const isSenderAuthorizedExternal =
+      (await isSelectedFileForSender(e.sender, filePath)) ||
+      filterAttestedNativeDropPaths(e.sender, [filePath]).length > 0;
+    if (isSenderAuthorizedExternal) {
+      const candidate = await realpath(filePath).catch(() => resolve(filePath));
+      const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
+      const allowedDataSubdirs = rt.db.listProjects().map((p) => p.path);
+      if (
+        isBlockedSensitiveHostPath({
+          realTargetPath: candidate,
+          dataDir: rt.dataDir,
+          allowedDataSubdirs,
+        }).blocked ||
+        isProtectedSensitiveFile(candidate, policy?.protectedFilePatterns).protected
+      ) {
+        throw new Error("目标图片命中敏感路径保护，已拒绝读取");
+      }
+      safeFile = candidate;
+    } else {
+      if (!projectRoot) {
+        throw new Error("目标图片不在允许访问的目录范围内");
+      }
+      if (isPopup) {
+        const activeProj = rt.activeProjectId ? rt.db.getProject(rt.activeProjectId) : null;
+        if (!activeProj || !canonicalPathsEqualSync(activeProj.path, projectRoot)) {
+          throw new Error("快捷小窗无权跨项目读取图片");
+        }
+        safeFile = await assertInsideProject(rt, filePath, activeProj.path);
+      } else {
+        safeFile = await activeWbEvent.run(e, () => assertInside(filePath, projectRoot));
+      }
     }
-    const safeFile = await assertInside(filePath, projectRoot);
     const info = await stat(safeFile);
     const ext = extname(safeFile).toLowerCase();
     if (isHeicImageExt(ext)) {
@@ -305,7 +340,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     { argsSchema: z.tuple([z.string().min(1), z.string().min(1), z.string(), z.string()]) }
   );
 
-  registerWorkspaceFileMutationIpc(rt, handleWb, { checkedRegisteredRoot, assertInside });
+  registerWorkspaceFileMutationIpc(rt, handleWb, { checkedRegisteredRoot, assertInside, handleAll });
 
   handleWb(
     "veloom:files:serveHtmlPreview",
@@ -314,6 +349,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
       const { serveLocalHtmlPreview } = await import("./LocalHtmlPreviewServer.js");
       const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
       return serveLocalHtmlPreview(safeFile, projectRoot, {
+        dataDir: rt.dataDir,
         protectedFilePatterns: policy?.protectedFilePatterns,
       });
     },
@@ -509,22 +545,25 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
   handleDropAttest("veloom:files:attestNativeDrop", (e, rawPaths: string[]) => {
     recordAttestedNativeDrop(e.sender, rawPaths);
   });
-  handleMain("veloom:files:inspectNativeDrop", async (e, rawPaths: string[], projectRoot?: string | null) => {
-    if (!Array.isArray(rawPaths) || rawPaths.length === 0) return { attachments: [], warnings: [] };
-    const attested = filterAttestedNativeDropPaths(e.sender, rawPaths);
-    if (attested.length === 0) {
-      return { attachments: [], warnings: ["已拒绝未通过原生拖放或粘贴授权的本机路径"] };
+  handleDropAttest(
+    "veloom:files:inspectNativeDrop",
+    async (e, rawPaths: string[], projectRoot?: string | null) => {
+      if (!Array.isArray(rawPaths) || rawPaths.length === 0) return { attachments: [], warnings: [] };
+      const attested = filterAttestedNativeDropPaths(e.sender, rawPaths);
+      if (attested.length === 0) {
+        return { attachments: [], warnings: ["已拒绝未通过原生拖放或粘贴授权的本机路径"] };
+      }
+      const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
+      return inspectHostPathsForChat({
+        rawPaths: attested,
+        projectRoot: projectRoot ? registeredRoot(rt, projectRoot) : null,
+        authorizedLocalPaths: rt.authorizedChatLocalPaths,
+        dataDir: rt.dataDir,
+        allowedDataSubdirs: rt.db.listProjects().map((p) => p.path),
+        protectedFilePatterns: policy?.protectedFilePatterns,
+      });
     }
-    const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
-    return inspectHostPathsForChat({
-      rawPaths: attested,
-      projectRoot: projectRoot ? registeredRoot(rt, projectRoot) : null,
-      authorizedLocalPaths: rt.authorizedChatLocalPaths,
-      dataDir: rt.dataDir,
-      allowedDataSubdirs: rt.db.listProjects().map((p) => p.path),
-      protectedFilePatterns: policy?.protectedFilePatterns,
-    });
-  });
+  );
 
   handleWb(
     "veloom:files:searchContent",

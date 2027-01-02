@@ -16,6 +16,7 @@ import {
   validateCustomBackupDir,
 } from "./BackupDir.js";
 import { pausedRestore, runtimeArchive, saveUserArchive } from "./BackupRuntime.js";
+import { clearAllComputerUseRuntimeGrants } from "./ComputerUseApprovalBridge.js";
 import { invalidateCoreAcpProviderCache } from "./CoreAcpCache.js";
 import { closeCoreAcpPool } from "./CoreAcpModel.js";
 import { dismissStartupRecoveryNotice, readStartupRecoveryNotice } from "./DatabaseSchema.js";
@@ -79,6 +80,7 @@ export async function quiesceRuntimeForBackupRestore(rt: MainRuntime): Promise<v
   rt.workbenchHub?.closeAllDetachedWindows?.();
   rt.terminalManager?.disposeAll?.();
   stopActiveFileWatcher(rt, { force: true });
+  rt.goalDriver?.retireAllForOverwrite?.();
   rt.goalDriver?.disposeAll();
   for (const inbox of rt.turnInboxes?.values() ?? []) {
     inbox.clear();
@@ -106,12 +108,14 @@ export async function quiesceRuntimeForBackupRestore(rt: MainRuntime): Promise<v
   rt.activatedBuiltinToolSuites?.clear();
   rt.apiSessionApprovedPermissions?.clear();
   rt.autoTitleEligibleSessions?.clear();
+  clearAllComputerUseRuntimeGrants(rt);
   clearAllPrivacyTaintedSessions(rt);
   rt.webSearchGrants?.invalidateAll();
   rt.deferredSessionReloads?.clear();
 
   await Promise.allSettled([
     Promise.resolve(rt.scheduler?.stop()),
+    Promise.resolve(rt.speechService?.cancelActiveSessions?.("external")),
     Promise.resolve(rt.subagents?.disposeAll()),
     Promise.resolve(rt.sidechatService?.disposeAll()),
     Promise.resolve(rt.jobRegistry?.disposeAll()),
@@ -218,6 +222,7 @@ export async function syncRuntimeAfterBackupRestore(rt: MainRuntime): Promise<st
   rt.activatedBuiltinToolSuites?.clear();
   rt.apiSessionApprovedPermissions?.clear();
   rt.autoTitleEligibleSessions?.clear();
+  clearAllComputerUseRuntimeGrants(rt);
   clearAllPrivacyTaintedSessions(rt);
   rt.webSearchGrants?.invalidateAll();
   rt.deferredSessionReloads?.clear();

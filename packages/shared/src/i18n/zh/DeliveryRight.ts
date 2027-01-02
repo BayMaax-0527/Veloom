@@ -528,6 +528,9 @@ export const ZH_DELIVERY_RIGHT = {
   "dr.sendAi.failed": "未能带入对话，请重试",
   "dr.body.browserError": "内嵌浏览器标签异常",
   "dr.body.terminalError": "内置终端面板异常",
+  "dr.body.planError": "计划预览标签异常",
+  "dr.body.sidechatError": "小窗问答标签异常",
+  "dr.body.subagentError": "子代理协作标签异常",
   "dr.body.docError": "文档视图「{name}」渲染异常",
 
   // Detachable Workbench Multi-Window

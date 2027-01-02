@@ -154,6 +154,14 @@ export function exportDatabase(
           : db.prepare("SELECT * FROM sessions WHERE loom_reference_enabled = 1").all();
       tables.sessions = sessionRows.map((row) => {
         const saved = serializeRow(row as Record<string, unknown>);
+        if (typeof saved.running_state === "string") {
+          try {
+            const rs = JSON.parse(saved.running_state) as { pid?: unknown; turnId?: unknown };
+            if (!rs || typeof rs.turnId !== "string" || rs.pid === process.pid) saved.running_state = null;
+          } catch {
+            saved.running_state = null;
+          }
+        }
         if (!unredacted) {
           redactField(saved, "title");
           redactJsonField(saved, "active_goal_json");
@@ -631,10 +639,53 @@ function* applyTables(
       }
       if (table === "sessions" && dataRoot) {
         const local = db
-          .prepare("SELECT history_scope_json, loom_reference_enabled, archived FROM sessions WHERE id=?")
-          .get(decode(effectiveRow.id));
+          .prepare(
+            "SELECT title, active_goal_json, updated_at, history_scope_json, loom_reference_enabled, archived FROM sessions WHERE id=?"
+          )
+          .get(decode(effectiveRow.id)) as
+          | {
+              title?: string;
+              active_goal_json?: string | null;
+              updated_at?: string;
+              history_scope_json?: string | null;
+              loom_reference_enabled?: number;
+              archived?: number;
+            }
+          | undefined;
         restoredScope = restoredHistoryScope(local?.history_scope_json, effectiveRow);
-        effectiveRow = { ...effectiveRow, acp_session_id: null };
+        const sanitizedRunningState = (() => {
+          if (local || typeof effectiveRow.running_state !== "string" || !effectiveRow.running_state.trim()) {
+            return null;
+          }
+          try {
+            const parsed = JSON.parse(effectiveRow.running_state) as { pid?: unknown; turnId?: unknown };
+            if (!parsed || typeof parsed !== "object" || typeof parsed.turnId !== "string") return null;
+            if (typeof parsed.pid === "number" && parsed.pid === process.pid) return null;
+            return effectiveRow.running_state;
+          } catch {
+            return null;
+          }
+        })();
+        effectiveRow = {
+          ...effectiveRow,
+          acp_session_id: null,
+          ...(Object.hasOwn(effectiveRow, "running_state") ? { running_state: sanitizedRunningState } : {}),
+        };
+        if (local) {
+          const localIsNewer =
+            typeof local.updated_at === "string" &&
+            typeof effectiveRow.updated_at === "string" &&
+            local.updated_at > effectiveRow.updated_at;
+          if (!options?.trustedEncrypted || localIsNewer) {
+            if (typeof local.title === "string") effectiveRow.title = local.title;
+            if (Object.hasOwn(effectiveRow, "active_goal_json") && local.active_goal_json !== undefined) {
+              effectiveRow.active_goal_json = local.active_goal_json;
+            }
+            if (localIsNewer && Object.hasOwn(effectiveRow, "updated_at")) {
+              effectiveRow.updated_at = local.updated_at!;
+            }
+          }
+        }
         // Only a local action can reopen a closed or archived conversation to Loom.
         if (local?.loom_reference_enabled === 0) effectiveRow.loom_reference_enabled = 0;
         if (local?.archived === 1) effectiveRow.archived = 1;

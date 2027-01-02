@@ -137,25 +137,72 @@ export async function handleAcpPermissionRequest(
   }
   if (!current()) return { outcome: { outcome: "cancelled" } };
   const mcpApproval = mcpTracker.resolveMcpApproval(params);
+  const taskAccess = entry.activeTaskAccess;
+  const isHardReadOnly = Boolean(taskAccess?.readOnly);
   const isPlanMode =
-    !isLoomiSessionId(eventSessionId) && Boolean(rt.sessionWorkflows?.getPlanMode(eventSessionId));
+    isHardReadOnly ||
+    (!isLoomiSessionId(eventSessionId) && Boolean(rt.sessionWorkflows?.getPlanMode(eventSessionId)));
+  const reqToolKind = params.toolCall.kind ?? "other";
+  const isCuaMcp =
+    mcpApproval?.server === "veloom-computer-use" ||
+    /computer[-_]?use|dsh[_-]?cua/i.test(mcpApproval?.server ?? "") ||
+    /computer[-_]?use|dsh[_-]?cua/i.test(params.toolCall.title ?? "");
+  const isExternalMcpReq = Boolean(mcpApproval && mcpApproval.server !== "veloom-workspace");
+  const wsTool = mcpApproval?.server === "veloom-workspace" ? (mcpApproval.tool ?? "") : "";
+  if (taskAccess?.noDesktop && (isCuaMcp || (!mcpApproval && reqToolKind === "execute"))) {
+    return { outcome: { outcome: "cancelled" } };
+  }
+  if (
+    taskAccess?.noCommands &&
+    ((!mcpApproval && reqToolKind === "execute") ||
+      wsTool === "veloom_run_python" ||
+      wsTool === "veloom_job_kill" ||
+      wsTool.startsWith("veloom_browser_"))
+  ) {
+    return { outcome: { outcome: "cancelled" } };
+  }
+  if (
+    taskAccess?.noExtensions &&
+    (isExternalMcpReq ||
+      wsTool === "veloom_read_skill" ||
+      wsTool === "veloom_save_personal_skill" ||
+      wsTool.startsWith("veloom_mail_") ||
+      wsTool.startsWith("veloom_calendar_"))
+  ) {
+    return { outcome: { outcome: "cancelled" } };
+  }
+  if (
+    taskAccess?.noNetwork &&
+    (isExternalMcpReq ||
+      wsTool.startsWith("veloom_browser_") ||
+      wsTool.startsWith("veloom_mail_") ||
+      wsTool.startsWith("veloom_calendar_"))
+  ) {
+    return { outcome: { outcome: "cancelled" } };
+  }
   if (isPlanMode) {
-    const toolKind = params.toolCall.kind ?? "other";
-    const isCuaMcp =
-      mcpApproval?.server === "veloom-computer-use" ||
-      /computer[-_]?use|dsh[_-]?cua/i.test(mcpApproval?.server ?? "") ||
-      /computer[-_]?use|dsh[_-]?cua/i.test(params.toolCall.title ?? "");
+    const hardReadOnlyBlockedTools = new Set([
+      "veloom_exit_plan_mode",
+      "veloom_todo_write",
+      "veloom_loomi_settings",
+      "veloom_browser_snapshot",
+      "veloom_browser_extract",
+      "veloom_browser_screenshot",
+    ]);
+    const allowedPlanTools = isHardReadOnly
+      ? new Set([...PLAN_MODE_SAFE_WORKSPACE_MCP_TOOLS].filter((tool) => !hardReadOnlyBlockedTools.has(tool)))
+      : PLAN_MODE_SAFE_WORKSPACE_MCP_TOOLS;
     const isPlanReadSafeWorkspaceMcp =
       !isCuaMcp &&
       ((mcpApproval?.server === "veloom-workspace" &&
-        Boolean(mcpApproval.tool && PLAN_MODE_SAFE_WORKSPACE_MCP_TOOLS.has(mcpApproval.tool))) ||
-        matchScopedMcpPermissionRequest(params, "veloom-workspace", PLAN_MODE_SAFE_WORKSPACE_MCP_TOOLS));
+        Boolean(mcpApproval.tool && allowedPlanTools.has(mcpApproval.tool))) ||
+        matchScopedMcpPermissionRequest(params, "veloom-workspace", allowedPlanTools));
     const isPlanReadSafe =
       isPlanReadSafeWorkspaceMcp ||
       (!isCuaMcp &&
         !mcpApproval &&
         params._meta?.is_mcp_tool_approval !== true &&
-        (toolKind === "read" || toolKind === "search"));
+        (reqToolKind === "read" || reqToolKind === "search"));
     if (!isPlanReadSafe) {
       return { outcome: { outcome: "cancelled" } };
     }

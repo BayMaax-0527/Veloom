@@ -10,14 +10,11 @@ import {
   publicWebHostname,
   type PublicWebRoute,
 } from "./PublicWebDns.js";
+import { assertAllowedPublicWebPort, readBoundedNodeHttpResponse } from "./PublicWebHttpStream.js";
 
 const SEARCH_TIMEOUT_MS = 15_000;
 const SEARCH_MAX_BYTES = 1024 * 1024;
 const SEARCH_MAX_REDIRECTS = 3;
-const BLOCKED_CUSTOM_PORTS = new Set([
-  21, 22, 23, 25, 53, 69, 110, 111, 135, 137, 138, 139, 143, 389, 445, 465, 587, 636, 993, 995, 1433, 1521,
-  2049, 2375, 2376, 2379, 3306, 3389, 5432, 5900, 6379, 9200, 11211, 27017,
-]);
 const SENSITIVE_AUTH_HEADERS = new Set([
   "authorization",
   "x-subscription-token",
@@ -31,6 +28,7 @@ export interface SearchTargetValidationOptions {
   isCustomEndpoint?: boolean;
   proxyActive?: boolean;
   lookupImpl?: LookupAddressesFn;
+  dnsOverride?: Parameters<typeof pinPublicWebRoute>[3];
 }
 
 export interface SearchHttpRequestOptions extends SearchTargetValidationOptions {
@@ -70,15 +68,7 @@ export async function validateSearchEndpointTarget(
   if (parsed.username || parsed.password) {
     throw new Error("拒绝包含内嵌凭据（username/password）的搜索 URL");
   }
-  if (parsed.port) {
-    const portNum = Number(parsed.port);
-    if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
-      throw new Error(`无效端口号：${parsed.port}`);
-    }
-    if (BLOCKED_CUSTOM_PORTS.has(portNum) || (portNum < 1024 && portNum !== 80 && portNum !== 443)) {
-      throw new Error(`出于安全限制，拒绝访问受限端口：${portNum}`);
-    }
-  }
+  assertAllowedPublicWebPort(parsed.port);
   const host = parsed.hostname.trim().toLowerCase().replace(/\.$/, "");
   const strippedHost = host.replace(/^\[|\]$/g, "");
   if (!strippedHost) {
@@ -129,8 +119,10 @@ export async function validateSearchEndpointTarget(
     throw new Error(`搜索域名未解析出有效地址：${host}`);
   }
   const verification =
-    !options.proxyActive && !options.isCustomEndpoint && !options.lookupImpl ? pinnedReaderSignal : undefined;
-  return { url: parsed, ...(await pinPublicWebRoute(parsed, resolved, verification)) };
+    !options.isCustomEndpoint && (!options.lookupImpl || Boolean(options.dnsOverride))
+      ? pinnedReaderSignal
+      : undefined;
+  return { url: parsed, ...(await pinPublicWebRoute(parsed, resolved, verification, options.dnsOverride)) };
 }
 
 async function pinnedDirectRequest(params: {
@@ -146,7 +138,10 @@ async function pinnedDirectRequest(params: {
     const isHttps = params.targetUrl.protocol === "https:";
     const reqFn = isHttps ? httpsRequest : httpRequest;
     const payloadBuf = params.body !== undefined ? Buffer.from(params.body, "utf8") : undefined;
-    const wireHeaders: Record<string, string> = { ...params.headers };
+    const wireHeaders: Record<string, string> = {
+      "Accept-Encoding": "gzip, deflate, br",
+      ...params.headers,
+    };
     if (payloadBuf && !Object.keys(wireHeaders).some((k) => k.toLowerCase() === "content-length")) {
       wireHeaders["Content-Length"] = String(payloadBuf.byteLength);
     }
@@ -159,46 +154,7 @@ async function pinnedDirectRequest(params: {
         signal: params.signal,
       },
       (res) => {
-        const status = res.statusCode ?? 0;
-        const respHeaders = new Headers();
-        for (const [k, v] of Object.entries(res.headers)) {
-          if (Array.isArray(v)) respHeaders.set(k, v.join(", "));
-          else if (typeof v === "string") respHeaders.set(k, v);
-        }
-        if (status >= 300 && status < 400) {
-          res.resume();
-          resolve({ status, headers: respHeaders, bodyText: "" });
-          return;
-        }
-        const cap = status >= 400 ? Math.min(params.maxBytes, 16_384) : params.maxBytes;
-        const chunks: Buffer[] = [];
-        let total = 0;
-        let settled = false;
-        res.on("data", (chunk: Buffer | Uint8Array) => {
-          if (settled) return;
-          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-          if (total + buf.byteLength > cap) {
-            const slice = buf.subarray(0, Math.max(0, cap - total));
-            if (slice.byteLength > 0) chunks.push(slice);
-            total = cap;
-            settled = true;
-            res.destroy();
-            resolve({ status, headers: respHeaders, bodyText: Buffer.concat(chunks).toString("utf8") });
-            return;
-          }
-          chunks.push(buf);
-          total += buf.byteLength;
-        });
-        res.on("end", () => {
-          if (settled) return;
-          settled = true;
-          resolve({ status, headers: respHeaders, bodyText: Buffer.concat(chunks).toString("utf8") });
-        });
-        res.on("error", (err) => {
-          if (settled || total >= cap) return;
-          settled = true;
-          reject(err);
-        });
+        readBoundedNodeHttpResponse(res, params.maxBytes).then(resolve, reject);
       }
     );
     req.on("error", reject);
@@ -266,8 +222,7 @@ export async function safeSearchHttpRequest(
   const secretBearing = Boolean(options.hasSecretHeader || hasAnySecretHeader(headers));
 
   try {
-    const pinnedReaderSignal = usePinnedDirect ? signal : undefined;
-    let target = await validateSearchEndpointTarget(options.url, options, pinnedReaderSignal);
+    let target = await validateSearchEndpointTarget(options.url, options, signal);
     for (let hop = 0; hop <= SEARCH_MAX_REDIRECTS; hop += 1) {
       signal.throwIfAborted();
       let status = 0;
@@ -321,7 +276,7 @@ export async function safeSearchHttpRequest(
             ...options,
             isCustomEndpoint: options.isCustomEndpoint || target.url.origin !== nextUrl.origin,
           },
-          pinnedReaderSignal
+          signal
         );
         if (nextTarget.url.origin !== target.url.origin) {
           if (secretBearing) {

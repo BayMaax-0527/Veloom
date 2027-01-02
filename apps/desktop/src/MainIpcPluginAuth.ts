@@ -2,11 +2,13 @@ import { testSingleCliProvider } from "@veloom/acp-gateway";
 import { tencentLocationEndpoint } from "@veloom/shared/PluginMarketplaceTypes.js";
 import type { PluginAuthProbeResult } from "@veloom/shared/Types.js";
 import { mergeProcessEnv, resolveSafeSpawnCommand } from "@veloom/shared/WinFsHelpers.js";
+import { safeConnectorCustomEnv } from "./CoreConnectorProcess.js";
 import {
   getCliPluginSearchDirs,
   LIBREOFFICE_PLUGIN_ID,
   syncLibreOfficePluginPreference,
 } from "./LibreOfficeRuntime.js";
+import { getLoginShellPathDirs } from "./LoginShellEnv.js";
 import {
   electronFetch,
   engineSpawnEnv,
@@ -14,10 +16,10 @@ import {
   type MainRuntime,
   probeLocalCliCommand,
 } from "./MainRuntime.js";
-import { withTerminalLoginCommand } from "./ManagedConnectorCli.js";
+import { managedConnectorSearchDirs, withTerminalLoginCommand } from "./ManagedConnectorCli.js";
 import { cliPluginArgument, probeHostCliAuthStatus } from "./MarketplaceActions.js";
 import { probeHttpMcpAuthState } from "./PluginAuthWindow.js";
-import { probeDeclarativeCliAuth } from "./PluginCliAuth.js";
+import { buildSenseCliEnv, type GenericCliExec, probeDeclarativeCliAuth } from "./PluginCliAuth.js";
 import { marketplaceMcpIdentity, runExternalPluginCliAction } from "./PluginMarketplace.js";
 import { probeInstalledMcp, probeLocalMcp } from "./PluginMcpProbe.js";
 import { formatRuntimePrerequisiteGuidance } from "./PluginRuntimePrerequisites.js";
@@ -155,11 +157,14 @@ export async function probePluginAuthStateForRuntime(
   }
   if (plugin.id === LIBREOFFICE_PLUGIN_ID) syncLibreOfficePluginPreference(plugin);
   const cmd = plugin.settings?.cliCommand?.trim() || plugin.cli.command;
-  const probed = await probeLocalCliCommand(
-    cmd,
-    plugin.cli.versionArgs,
-    getCliPluginSearchDirs(cmd, rt.cliAgentInstaller.getSearchDirs())
+  const searchDirs = Array.from(
+    new Set([
+      ...getCliPluginSearchDirs(cmd, rt.cliAgentInstaller.getSearchDirs()),
+      ...managedConnectorSearchDirs(rt.dataDir),
+      ...getLoginShellPathDirs(),
+    ])
   );
+  const probed = await probeLocalCliCommand(cmd, plugin.cli.versionArgs, searchDirs);
   const loginCommand = withTerminalLoginCommand(plugin, rt.dataDir).cli?.loginCommand;
   const loginTip = loginCommand ? ` · 如需登录授权请在终端运行：${loginCommand}` : "";
   const installTip = plugin.cli.installCommand ? `，请在终端执行：${plugin.cli.installCommand}` : "";
@@ -172,12 +177,49 @@ export async function probePluginAuthStateForRuntime(
     };
   }
   if (plugin.cli.authProbe) {
-    const auth = await probeDeclarativeCliAuth({
+    const customEnv = safeConnectorCustomEnv(
+      rt.cachedPreferences?.runtimeEnv?.customVars,
+      probed.cliPath ?? cmd,
+      plugin.cli.allowedEnvPrefixes
+    );
+    const makeExec = (extraEnv?: Record<string, string>): GenericCliExec => {
+      const spawnEnv = mergeProcessEnv(buildSenseCliEnv(searchDirs), { ...customEnv, ...(extraEnv ?? {}) });
+      return async (execCmd, args, signal) => {
+        const launch = resolveSafeSpawnCommand(execCmd, args, spawnEnv);
+        const { stdout, stderr } = await execFileAsync(launch.command, launch.args, {
+          env: spawnEnv,
+          signal,
+          timeout: 45_000,
+          maxBuffer: 6 * 1024 * 1024,
+          shell: false,
+          windowsHide: true,
+        });
+        return { stdout: String(stdout ?? ""), stderr: String(stderr ?? "") };
+      };
+    };
+    let auth = await probeDeclarativeCliAuth({
       command: probed.cliPath ?? cmd,
       spec: plugin.cli.authProbe,
       settings: plugin.settings,
       requestedProfile: input.cliProfile,
+      execCli: makeExec(),
     });
+    if (
+      !auth.authenticated &&
+      plugin.cli.keychainFallbackEnv &&
+      Object.keys(plugin.cli.keychainFallbackEnv).length > 0
+    ) {
+      const fallbackAuth = await probeDeclarativeCliAuth({
+        command: probed.cliPath ?? cmd,
+        spec: plugin.cli.authProbe,
+        settings: plugin.settings,
+        requestedProfile: input.cliProfile,
+        execCli: makeExec(plugin.cli.keychainFallbackEnv),
+      });
+      if (fallbackAuth.authenticated || fallbackAuth.profiles.length > auth.profiles.length) {
+        auth = fallbackAuth;
+      }
+    }
     if (!auth.authenticated) {
       const hasBrowserCliFlow = Boolean(plugin.cli.loginArgs?.length);
       const customError = auth.error && auth.error !== "尚未登录或授权已过期" ? auth.error : "";

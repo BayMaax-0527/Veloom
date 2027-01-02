@@ -139,6 +139,58 @@ export function verifyRuntimeModuleResolution(cwd: string): void {
   });
 }
 
+/**
+ * Verifies post-ASAR-split ESM & CJS module resolution across both `app.asar` and `app.asar.unpacked`
+ * using the real Electron runtime (`ELECTRON_RUN_AS_NODE=1`), catching broken external imports,
+ * missing `package.json` `"type": "module"`, or broken worker thread resolution.
+ */
+export function verifyPackagedAsarRuntime(asarPath: string, electronBinaryPath: string): void {
+  const unpackedDir = `${asarPath}.unpacked`;
+  const checkCode = [
+    'import { existsSync } from "node:fs";',
+    'import { join } from "node:path";',
+    'import { pathToFileURL } from "node:url";',
+    'import { Worker } from "node:worker_threads";',
+    `const asarPath = ${JSON.stringify(asarPath)};`,
+    `const unpackedDir = ${JSON.stringify(unpackedDir)};`,
+    `const mods = ${JSON.stringify(RUNTIME_VERIFICATION_MODULES)};`,
+    'for (const rel of ["dist/workspace-mcp/server.js", "dist/workspace-mcp/relay.js", "dist/desktop/CodexEphemeral.mjs", "node_modules/@agentclientprotocol/codex-acp/dist/index.js"]) {',
+    "  const full = join(asarPath, rel);",
+    '  if (!existsSync(full)) throw new Error("Missing packed ASAR entry: " + full);',
+    "}",
+    'if (!existsSync(join(unpackedDir, "package.json"))) throw new Error("Missing app.asar.unpacked/package.json");',
+    'const asarMainUrl = pathToFileURL(join(asarPath, "dist/desktop/main.js")).href;',
+    "for (const name of mods) {",
+    "  const resolvedUrl = import.meta.resolve(name, asarMainUrl);",
+    "  await import(resolvedUrl);",
+    "}",
+    'await import(pathToFileURL(join(unpackedDir, "dist/desktop/cua-observer.mjs")).href);',
+    'for (const workerRel of ["dist/desktop/CoreOfficeWorker.js", "dist/desktop/SheetWorker.js", "dist/desktop/BackupWorker.js"]) {',
+    "  await new Promise((resolveWorker, rejectWorker) => {",
+    "    const w = new Worker(pathToFileURL(join(asarPath, workerRel)), {",
+    "      execArgv: [],",
+    '      workerData: { type: ".docx", bytes: new Uint8Array([1, 2, 3]), entry: "SheetWorker", job: { type: "__ping__" } },',
+    "    });",
+    "    let loaderErr = null;",
+    '    w.once("error", (err) => {',
+    "      if (/ERR_MODULE_NOT_FOUND|Cannot find package|Cannot use import statement/.test(String(err))) loaderErr = err;",
+    "    });",
+    '    w.once("message", () => resolveWorker(null));',
+    '    w.once("exit", () => (loaderErr ? rejectWorker(loaderErr) : resolveWorker(null)));',
+    "  });",
+    "}",
+  ].join("\n");
+  execFileSync(electronBinaryPath, ["--input-type=module", "-e", checkCode], {
+    stdio: "pipe",
+    timeout: 30_000,
+    env: {
+      ...process.env,
+      ELECTRON_RUN_AS_NODE: "1",
+      DISABLE_SYSTEM_FONTS_LOAD: "1",
+    },
+  });
+}
+
 export function readValidatedElectronRuntimeVersion(root: string): string {
   const runtime = readFileSync(requireFile(root, "node_modules/electron/dist/version"), "utf8").trim();
   const lockPkg = JSON.parse(readFileSync(requireFile(root, "package-lock.json"), "utf8")).packages?.[

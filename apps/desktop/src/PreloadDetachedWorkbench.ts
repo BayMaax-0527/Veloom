@@ -89,12 +89,16 @@ export function buildDetachedWorkbenchApi(api: VeloomApi) {
           transcribeWorkspaceMedia: api.speech.transcribeWorkspaceMedia,
           cancelFileTranscribe: api.speech.cancelFileTranscribe,
           ingestDocToLoomi: api.speech.ingestDocToLoomi,
+          onInstallProgress: api.speech.onInstallProgress,
           onSessionEvent: api.speech.onSessionEvent,
           onFileTranscribeProgress: api.speech.onFileTranscribeProgress,
         }
       : undefined,
     browserBridge: api.browserBridge,
     agent: {
+      getWorkflowState: api.agent.getWorkflowState,
+      resolvePlanReview: api.agent.resolvePlanReview,
+      onWorkflowUpdated: api.agent.onWorkflowUpdated,
       createSidechat: api.agent.createSidechat,
       sendSidechatMessage: api.agent.sendSidechatMessage,
       stopSidechat: api.agent.stopSidechat,
@@ -106,6 +110,19 @@ export function buildDetachedWorkbenchApi(api: VeloomApi) {
       sendSubagentMessage: api.agent.sendSubagentMessage,
       onSubagentsUpdated: api.agent.onSubagentsUpdated,
     },
+    quickInbox: api.quickInbox
+      ? {
+          submit: api.quickInbox.submit,
+        }
+      : undefined,
+    loom2: api.loom2
+      ? {
+          core: {
+            overview: api.loom2.core?.overview,
+          },
+          createManualTodo: api.loom2.createManualTodo,
+        }
+      : undefined,
     chat: {
       onEvent: api.chat.onEvent,
     },

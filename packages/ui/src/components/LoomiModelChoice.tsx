@@ -35,6 +35,10 @@ interface ProviderGroup {
 
 const storageKey = "veloom.loomi.chatModel";
 
+export function readSavedLoomiModelChoice(): Choice | undefined {
+  return savedChoice();
+}
+
 function savedChoice(): Choice | undefined {
   try {
     const value = JSON.parse(localStorage.getItem(storageKey) || "null");

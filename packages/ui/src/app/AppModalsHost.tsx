@@ -253,7 +253,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
         group: quickGroup,
         onRun: async () => {
           if (await nav.setNavTab("loom")) {
-            dispatchTriggerLoomiBrief({ domain: defaultTodoDomain });
+            dispatchTriggerLoomiBrief({});
           }
         },
       },

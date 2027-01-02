@@ -71,8 +71,11 @@ export interface UseMarkdownEditorDictationOptions {
   audioBarRef: React.RefObject<MarkdownDocAudioBarHandle | null>;
   audioPlayerState: MarkdownDocAudioPlayerState;
   setLocalDraft: (next: string) => void;
+  onFlushAutoSave?: () => void;
   flashToast: (msg: string, duration?: number) => void;
 }
+
+const RICH_TYPING_IDLE_GRACE_MS = 1200;
 
 export function useMarkdownEditorDictation({
   isMarkdown,
@@ -94,6 +97,7 @@ export function useMarkdownEditorDictation({
   audioBarRef,
   audioPlayerState,
   setLocalDraft,
+  onFlushAutoSave,
   flashToast,
 }: UseMarkdownEditorDictationOptions) {
   const { t } = useT();
@@ -105,6 +109,9 @@ export function useMarkdownEditorDictation({
   // Tracks the in-progress live "typed" line in the document so partial speech updates in place.
   const liveLineRef = useRef<string | null>(null);
   const imeComposingRef = useRef(false);
+  const lastRichKeydownAtRef = useRef(0);
+  const richFlushTimerRef = useRef<number | null>(null);
+  const deferredPartialRef = useRef<{ text: string; offsetSec: number } | null>(null);
   const deferredQueueRef = useRef<Array<{ kind: "partial" | "segment"; text: string; offsetSec: number }>>(
     []
   );
@@ -112,6 +119,14 @@ export function useMarkdownEditorDictation({
   isRichModeRef.current = isRichMode;
   const modeRef = useRef(mode);
   modeRef.current = mode;
+
+  const isRichSurfaceFocused = useCallback((): boolean => {
+    if (!isRichModeRef.current || typeof document === "undefined") return false;
+    const active = document.activeElement;
+    if (!active) return false;
+    const richRoot = bodyHostRef.current?.querySelector(".vl-mdx-page");
+    return Boolean(richRoot?.contains(active));
+  }, [bodyHostRef]);
 
   const applyDictationDraft = useCallback(
     (next: string) => {
@@ -153,13 +168,35 @@ export function useMarkdownEditorDictation({
     [applyDictationDraft, currentDraftRef, t]
   );
 
-  const flushDeferredDictation = useCallback(() => {
-    if (deferredQueueRef.current.length === 0) return;
-    const items = deferredQueueRef.current.splice(0);
-    for (const item of items) {
-      applyDictationEntry(item.kind, item.text, item.offsetSec);
-    }
-  }, [applyDictationEntry]);
+  const flushDeferredDictation = useCallback(
+    (includeDeferredPartial = false) => {
+      if (richFlushTimerRef.current !== null) {
+        window.clearTimeout(richFlushTimerRef.current);
+        richFlushTimerRef.current = null;
+      }
+      if (deferredQueueRef.current.length > 0) {
+        const items = deferredQueueRef.current.splice(0);
+        for (const item of items) {
+          applyDictationEntry(item.kind, item.text, item.offsetSec);
+        }
+      }
+      if (includeDeferredPartial && deferredPartialRef.current) {
+        const pending = deferredPartialRef.current;
+        deferredPartialRef.current = null;
+        applyDictationEntry("partial", pending.text, pending.offsetSec);
+      }
+    },
+    [applyDictationEntry]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (richFlushTimerRef.current !== null) {
+        window.clearTimeout(richFlushTimerRef.current);
+        richFlushTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const host = bodyHostRef.current;
@@ -169,15 +206,35 @@ export function useMarkdownEditorDictation({
     };
     const onCompEnd = () => {
       imeComposingRef.current = false;
-      flushDeferredDictation();
+      if (!isRichSurfaceFocused()) {
+        flushDeferredDictation(true);
+      } else {
+        flushDeferredDictation(false);
+      }
+    };
+    const onKeyDown = () => {
+      if (isRichSurfaceFocused()) {
+        lastRichKeydownAtRef.current = Date.now();
+      }
+    };
+    const onFocusOut = (e: FocusEvent) => {
+      const richRoot = host.querySelector(".vl-mdx-page");
+      const nextTarget = e.relatedTarget as Node | null;
+      if (richRoot && (!nextTarget || !richRoot.contains(nextTarget))) {
+        flushDeferredDictation(true);
+      }
     };
     host.addEventListener("compositionstart", onCompStart, true);
     host.addEventListener("compositionend", onCompEnd, true);
+    host.addEventListener("keydown", onKeyDown, true);
+    host.addEventListener("focusout", onFocusOut, true);
     return () => {
       host.removeEventListener("compositionstart", onCompStart, true);
       host.removeEventListener("compositionend", onCompEnd, true);
+      host.removeEventListener("keydown", onKeyDown, true);
+      host.removeEventListener("focusout", onFocusOut, true);
     };
-  }, [bodyHostRef, flushDeferredDictation]);
+  }, [bodyHostRef, flushDeferredDictation, isRichSurfaceFocused]);
 
   const dictation = useDocDictation({
     enabled: Boolean(isMarkdown && !managed && documentFilePath && projectRoot),
@@ -185,28 +242,46 @@ export function useMarkdownEditorDictation({
     projectRoot,
     getDraft: () => currentDraftRef.current,
     applyDraftUpdate: applyDictationDraft,
+    onFlushAutoSave,
     onPartial: ({ text, offsetSec }) => {
-      if (imeComposingRef.current) {
-        deferredQueueRef.current.push({ kind: "partial", text, offsetSec });
+      if (imeComposingRef.current || isRichSurfaceFocused()) {
+        deferredPartialRef.current = { text, offsetSec };
         return;
       }
+      deferredPartialRef.current = null;
       applyDictationEntry("partial", text, offsetSec);
     },
     onSegment: ({ text, offsetSec }) => {
+      deferredPartialRef.current = null;
       if (imeComposingRef.current) {
         deferredQueueRef.current.push({ kind: "segment", text, offsetSec });
+        return;
+      }
+      if (isRichSurfaceFocused() && Date.now() - lastRichKeydownAtRef.current < RICH_TYPING_IDLE_GRACE_MS) {
+        deferredQueueRef.current.push({ kind: "segment", text, offsetSec });
+        if (richFlushTimerRef.current !== null) window.clearTimeout(richFlushTimerRef.current);
+        richFlushTimerRef.current = window.setTimeout(() => {
+          richFlushTimerRef.current = null;
+          if (!imeComposingRef.current) flushDeferredDictation(false);
+        }, RICH_TYPING_IDLE_GRACE_MS + 50);
         return;
       }
       applyDictationEntry("segment", text, offsetSec);
     },
     onPauseOrStop: () => {
       imeComposingRef.current = false;
-      flushDeferredDictation();
+      deferredPartialRef.current = null;
+      flushDeferredDictation(false);
       liveLineRef.current = null;
     },
     onCancel: () => {
       imeComposingRef.current = false;
+      deferredPartialRef.current = null;
       deferredQueueRef.current = [];
+      if (richFlushTimerRef.current !== null) {
+        window.clearTimeout(richFlushTimerRef.current);
+        richFlushTimerRef.current = null;
+      }
       if (liveLineRef.current) {
         const cleaned = removeLiveDictationLine(currentDraftRef.current, liveLineRef.current);
         liveLineRef.current = null;

@@ -50,7 +50,7 @@ const SELF_WINDOW_TARGETS_RE =
 const COMPILER_OR_SCRIPT_GUI_RE = /\b(?:swiftc|swift|osascript|python3?|node|ruby|perl)\b/i;
 
 const SENSITIVE_DATA_TOKENS_RE =
-  /(?:^|[\s"'`=:/\\])(?:veloom\.sqlite(?:-wal|-shm)?|veloom-data|file-snapshots|api-providers\.json|mail-accounts\.json|mcp-tokens\.json|preferences\.json|mcp\.json|token-vault\.json|web-search\.json|calendar-feeds\.json|Library[/\\]Application\s+Support[/\\]Veloom(?:[/\\]|$)|AppData[/\\](?:Roaming|Local)[/\\]Veloom(?:[/\\]|$)|\.ssh(?:[/\\]|$)|\.aws(?:[/\\]|$)|\.gnupg(?:[/\\]|$)|\.kube(?:[/\\]|$)|\.config[/\\]gh(?:[/\\]|$)|Library[/\\]Keychains)/i;
+  /(?:^|[\s"'`=:/\\])(?:veloom\.sqlite(?:-wal|-shm)?|veloom-data|file-snapshots|api-providers\.json|mail-accounts\.json|mcp-tokens\.json|preferences\.json|mcp\.json|token-vault\.json|web-search\.json|calendar-feeds\.json|Library[/\\]Application\s+Support[/\\]Veloom(?:[/\\]|$)|AppData[/\\](?:Roaming|Local)[/\\]Veloom(?:[/\\]|$)|\.ssh(?:[/\\]|$)|\.aws(?:[/\\]|$)|\.gnupg(?:[/\\]|$)|\.kube(?:[/\\]|$)|\.config[/\\]gh(?:[/\\]|$)|\.local[/\\]share[/\\](?:keyrings|kwalletd)(?:[/\\]|$)|\.password-store(?:[/\\]|$)|Library[/\\]Keychains)/i;
 
 const BARE_SENSITIVE_FILENAME_RE =
   /^(?:\.env(?:\.[^.\s/\\]+)?|\.npmrc|\.netrc|\.pypirc|\.pgpass|id_rsa|id_ed25519|id_ecdsa|id_dsa|hosts\.yml|credentials\.json|[^/\s]+\.(?:pem|key|p12|pfx|kdbx))$/i;

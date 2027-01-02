@@ -221,9 +221,11 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
         this.rt,
         this.assistant.store.db,
         () => this.access(),
-        (applied) => {
+        (applied, envelope) => {
           if (this.closing) return;
-          if (applied && this.assistant) recordDeliveryFeedback(this.assistant.store, applied);
+          if (applied && this.assistant) {
+            recordDeliveryFeedback(this.assistant.store, applied, Date.now(), envelope);
+          }
           void this.runs.track(this.changed("delivery"));
           if (applied && this.assistant)
             void this.runs.track(this.assistant.preference(applied)).catch(() => {});

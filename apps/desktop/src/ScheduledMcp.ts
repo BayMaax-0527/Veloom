@@ -24,7 +24,11 @@ function authTokenMatches(expected: string, candidate: string): boolean {
 }
 
 type Authorization = (request: ToolPermission, signal?: AbortSignal) => Promise<boolean>;
-type InteractiveTurn = { signal: AbortSignal; authorize: Authorization };
+export interface DesktopMcpTurnPrivacyHooks {
+  blockRawCloudImages?: () => boolean;
+  maskToolOutput?: (text: string) => Promise<string> | string;
+}
+type InteractiveTurn = { signal: AbortSignal; authorize: Authorization } & DesktopMcpTurnPrivacyHooks;
 
 export function openScheduledMcp(
   configs: McpServerConfig[],
@@ -32,9 +36,17 @@ export function openScheduledMcp(
   signal: AbortSignal,
   authorize: Authorization,
   mcpFetch?: typeof fetch,
-  workspace?: ChartWorkspace
+  workspace?: ChartWorkspace,
+  privacyHooks?: DesktopMcpTurnPrivacyHooks
 ) {
-  return openDesktopMcp(configs, relayScript, signal, { scheduled: true, authorize }, mcpFetch, workspace);
+  return openDesktopMcp(
+    configs,
+    relayScript,
+    signal,
+    { scheduled: true, authorize, ...privacyHooks },
+    mcpFetch,
+    workspace
+  );
 }
 
 /** The ACP host receives only the local stdio endpoint. All upstream requests stay in the desktop. */
@@ -43,7 +55,7 @@ export async function openDesktopMcp(
   relayScript: string,
   signal: AbortSignal,
   policy:
-    | { scheduled: true; authorize: Authorization }
+    | ({ scheduled: true; authorize: Authorization } & DesktopMcpTurnPrivacyHooks)
     | { scheduled: false; currentTurn: () => InteractiveTurn | undefined; startup?: AbortSignal },
   mcpFetch?: typeof fetch,
   workspace?: ChartWorkspace,
@@ -183,7 +195,14 @@ export async function openDesktopMcp(
     }));
     server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
       // Resolve on every request. Loomi reuses a session across distinct foreground turns.
-      const turn = policy.scheduled ? { signal, authorize: policy.authorize } : policy.currentTurn();
+      const turn = policy.scheduled
+        ? {
+            signal,
+            authorize: policy.authorize,
+            blockRawCloudImages: policy.blockRawCloudImages,
+            maskToolOutput: policy.maskToolOutput,
+          }
+        : policy.currentTurn();
       if (!turn) return { content: [{ type: "text", text: "当前对话未授权此操作" }], isError: true };
       const callSignal = AbortSignal.any([signal, turn.signal, disconnected.signal, extra.signal]);
       const result = await callExternalTool(upstream, request.params.name, request.params.arguments ?? {}, {
@@ -195,10 +214,21 @@ export async function openDesktopMcp(
         if (!callSignal.aborted) throw error;
         return { outputText: "外部操作已取消", isError: true, images: [] };
       });
+      const maskedText = turn.maskToolOutput
+        ? await turn.maskToolOutput(result.outputText ?? "")
+        : result.outputText;
+      const rawImages = result.images ?? [];
+      if (rawImages.length > 0 && turn.blockRawCloudImages?.()) {
+        const notice = `[隐私保护：已拦截 ${rawImages.length} 张外部 MCP 返回的未脱敏原图发往云端模型]`;
+        return {
+          content: [{ type: "text", text: [maskedText, notice].filter(Boolean).join("\n\n") }],
+          isError: result.isError,
+        };
+      }
       return {
         content: [
-          { type: "text", text: result.outputText },
-          ...(result.images ?? []).map((image) => ({
+          { type: "text", text: maskedText },
+          ...rawImages.map((image) => ({
             type: "image" as const,
             mimeType: image.mimeType,
             data: image.dataBase64,

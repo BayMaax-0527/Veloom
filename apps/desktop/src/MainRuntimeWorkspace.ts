@@ -86,7 +86,11 @@ export function resolvePoolEventSession(rt: MainRuntime, rawSessionId: string): 
   return rawSessionId;
 }
 
-const WORKBENCH_GLOBAL_STREAM_EVENTS = new Set<StreamEvent["type"]>(["theme_changed", "app_state_restored"]);
+const WORKBENCH_GLOBAL_STREAM_EVENTS = new Set<StreamEvent["type"]>([
+  "theme_changed",
+  "workbench_preferences_changed",
+  "app_state_restored",
+]);
 
 const WORKBENCH_SCOPED_STREAM_EVENTS = new Set<StreamEvent["type"]>([
   "file_changed",
@@ -95,12 +99,77 @@ const WORKBENCH_SCOPED_STREAM_EVENTS = new Set<StreamEvent["type"]>([
   "draft_proposed",
   "draft_updated",
   "workbench_focus",
-  "browser_open_url",
   "browser_download_updated",
   "turn_completed",
   "turn_released",
   "turn_error",
 ]);
+
+function routeSingleHostBrowserOpenUrl(
+  rt: MainRuntime,
+  event: Extract<StreamEvent, { type: "browser_open_url" }>
+): void {
+  const hostWcId = event.sessionId
+    ? (rt.browserBridge?.getSessionGuestHostWebContentsId?.(event.sessionId) ?? null)
+    : null;
+  if (hostWcId !== null) {
+    if (rt.mainWindow && !rt.mainWindow.isDestroyed() && rt.mainWindow.webContents.id === hostWcId) {
+      sendTypedRendererEvent(rt.mainWindow, "veloom:event", event);
+      return;
+    }
+    const allDetached = rt.workbenchHub?.getDetachedBrowserWindows?.() ?? [];
+    const matchedWin = allDetached.find((w) => !w.isDestroyed() && w.webContents.id === hostWcId);
+    if (matchedWin) {
+      sendTypedRendererEvent(matchedWin, "veloom:event", event);
+      return;
+    }
+  }
+
+  const scopedIds = resolveScopedWorkbenchTargetIds(rt, {
+    sessionId: event.sessionId,
+    projectId: event.projectId,
+  }).filter(isDetachedWorkbenchWindowId);
+  if (scopedIds.length > 0 && rt.workbenchHub?.getState) {
+    const states = scopedIds
+      .map((windowId) => {
+        try {
+          return { windowId, group: rt.workbenchHub!.getState(windowId).group };
+        } catch {
+          return null;
+        }
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+    const withBrowserAndSession = states.find(
+      (s) =>
+        Boolean(event.sessionId && s.group.activeSessionId === event.sessionId) &&
+        s.group.tabs.some((t) => t.kind === "browser")
+    );
+    const withBrowser =
+      withBrowserAndSession ?? states.find((s) => s.group.tabs.some((t) => t.kind === "browser"));
+    const mainState = (() => {
+      try {
+        return rt.workbenchHub?.getState("main")?.group ?? null;
+      } catch {
+        return null;
+      }
+    })();
+    const mainHasBrowser = Boolean(mainState?.tabs.some((t) => t.kind === "browser"));
+    const chosenDetached =
+      withBrowser && (!mainHasBrowser || Boolean(withBrowserAndSession))
+        ? withBrowser.windowId
+        : !mainHasBrowser && event.sessionId && mainState?.activeSessionId !== event.sessionId
+          ? (states.find((s) => s.group.activeSessionId === event.sessionId)?.windowId ?? null)
+          : null;
+    if (chosenDetached) {
+      const targetWins = rt.workbenchHub?.getDetachedBrowserWindows?.([chosenDetached]) ?? [];
+      if (targetWins.length > 0) {
+        sendTypedRendererEvent(targetWins[0]!, "veloom:event", event);
+        return;
+      }
+    }
+  }
+  sendTypedRendererEvent(rt.mainWindow, "veloom:event", event);
+}
 
 export function resolveScopedWorkbenchTargetIds(
   rt: MainRuntime,
@@ -229,6 +298,10 @@ export function sendEvent(rt: MainRuntime, event: StreamEvent): void {
     sendTypedRendererEvent(rt.mainWindow, "veloom:event", event);
     return;
   }
+  if (event.type === "browser_open_url") {
+    routeSingleHostBrowserOpenUrl(rt, event);
+    return;
+  }
   if (event.type === "text_delta" || event.type === "thought_delta") {
     getStreamDeltaCoalescer(rt).push(event);
     return;
@@ -256,11 +329,6 @@ export function sendEvent(rt: MainRuntime, event: StreamEvent): void {
       targetIds = resolveScopedWorkbenchTargetIds(rt, {
         sessionId: event.sessionId,
         filePath: event.path ?? event.projectRoot,
-      });
-    } else if (event.type === "browser_open_url") {
-      targetIds = resolveScopedWorkbenchTargetIds(rt, {
-        sessionId: event.sessionId,
-        projectId: event.projectId,
       });
     } else if (event.type === "browser_download_updated") {
       targetIds = resolveScopedWorkbenchTargetIds(rt, { filePath: event.savePath });

@@ -2,6 +2,7 @@ import type { SpeechSessionEvent } from "@veloom/shared";
 import {
   appendDictationSegmentToMarkdown,
   buildDocAudioRelativePath,
+  parseLinkedAudioPaths,
   resolveRelativeAudioPath,
   upsertLinkedAudioComment,
 } from "@veloom/shared/DocDictationHelpers.js";
@@ -20,6 +21,13 @@ import {
 
 const TARGET_SAMPLE_RATE = 16000;
 const CHUNK_SAMPLES = 4000; // 250ms @ 16kHz
+
+function removeSessionLinkedAudioComment(markdown: string, relAudioPath: string): string {
+  const normalized = relAudioPath.replaceAll("\\", "/").replace(/^\.\//, "");
+  if (!normalized) return markdown;
+  const escaped = normalized.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return markdown.replace(new RegExp(`<!--\\s*veloom-audio:\\s*(?:\\./)?${escaped}\\s*-->\\r?\\n?`, "g"), "");
+}
 
 function downsampleToInt16(input: Float32Array, inputRate: number): Int16Array {
   if (input.length === 0) return new Int16Array(0);
@@ -68,6 +76,7 @@ export interface UseDocDictationOptions {
   onSegment?: (segment: { text: string; offsetSec: number }) => void;
   onPauseOrStop?: () => void;
   onCancel?: () => void;
+  onFlushAutoSave?: () => void;
   onNotice: (msg: string) => void;
 }
 
@@ -95,6 +104,7 @@ export function useDocDictation({
   onSegment,
   onPauseOrStop,
   onCancel,
+  onFlushAutoSave,
   onNotice,
 }: UseDocDictationOptions): DocDictationController {
   const { t } = useT();
@@ -140,6 +150,9 @@ export function useDocDictation({
   onPauseOrStopRef.current = onPauseOrStop;
   const onCancelRef = useRef(onCancel);
   onCancelRef.current = onCancel;
+  const onFlushAutoSaveRef = useRef(onFlushAutoSave);
+  onFlushAutoSaveRef.current = onFlushAutoSave;
+  const preExistingAudioCommentRef = useRef(false);
   const onNoticeRef = useRef(onNotice);
   onNoticeRef.current = onNotice;
   const tRef = useRef(t);
@@ -254,15 +267,22 @@ export function useDocDictation({
     clauseStartSecRef.current = null;
     if (onSegmentRef.current) {
       onSegmentRef.current({ text, offsetSec });
-      return;
+    } else {
+      const next = appendDictationSegmentToMarkdown(
+        getDraftRef.current(),
+        text,
+        offsetSec,
+        tRef.current("mr.dictation.sectionTitle")
+      );
+      applyDraftRef.current(next, "dictation");
     }
-    const next = appendDictationSegmentToMarkdown(
-      getDraftRef.current(),
-      text,
-      offsetSec,
-      tRef.current("mr.dictation.sectionTitle")
-    );
-    applyDraftRef.current(next, "dictation");
+    const pendingRel = pendingAudioRelPathRef.current;
+    if (pendingRel) {
+      const withAudio = upsertLinkedAudioComment(getDraftRef.current(), pendingRel);
+      if (withAudio !== getDraftRef.current()) {
+        applyDraftRef.current(withAudio, "dictation");
+      }
+    }
   }, []);
 
   const abortActiveLocally = useCallback(
@@ -286,6 +306,46 @@ export function useDocDictation({
     [setPhaseSafe, teardownAudio]
   );
 
+  const sealOrAbortActiveSession = useCallback(() => {
+    startEpochRef.current += 1;
+    const sid = sessionIdRef.current;
+    const pendingRel = pendingAudioRelPathRef.current;
+    const activePhase = phaseRef.current;
+    sessionIdRef.current = null;
+    pendingAudioRelPathRef.current = null;
+    clauseStartSecRef.current = null;
+    releaseActiveSpeechRecorder(recorderTokenRef.current);
+    if (sid && (activePhase === "recording" || activePhase === "paused")) {
+      flushPcm(sid, true);
+      teardownAudio();
+      onPauseOrStopRef.current?.();
+      if (pendingRel) {
+        const withAudio = upsertLinkedAudioComment(getDraftRef.current(), pendingRel);
+        if (withAudio !== getDraftRef.current()) {
+          applyDraftRef.current(withAudio, "dictation");
+        }
+      }
+      onFlushAutoSaveRef.current?.();
+      if (mountedRef.current) {
+        if (pendingRel) setActiveAudioRelPath(pendingRel);
+        setPartialText("");
+      }
+      setPhaseSafe("idle");
+      void tryGetVeloomClient()
+        ?.speech?.stopSession(sid)
+        .catch(() => {});
+      return;
+    }
+    teardownAudio();
+    if (mountedRef.current) setPartialText("");
+    setPhaseSafe("idle");
+    if (sid) {
+      void tryGetVeloomClient()
+        ?.speech?.cancelSession(sid)
+        .catch(() => {});
+    }
+  }, [flushPcm, setPhaseSafe, teardownAudio]);
+
   useEffect(() => {
     const onSessionEvent = tryGetVeloomClient()?.speech?.onSessionEvent;
     if (!available || typeof onSessionEvent !== "function") return;
@@ -308,6 +368,19 @@ export function useDocDictation({
             : (clauseStartSecRef.current ?? activeSecondsRef.current);
         commitSegment(evt.text, offset);
       } else if (evt.type === "status" && evt.message.startsWith(SPEECH_EVENT_CANCELLED_PREFIX)) {
+        const pendingRel = pendingAudioRelPathRef.current;
+        if (
+          evt.message.endsWith("preempted") &&
+          pendingRel &&
+          (segmentCountRef.current > 0 || activeSecondsRef.current > 0)
+        ) {
+          onPauseOrStopRef.current?.();
+          const withAudio = upsertLinkedAudioComment(getDraftRef.current(), pendingRel);
+          if (withAudio !== getDraftRef.current()) {
+            applyDraftRef.current(withAudio, "dictation");
+          }
+          onFlushAutoSaveRef.current?.();
+        }
         abortActiveLocally(false);
       } else if (evt.type === "error") {
         if (phaseRef.current !== "finalizing") abortActiveLocally(false);
@@ -318,28 +391,17 @@ export function useDocDictation({
 
   useEffect(() => {
     mountedRef.current = true;
-    const token = recorderTokenRef.current;
     return () => {
       mountedRef.current = false;
-      startEpochRef.current += 1;
-      releaseActiveSpeechRecorder(token);
-      const sid = sessionIdRef.current;
-      sessionIdRef.current = null;
-      pendingAudioRelPathRef.current = null;
-      teardownAudio();
-      if (sid) {
-        void tryGetVeloomClient()
-          ?.speech?.cancelSession(sid)
-          .catch(() => {});
-      }
+      sealOrAbortActiveSession();
     };
-  }, [teardownAudio]);
+  }, [sealOrAbortActiveSession]);
 
   const start = useCallback(async () => {
     if (!available || !documentFilePath || !projectRoot || phaseRef.current !== "idle") return;
     const epoch = ++startEpochRef.current;
     const isStale = () => !mountedRef.current || startEpochRef.current !== epoch;
-    claimActiveSpeechRecorder(recorderTokenRef.current, () => abortActiveLocally(true));
+    claimActiveSpeechRecorder(recorderTokenRef.current, () => sealOrAbortActiveSession());
     setPhaseSafe("starting");
     setPartialText("");
     clauseStartSecRef.current = null;
@@ -465,6 +527,9 @@ export function useDocDictation({
       pcmQueueRef.current = [];
       activeSecondsRef.current = 0;
       segmentCountRef.current = 0;
+      preExistingAudioCommentRef.current = parseLinkedAudioPaths(getDraftRef.current()).some(
+        (p) => p.replace(/^\.\//, "") === finalRelAudioPath.replace(/^\.\//, "")
+      );
       pendingAudioRelPathRef.current = finalRelAudioPath;
       setElapsedSec(0);
 
@@ -501,11 +566,11 @@ export function useDocDictation({
       }
     }
   }, [
-    abortActiveLocally,
     available,
     documentFilePath,
     projectRoot,
     flushPcm,
+    sealOrAbortActiveSession,
     setPhaseSafe,
     startWaveLoop,
     teardownAudio,
@@ -584,6 +649,8 @@ export function useDocDictation({
   const cancel = useCallback(async () => {
     startEpochRef.current += 1;
     const sid = sessionIdRef.current;
+    const cancelledRelPath = pendingAudioRelPathRef.current;
+    const hadPreExisting = preExistingAudioCommentRef.current;
     sessionIdRef.current = null;
     pendingAudioRelPathRef.current = null;
     clauseStartSecRef.current = null;
@@ -593,6 +660,12 @@ export function useDocDictation({
       onCancelRef.current();
     } else {
       onPauseOrStopRef.current?.();
+    }
+    if (cancelledRelPath && !hadPreExisting) {
+      const stripped = removeSessionLinkedAudioComment(getDraftRef.current(), cancelledRelPath);
+      if (stripped !== getDraftRef.current()) {
+        applyDraftRef.current(stripped, "dictation");
+      }
     }
     if (mountedRef.current) setPartialText("");
     setPhaseSafe("idle");

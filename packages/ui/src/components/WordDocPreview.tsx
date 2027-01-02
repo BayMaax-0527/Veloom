@@ -18,18 +18,19 @@ import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
-import {
-  type FloatingSelectionAnchor,
-  FloatingSelectionBar,
-  getWindowSelectionAnchor,
-} from "./FloatingSelectionBar.js";
+import { type FloatingSelectionAnchor, getWindowSelectionAnchor } from "./FloatingSelectionBar.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import { OfficeFindReplaceBar } from "./OfficeFindReplaceBar.js";
-import { buildWordDocScope, type PromptAttachmentDocScope } from "./ScopedPreviewSelection.js";
 import editStyles from "./OfficeLightweightEditor.module.css";
+import type { PromptAttachmentDocScope } from "./ScopedPreviewSelection.js";
 import { useWordFindReplace } from "./UseWordFindReplace.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
 import { WordBlockEditor } from "./WordBlockEditor.js";
+import {
+  WordDocReadBlocks,
+  WordDocSelectionFloatingBar,
+  type WordSelectionBlockContext,
+} from "./WordDocReadBlocks.js";
 import {
   buildInitialWordDraft,
   cloneWordDraftState,
@@ -124,11 +125,7 @@ export function WordDocPreview({
   onEditModeChangeRef.current = onEditModeChange;
 
   const [wordPhrase, setWordPhrase] = useState("");
-  const [wordSelectionCtx, setWordSelectionCtx] = useState<{
-    index: number;
-    end: number;
-    type: WordBlockPreview["type"];
-  } | null>(null);
+  const [wordSelectionCtx, setWordSelectionCtx] = useState<WordSelectionBlockContext | null>(null);
   const wordAnchorRectRef = useRef<FloatingSelectionAnchor | null>(null);
   const wordScrollRef = useRef<HTMLDivElement>(null);
   const locatedElRef = useRef<HTMLDivElement>(null);
@@ -453,6 +450,7 @@ export function WordDocPreview({
           toast.success(t("sf.officeEdit.savedCopy", { path: res.relativePath || res.path || "" }));
           return;
         }
+        if (res.revision) revisionRef.current = res.revision;
         await onReloadFromDisk?.();
         setSavedNotice(true);
         if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
@@ -812,111 +810,36 @@ export function WordDocPreview({
                 onInsertAfter={handleInsertAfter}
                 onDeleteBlock={handleDeleteBlock}
               />
-            ) : blocks.length === 0 ? (
-              <div className="space-empty">{t("sf.office.wordEmpty")}</div>
             ) : (
-              blocks.map((block) => {
-                const isLocated = locatedBlockId === block.id;
-                const isSearchHit = wordFind.findOpen && wordFind.activeSearchEntry?.blockId === block.id;
-                return (
-                  <div
-                    key={block.id}
-                    ref={isLocated ? locatedElRef : undefined}
-                    data-word-block-id={block.id}
-                    data-word-block-index={block.index}
-                    data-word-block-type={block.type}
-                    className={`word-block${isLocated ? " is-located" : ""}${isSearchHit ? ` ${editStyles.wordBlockSearchHit}` : ""}`}
-                  >
-                    <div className="word-block-content">
-                      {block.type === "heading" ? (
-                        <div className={`word-heading level-${block.level ?? 1}`}>{block.text}</div>
-                      ) : block.type === "table" && block.rows ? (
-                        <div className="md-table-wrap" style={{ margin: 0 }}>
-                          <table className="md-table">
-                            <tbody>
-                              {block.rows.map((row, ri) => (
-                                <tr key={ri}>
-                                  {row.map((cell, ci) =>
-                                    ri === 0 ? <th key={ci}>{cell}</th> : <td key={ci}>{cell}</td>
-                                  )}
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      ) : (
-                        <div className="word-para">{block.text}</div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })
+              <WordDocReadBlocks
+                blocks={blocks}
+                locatedBlockId={locatedBlockId}
+                locatedElRef={locatedElRef}
+                activeSearchBlockId={wordFind.findOpen ? (wordFind.activeSearchEntry?.blockId ?? null) : null}
+              />
             )}
           </div>
         </div>
       </div>
 
       {!editMode && wordPhrase && (
-        <FloatingSelectionBar
+        <WordDocSelectionFloatingBar
           boundaryRef={wordScrollRef}
-          repositionKey={`${wordSelectionCtx?.index ?? "multi"}:${wordPhrase.length}`}
-          ariaLabel={t("cm.quote.toolbarAria")}
-          getAnchor={() => getWindowSelectionAnchor() ?? wordAnchorRectRef.current}
-        >
-          <span className="vl-doc-selection-float-label" title={anchorLabel}>
-            {anchorLabel}
-          </span>
-          <span className="vl-doc-selection-float-sep" aria-hidden="true" />
-          <div className="vl-doc-selection-float-actions">
-            <button
-              type="button"
-              className="btn-primary mm-tool-btn"
-              onClick={() => {
-                if (onAskAiScoped) {
-                  onAskAiScoped(
-                    buildWordDocScope({
-                      blockIndex: wordSelectionCtx?.index,
-                      endParagraph: wordSelectionCtx?.end,
-                      blockType: wordSelectionCtx?.type,
-                      selectedText: wordPhrase,
-                    })
-                  );
-                  return;
-                }
-                const loc = wordSelectionCtx
-                  ? wordSelectionCtx.type === "table"
-                    ? t("sf.office.wordLocTable", { index: wordSelectionCtx.index })
-                    : t("sf.office.wordLocPara", { index: wordSelectionCtx.index })
-                  : t("sf.office.wordLocSelected");
-                onAskAi(
-                  t("sf.office.wordAskPrompt", {
-                    path: relativePath,
-                    location: loc,
-                    excerpt: wordPhrase.slice(0, 500),
-                  })
-                );
-              }}
-            >
-              <Sparkles size={12} />
-              <span>{t("sf.common.askHere")}</span>
-            </button>
-            <button
-              type="button"
-              className="icon-btn-sm"
-              onClick={() => {
-                window.getSelection()?.removeAllRanges();
-                wordAnchorRectRef.current = null;
-                setWordPhrase("");
-                setWordSelectionCtx(null);
-                onAnchorChange(null);
-              }}
-              title={t("sf.common.clearAnchor")}
-              aria-label={t("sf.common.clearAnchor")}
-            >
-              <X size={13} />
-            </button>
-          </div>
-        </FloatingSelectionBar>
+          wordPhrase={wordPhrase}
+          wordSelectionCtx={wordSelectionCtx}
+          anchorLabel={anchorLabel}
+          relativePath={relativePath}
+          getFallbackAnchor={() => wordAnchorRectRef.current}
+          onAskAi={onAskAi}
+          onAskAiScoped={onAskAiScoped}
+          onClearSelection={() => {
+            window.getSelection()?.removeAllRanges();
+            wordAnchorRectRef.current = null;
+            setWordPhrase("");
+            setWordSelectionCtx(null);
+            onAnchorChange(null);
+          }}
+        />
       )}
 
       <footer className="vl-viewer-statusbar">

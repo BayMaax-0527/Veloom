@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { ApiToolExecResult } from "./ApiClientStream.js";
 
 export const TOOL_TIMEOUT_CODE = "TOOL_TIMEOUT";
@@ -251,6 +252,23 @@ export class RepeatToolTracker {
   }
 }
 
+const toolTimeoutPauseStore = new AsyncLocalStorage<{ pause: () => () => void }>();
+
+/**
+ * Temporarily pauses the active `withToolTimeout` countdown while waiting on
+ * interactive human approval (`permit(...)`), resuming remaining execution budget afterwards.
+ */
+export async function pauseActiveToolTimeout<T>(fn: () => Promise<T>): Promise<T> {
+  const active = toolTimeoutPauseStore.getStore();
+  if (!active) return fn();
+  const resume = active.pause();
+  try {
+    return await fn();
+  } finally {
+    resume();
+  }
+}
+
 /**
  * Cooperative `AbortSignal` deadline wrapper for tool execution.
  * Returns a clean `TOOL_TIMEOUT` error result when the tool deadline expires,
@@ -287,7 +305,52 @@ export async function withToolTimeout(
 
   const deadlineController = new AbortController();
   let timedOut = false;
+  let finished = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let remainingMs = timeoutMs;
+  let runningSince = Date.now();
+  let pauseDepth = 0;
+  let resolveTimeout: ((value: ApiToolExecResult) => void) | undefined;
+
+  const armTimer = () => {
+    if (finished || timedOut || pauseDepth > 0) return;
+    runningSince = Date.now();
+    timer = setTimeout(
+      () => {
+        timedOut = true;
+        deadlineController.abort(new ToolTimeoutError(timeoutMs));
+        resolveTimeout?.({
+          isError: true,
+          outputText: `Error [${TOOL_TIMEOUT_CODE}]: Tool execution timed out after ${timeoutMs}ms. Inspect current state or try a narrower step.`,
+        });
+      },
+      Math.max(1, remainingMs)
+    );
+    timer.unref?.();
+  };
+
+  const pauseController = {
+    pause: () => {
+      if (pauseDepth === 0 && !finished && !timedOut) {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        const elapsed = Math.max(0, Date.now() - runningSince);
+        remainingMs = Math.max(1, remainingMs - elapsed);
+      }
+      pauseDepth += 1;
+      let resumed = false;
+      return () => {
+        if (resumed) return;
+        resumed = true;
+        pauseDepth = Math.max(0, pauseDepth - 1);
+        if (pauseDepth === 0 && !finished && !timedOut && !signal?.aborted) {
+          armTimer();
+        }
+      };
+    },
+  };
 
   let onUpstreamAbort: (() => void) | undefined;
   let rejectOnAbort: ((reason: unknown) => void) | undefined;
@@ -306,18 +369,13 @@ export async function withToolTimeout(
   }
 
   const timeoutPromise = new Promise<ApiToolExecResult>((resolve) => {
-    timer = setTimeout(() => {
-      timedOut = true;
-      deadlineController.abort(new ToolTimeoutError(timeoutMs));
-      resolve({
-        isError: true,
-        outputText: `Error [${TOOL_TIMEOUT_CODE}]: Tool execution timed out after ${timeoutMs}ms. Inspect current state or try a narrower step.`,
-      });
-    }, timeoutMs);
-    timer.unref?.();
+    resolveTimeout = resolve;
+    armTimer();
   });
 
-  const execPromise = Promise.resolve().then(() => fn(deadlineController.signal));
+  const execPromise = Promise.resolve().then(() =>
+    toolTimeoutPauseStore.run(pauseController, () => fn(deadlineController.signal))
+  );
   // Attach catch handler so a late rejection after timeout/abort never triggers unhandledRejection.
   execPromise.catch(() => {});
 
@@ -347,6 +405,7 @@ export async function withToolTimeout(
     }
     throw err;
   } finally {
+    finished = true;
     if (timer !== undefined) clearTimeout(timer);
     if (onUpstreamAbort) signal?.removeEventListener("abort", onUpstreamAbort);
   }

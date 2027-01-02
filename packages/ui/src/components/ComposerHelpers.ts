@@ -3,6 +3,7 @@ import type {
   FileEntry,
   LoomDocSummaryCard,
   PromptAttachment,
+  PromptAttachmentDocScope,
   ProviderMentionContext,
   SessionRecord,
   SessionReferenceCandidate,
@@ -19,6 +20,7 @@ import {
   parseLeadingSlashCommand,
 } from "@veloom/shared/PromptTemplates.js";
 import { matchReplaySkill, type ReplayItem } from "@veloom/shared/Replication.js";
+import { buildDocScopeKey } from "@veloom/shared/ScopedAttachmentHelpers.js";
 import type { QuickSourceItem } from "../app/AppTypes.js";
 import { type ReplaySearch, replayChoices } from "./ReplayMenu.js";
 
@@ -715,11 +717,26 @@ export function resolveDirectTemplateEnter(
 }
 
 export function attachmentDedupKey(
-  att: Pick<PromptAttachment, "id" | "path" | "sessionId" | "pluginId"> & { kind: string }
+  att: Pick<PromptAttachment, "id" | "path" | "sessionId" | "pluginId"> & {
+    kind: string;
+    docScope?: PromptAttachmentDocScope;
+    nodeIds?: readonly string[];
+  }
 ): string {
   if (att.kind === "conversation" && att.sessionId) return `conversation:${att.sessionId}`;
   if (att.kind === "plugin" && att.pluginId) return `plugin:${att.pluginId}`;
-  if (att.path) return `${att.kind}:${att.path}`;
+  if (att.path) {
+    if (att.docScope) {
+      return `${att.kind}:${att.path}::scope:${buildDocScopeKey(att.docScope)}`;
+    }
+    if (att.nodeIds && att.nodeIds.length > 0) {
+      const sortedNodes = [...new Set(att.nodeIds.filter(Boolean))].sort();
+      if (sortedNodes.length > 0) {
+        return `${att.kind}:${att.path}::nodes:${sortedNodes.join(",")}`;
+      }
+    }
+    return `${att.kind}:${att.path}`;
+  }
   return `${att.kind}:${att.id}`;
 }
 

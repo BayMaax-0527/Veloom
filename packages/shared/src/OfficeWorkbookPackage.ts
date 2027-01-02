@@ -301,16 +301,43 @@ export class OfficeWorkbookPackage {
       }
     }
     await this.updateSheetTitles("", sheet.name, true);
+    const wb = await this.xml(this.path);
+    const allBefore = elements(wb, "sheet");
+    const deletedSheetIdx = allBefore.indexOf(sheet.entry);
+    if (deletedSheetIdx >= 0) {
+      for (const dn of elements(wb, "definedName")) {
+        const localAttr = dn.getAttribute("localSheetId");
+        if (localAttr === null || localAttr === "") continue;
+        const localIdx = Number(localAttr);
+        if (!Number.isInteger(localIdx)) continue;
+        if (localIdx === deletedSheetIdx) {
+          remove(dn);
+        } else if (localIdx > deletedSheetIdx) {
+          dn.setAttribute("localSheetId", String(localIdx - 1));
+        }
+      }
+      for (const container of children(wb, "definedNames")) {
+        if (children(container, "definedName").length === 0) {
+          remove(container);
+        }
+      }
+    }
     remove(sheet.entry);
     this.changed(this.path);
     await this.removePart(this.path, sheetRel);
     const idx = this.sheets.indexOf(sheet);
     if (idx >= 0) this.sheets.splice(idx, 1);
-    const wb = await this.xml(this.path);
+    const remainingTotalSheets = elements(wb, "sheet").length;
     for (const view of elements(wb, "workbookView")) {
       const activeTab = Number(view.getAttribute("activeTab") ?? 0);
-      if (Number.isFinite(activeTab) && activeTab >= this.sheets.length) {
-        view.setAttribute("activeTab", String(Math.max(0, this.sheets.length - 1)));
+      if (!Number.isFinite(activeTab)) continue;
+      let nextTab = activeTab;
+      if (deletedSheetIdx >= 0 && activeTab > deletedSheetIdx) {
+        nextTab = activeTab - 1;
+      }
+      nextTab = Math.max(0, Math.min(Math.max(0, remainingTotalSheets - 1), nextTab));
+      if (nextTab !== activeTab) {
+        view.setAttribute("activeTab", String(nextTab));
         this.changed(this.path);
       }
     }

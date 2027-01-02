@@ -627,6 +627,12 @@ export function createLoomerMcpServer(options: LoomerMcpServerOptions = {}): Loo
   };
 
   const executeCorrectFact = (rawArgs: Record<string, unknown>): McpToolExecutionOutcome => {
+    if (!allowPrincipalIngest) {
+      return errorOutcome(
+        'Calling "loomer_correct_fact" is disabled unless allowPrincipalIngest is explicitly enabled on the MCP server',
+        403
+      );
+    }
     const parsed = correctFactArgsSchema.safeParse(rawArgs);
     if (!parsed.success) return validationError(parsed.error);
     let ns: Namespace;
@@ -692,7 +698,9 @@ export function createLoomerMcpServer(options: LoomerMcpServerOptions = {}): Loo
     });
   };
 
-  const toolDefinitions = buildMcpToolDefinitions(Boolean(actionJournal));
+  const toolDefinitions = buildMcpToolDefinitions(Boolean(actionJournal)).filter(
+    (tool) => allowPrincipalIngest || tool.name !== "loomer_correct_fact"
+  );
   const toolHandlers = new Map<
     string,
     (args: Record<string, unknown>) => Promise<McpToolExecutionOutcome> | McpToolExecutionOutcome
@@ -702,7 +710,7 @@ export function createLoomerMcpServer(options: LoomerMcpServerOptions = {}): Loo
     ["loomer_search", executeSearch],
     ["loomer_compile_context", executeCompileContext],
     ["loomer_read_original", executeReadOriginal],
-    ["loomer_correct_fact", executeCorrectFact],
+    ...(allowPrincipalIngest ? ([["loomer_correct_fact", executeCorrectFact]] as const) : []),
     ...(actionJournal ? ([["loomer_delivery_status", executeDeliveryStatus]] as const) : []),
   ]);
 

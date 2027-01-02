@@ -10,6 +10,7 @@ import {
   presentToolWireSchema,
   serializeLoomSearchInputToCanonicalQuery,
 } from "@veloom/shared/LoomTools.js";
+import { DOCUMENT_CONVERT_TARGET_FORMATS } from "@veloom/shared/OfficeEditTypes.js";
 import { personalSkillToolInput, personalSkillUpdateHint } from "@veloom/shared/PersonalSkillSchemas.js";
 import { SKILL_SHARD_NAME } from "@veloom/shared/PersonalSkillShards.js";
 import { z } from "zod";
@@ -455,7 +456,7 @@ export function registerHostWorkspaceTools(options: RegisterHostWorkspaceToolsOp
             .optional()
             .describe("1-based pages, e.g. [1, 5] or '1-5'"),
           dpi: z.number().optional().describe("Image resolution in dots per inch"),
-          sheet: z.string().optional().describe("Worksheet name"),
+          sheet: z.union([z.string(), z.number()]).optional().describe("Worksheet name or 1-based number"),
           range: z.string().optional().describe("A1 cell range such as B2:G18"),
           chart: z.union([z.string(), z.number()]).optional().describe("Chart name or number"),
         },
@@ -470,11 +471,11 @@ export function registerHostWorkspaceTools(options: RegisterHostWorkspaceToolsOp
       {
         title: "Convert Office Document Format",
         description:
-          "Convert an Office document inside the project (e.g. .docx/.xlsx/.pptx/.xls/.ppt -> pdf/docx/xlsx/pptx) using LibreOffice when installed.",
+          "Convert an Office document inside the project (pdf, docx, xlsx, pptx, html, txt, odt, ods, odp, csv) using LibreOffice when installed.",
         annotations: { readOnlyHint: false, destructiveHint: false },
         inputSchema: {
           path: z.string().describe("Source file path inside the project"),
-          targetFormat: z.enum(["pdf", "docx", "xlsx", "pptx"]).describe("Target format"),
+          targetFormat: z.enum(DOCUMENT_CONVERT_TARGET_FORMATS).describe("Target format"),
           outputPath: z.string().optional().describe("Optional output path inside the project"),
         },
       },
@@ -687,6 +688,25 @@ export function registerHostWorkspaceTools(options: RegisterHostWorkspaceToolsOp
     );
 
     server.registerTool(
+      "veloom_create_goal",
+      {
+        title: "Create Current Session Continuous Goal",
+        description:
+          taskScope +
+          "Create and arm a continuous multi-round goal for the current session when the user asks for autonomous multi-round execution toward an objective.",
+        annotations: { readOnlyHint: false, destructiveHint: false },
+        inputSchema: {
+          objective: z.string().min(1).describe("Clear, verifiable goal objective"),
+          maxRounds: z
+            .number()
+            .optional()
+            .describe("Optional maximum autonomous continuation rounds (1..50, default 10)"),
+        },
+      },
+      forward("veloom_create_goal")
+    );
+
+    server.registerTool(
       "veloom_update_goal",
       {
         title: "Update Current Session Goal",
@@ -709,6 +729,124 @@ export function registerHostWorkspaceTools(options: RegisterHostWorkspaceToolsOp
         },
       },
       forward("veloom_update_goal")
+    );
+  }
+
+  if (enabledCaps.has("todo")) {
+    server.registerTool(
+      "veloom_todo_write",
+      {
+        title: "Replace Current Session Todo Checklist",
+        description:
+          "Replace the current session todo checklist with the complete up-to-date array of items (pending, in_progress, completed, cancelled).",
+        annotations: { readOnlyHint: false, destructiveHint: false },
+        inputSchema: {
+          todos: z.array(
+            z.object({
+              id: z.string().optional(),
+              content: z.string().min(1),
+              status: z.enum(["pending", "in_progress", "completed", "cancelled"]),
+            })
+          ),
+        },
+      },
+      forward("veloom_todo_write")
+    );
+  }
+
+  if (enabledCaps.has("browser")) {
+    server.registerTool(
+      "veloom_browser_navigate",
+      {
+        title: "Open URL in Built-in Right-Pane Browser",
+        description:
+          "Open an http:// or https:// URL in Veloom's built-in right-pane browser (defaults to a fresh tab on first use).",
+        annotations: { readOnlyHint: false, destructiveHint: false },
+        inputSchema: {
+          url: z.string().min(1).describe("Target http:// or https:// URL"),
+          newTab: z.boolean().optional().describe("Force opening a fresh browser tab"),
+        },
+      },
+      forward("veloom_browser_navigate")
+    );
+    server.registerTool(
+      "veloom_browser_snapshot",
+      {
+        title: "Capture Built-in Browser Interactive Snapshot",
+        description:
+          "Capture a numbered interactive accessibility snapshot ([e1], [e2], ...) of the active right-pane browser tab.",
+        annotations: { readOnlyHint: true, destructiveHint: false },
+        inputSchema: {
+          maxElements: z.number().optional().describe("Maximum interactive elements to return (default 120)"),
+        },
+      },
+      forward("veloom_browser_snapshot")
+    );
+    server.registerTool(
+      "veloom_browser_act",
+      {
+        title: "Act on Built-in Browser Element",
+        description:
+          "Perform a controlled DOM action ('click', 'fill', or 'select') on an element reference ([eN]) from veloom_browser_snapshot.",
+        annotations: { readOnlyHint: false, destructiveHint: false },
+        inputSchema: {
+          action: z.enum(["click", "fill", "select"]),
+          ref: z.string().min(1).describe("Element ref from snapshot, e.g. 'e12'"),
+          value: z.string().optional().describe("Text to type or option value/label"),
+          intent: z.string().optional().describe("Short description of the intended action"),
+        },
+      },
+      forward("veloom_browser_act")
+    );
+    server.registerTool(
+      "veloom_browser_scroll_wait",
+      {
+        title: "Scroll or Wait in Built-in Browser",
+        description: "Scroll the active right-pane browser tab up/down and/or wait for text or milliseconds.",
+        annotations: { readOnlyHint: false, destructiveHint: false },
+        inputSchema: {
+          direction: z.enum(["down", "up"]).optional(),
+          amount: z.number().optional().describe("Scroll distance in pixels (default 600)"),
+          waitForText: z.string().optional(),
+          waitMs: z.number().optional().describe("Milliseconds to wait (max 10000)"),
+        },
+      },
+      forward("veloom_browser_scroll_wait")
+    );
+    server.registerTool(
+      "veloom_browser_extract",
+      {
+        title: "Extract Built-in Browser Content",
+        description: "Extract readable 'text', HTML 'tables', or 'console' diagnostics from the active tab.",
+        annotations: { readOnlyHint: true, destructiveHint: false },
+        inputSchema: {
+          mode: z.enum(["text", "tables", "console"]),
+        },
+      },
+      forward("veloom_browser_extract")
+    );
+    server.registerTool(
+      "veloom_browser_screenshot",
+      {
+        title: "Capture Built-in Browser Viewport Screenshot",
+        description: "Capture a PNG screenshot of the visible viewport in the active right-pane browser tab.",
+        annotations: { readOnlyHint: true, destructiveHint: false },
+        inputSchema: {},
+      },
+      forward("veloom_browser_screenshot")
+    );
+    server.registerTool(
+      "veloom_browser_request_human",
+      {
+        title: "Request Human Takeover in Built-in Browser",
+        description:
+          "Pause browser automation and invite the user to act directly in the right-pane browser (login, 2FA, CAPTCHA, or payment).",
+        annotations: { readOnlyHint: false, destructiveHint: false },
+        inputSchema: {
+          reason: z.string().min(1).describe("Clear explanation of what the user needs to complete"),
+        },
+      },
+      forward("veloom_browser_request_human")
     );
   }
 

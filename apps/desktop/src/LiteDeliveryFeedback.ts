@@ -31,7 +31,7 @@ import type {
   LiteView,
 } from "@veloom/shared/LoomLite.js";
 import type { MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes.js";
-import type { AppliedProduct } from "./ActionDelivery.js";
+import type { AppliedDeliveryEnvelope, AppliedProduct } from "./ActionDelivery.js";
 import { ReadSession } from "./CoreAccess.js";
 import { mailBinding, outboundMessageId } from "./CoreMail.js";
 import { collectLiteSources } from "./LiteSources.js";
@@ -104,7 +104,8 @@ export interface DeliveryFeedbackOutcome {
 export function recordDeliveryFeedback(
   store: LoomLiteDb,
   applied: AppliedProduct,
-  now = Date.now()
+  now = Date.now(),
+  envelope?: AppliedDeliveryEnvelope
 ): DeliveryFeedbackOutcome {
   if (!store.db.isOpen) return { updated: false };
   return store.tx(() => {
@@ -208,6 +209,8 @@ export function recordDeliveryFeedback(
       registerOutboundFollowUp(store, {
         card,
         draft,
+        ...(envelope?.messageId ? { messageId: envelope.messageId } : {}),
+        ...(envelope?.mailboxSource ? { mailboxSource: envelope.mailboxSource } : {}),
         receiptOriginalId,
         now,
       });

@@ -429,6 +429,11 @@ test("R3-P3-03: PackageRelease builds SHA-256 integrity-verified ASAR archives a
   }
 
   assert.equal(shouldUnpackFromAsar("dist/desktop/main.js"), false);
+  assert.equal(shouldUnpackFromAsar("dist/desktop/CoreOfficeWorker.js"), false);
+  assert.equal(shouldUnpackFromAsar("dist/desktop/SheetWorker.js"), false);
+  assert.equal(shouldUnpackFromAsar("dist/desktop/BackupWorker.js"), false);
+  assert.equal(shouldUnpackFromAsar("dist/workspace-mcp/server.js"), false);
+  assert.equal(shouldUnpackFromAsar("dist/desktop/cua-proxy.js"), true);
   assert.equal(shouldUnpackFromAsar("dist/ui/index.html"), false);
   assert.equal(
     shouldUnpackFromAsar("node_modules/@napi-rs/canvas-darwin-arm64/skia.darwin-arm64.node"),
@@ -437,8 +442,8 @@ test("R3-P3-03: PackageRelease builds SHA-256 integrity-verified ASAR archives a
 
   const asarPath = join(scratch, "out/app.asar");
   const created = createAsarArchive(stageDir, asarPath);
-  assert.equal(created.packedFiles, 3);
-  assert.equal(created.unpackedFiles, symlinkCreated ? 3 : 2);
+  assert.equal(created.packedFiles, 4);
+  assert.equal(created.unpackedFiles, symlinkCreated ? 2 : 1);
   assert.match(created.headerHash, /^[0-9a-f]{64}$/);
   assert.equal(
     existsSync(
@@ -446,6 +451,10 @@ test("R3-P3-03: PackageRelease builds SHA-256 integrity-verified ASAR archives a
     ),
     true
   );
+  assert.deepEqual(JSON.parse(readFileSync(join(`${asarPath}.unpacked`, "package.json"), "utf8")), {
+    private: true,
+    type: "module",
+  });
   const parsed = readAsarHeaderAndIntegrity(asarPath);
   assert.equal(parsed.headerHash, created.headerHash);
   assert.ok(parsed.headerJson.includes('"algorithm":"SHA256"'));

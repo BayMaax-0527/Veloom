@@ -169,12 +169,7 @@ async function loadUrl(location: string, signal: AbortSignal) {
   for (let hop = 0; hop <= 2; hop += 1) {
     if (!isExplicitLoopbackHttp(current)) {
       const proxyActive = await resolveEffectiveProxyActive({ targetUrl: current.href });
-      const target = await resolveSafePublicHttpTarget(
-        current.href,
-        undefined,
-        proxyActive,
-        !proxyActive ? signal : undefined
-      );
+      const target = await resolveSafePublicHttpTarget(current.href, undefined, proxyActive, signal);
       if (!proxyActive && target.pinnedAddress) {
         const pinnedRes = await pinnedCalendarGet(
           target.url,

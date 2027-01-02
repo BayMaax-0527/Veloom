@@ -15,6 +15,7 @@ import {
   assertInsideProject,
   type MainRuntime,
   registeredRoot,
+  resolvePoolEventSession,
   stopActiveFileWatcher,
 } from "./MainRuntime.js";
 import { syncAppAttentionBadge } from "./MainRuntimeSystem.js";
@@ -499,6 +500,11 @@ export function createWindow(rt: MainRuntime): void {
     }
     if (rt.mainWindow === createdWin) rt.mainWindow = null;
   });
+  const isPopupOwnedSession = (rawSessionId: string): boolean => {
+    if (typeof rt.loomCore?.isPopupLoomiSession !== "function") return false;
+    const resolvedId = resolvePoolEventSession(rt, rawSessionId);
+    return rt.loomCore.isPopupLoomiSession(resolvedId) || rt.loomCore.isPopupLoomiSession(rawSessionId);
+  };
   rt.mainWindow.webContents.on("did-start-navigation", (_event, _url, isInPlace, isMainFrame) => {
     if (isMainFrame && !isInPlace) {
       stopActiveFileWatcher(rt);
@@ -508,12 +514,12 @@ export function createWindow(rt: MainRuntime): void {
         rt.terminalManager?.disposeByOwner("main");
       }
       for (const [reqId, pending] of Array.from(rt.pendingPermissions?.entries() ?? [])) {
-        if (rt.loomCore?.isPopupLoomiSession?.(pending.sessionId)) continue;
+        if (isPopupOwnedSession(pending.sessionId)) continue;
         rt.pendingPermissions.delete(reqId);
         pending.resolve(null);
       }
       for (const [reqId, pending] of Array.from(rt.pendingElicitations?.entries() ?? [])) {
-        if (rt.loomCore?.isPopupLoomiSession?.(pending.sessionId)) continue;
+        if (isPopupOwnedSession(pending.sessionId)) continue;
         rt.pendingElicitations.delete(reqId);
         pending.resolve({ action: "cancel" });
       }

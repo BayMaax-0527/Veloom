@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { resolve } from "node:path";
-import { runApiTurn } from "@veloom/acp-gateway";
+import { formatTurnInboxItemsForModel, runApiTurn } from "@veloom/acp-gateway";
 import {
   evaluatePrivacySignals,
   isLocalOnlyModelEndpoint,
@@ -260,6 +260,7 @@ export async function runDesktopDirectSubagent(
     signal: params.signal,
   });
   const privacyEnabled = isPrivacyModeEnabled(rt.cachedPreferences);
+  const isLocalEndpoint = isLocalOnlyModelEndpoint(params.profile.baseUrl);
   const subagentIsPrivate =
     privacyEnabled &&
     (hasSessionPrivacyTainted(rt, params.rootSessionId) ||
@@ -267,11 +268,15 @@ export async function runDesktopDirectSubagent(
         texts: [params.systemPrompt, ...params.messages.map((m) => m.content)],
         hasLocalOnlyMaterial: params.localOnly,
       }).isPrivate);
-  const piiShield =
-    subagentIsPrivate && !isLocalOnlyModelEndpoint(params.profile.baseUrl)
-      ? createReversiblePiiShield()
-      : null;
-  const textUnmasker = piiShield ? piiShield.createStreamUnmasker() : null;
+  let piiShield = subagentIsPrivate && !isLocalEndpoint ? createReversiblePiiShield() : null;
+  let textUnmasker = piiShield ? piiShield.createStreamUnmasker() : null;
+  const ensureSubagentShield = () => {
+    if (!piiShield && !isLocalEndpoint) {
+      piiShield = createReversiblePiiShield();
+      textUnmasker = piiShield.createStreamUnmasker();
+    }
+    return piiShield;
+  };
 
   const toolset = {
     ...rawToolset,
@@ -282,10 +287,10 @@ export async function runDesktopDirectSubagent(
       const rawPathArg =
         typeof actualArgs.path === "string"
           ? actualArgs.path
-          : typeof toolArgs.outputPath === "string"
-            ? toolArgs.outputPath
-            : typeof toolArgs.filePath === "string"
-              ? toolArgs.filePath
+          : typeof actualArgs.outputPath === "string"
+            ? actualArgs.outputPath
+            : typeof actualArgs.filePath === "string"
+              ? actualArgs.filePath
               : "";
       const isOutsideProject = Boolean(
         rawPathArg.trim() &&
@@ -298,9 +303,20 @@ export async function runDesktopDirectSubagent(
             taintGuard.markTainted(toolName);
             rt.subagents?.recordTaintedSource?.(params.agentId, toolName);
           }
-          return piiShield && res.outputText
-            ? { ...res, outputText: piiShield.mask(res.outputText).text }
-            : res;
+          if (res.outputText && !isLocalEndpoint) {
+            let activeShield = piiShield;
+            if (
+              !activeShield &&
+              privacyEnabled &&
+              evaluatePrivacySignals({ texts: [res.outputText] }).isPrivate
+            ) {
+              activeShield = ensureSubagentShield();
+            }
+            if (activeShield) {
+              return { ...res, outputText: activeShield.mask(res.outputText).text };
+            }
+          }
+          return res;
         })
       );
     },
@@ -328,7 +344,7 @@ export async function runDesktopDirectSubagent(
     const effectiveMessages = piiShield
       ? params.messages.map((m) => ({
           ...m,
-          content: m.content ? piiShield.mask(m.content).text : m.content,
+          content: m.content ? piiShield!.mask(m.content).text : m.content,
         }))
       : params.messages;
     let text = "";
@@ -349,6 +365,22 @@ export async function runDesktopDirectSubagent(
       getTools: toolset.getTools,
       executeTool: toolset.executeTool,
       inbox: params.inbox,
+      resolveInboxItemsForModel: async (items) => {
+        const formatted = formatTurnInboxItemsForModel(items);
+        if (!formatted) return null;
+        let activeShield = piiShield;
+        if (
+          !activeShield &&
+          privacyEnabled &&
+          !isLocalEndpoint &&
+          (hasSessionPrivacyTainted(rt, params.rootSessionId) ||
+            evaluatePrivacySignals({ texts: [formatted], hasLocalOnlyMaterial: params.localOnly }).isPrivate)
+        ) {
+          activeShield = ensureSubagentShield();
+        }
+        if (!activeShield) return null;
+        return { role: "user", content: activeShield.mask(formatted).text };
+      },
       toolDispatchBudget: baseRounds,
       maxParallelToolCalls,
       defaultToolTimeoutMs: 120_000,

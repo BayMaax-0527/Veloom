@@ -37,7 +37,9 @@ function Handoff({ item, dismiss }: { item: HistoryPreviewEvent; dismiss: () => 
           ? "summary"
           : "independent"
   );
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selected, setSelected] = useState<string[]>(() =>
+    item.materials.filter((a) => a.selectable).map((a) => a.id)
+  );
   const [submitFailed, setSubmitFailed] = useState(false);
   const pending = useRef(false);
   const answer = async (allow: boolean) => {

@@ -10,6 +10,7 @@ import {
   BLOCKED_CHECK_FLOOR,
   buildGoalRoundPrompt,
   clampGoalMaxRounds,
+  computeRetryGoalRollback,
   DEFAULT_GOAL_MAX_ROUNDS,
   type GoalSlashParseResult,
   MAX_GOAL_ROUNDS_CAP,
@@ -17,6 +18,8 @@ import {
   parsePersistedGoal,
   parseSuspendedGoals,
   readReplicationFiles,
+  type RetryDiscardedGoalMessage,
+  rewriteReplicationGoalMessageId,
   serializeGoalForDb,
   VALID_GOAL_STATUSES,
 } from "./GoalDriverHelpers.js";
@@ -478,6 +481,96 @@ export class GoalDriver {
     return { ok: true, cleared: previous !== null };
   }
 
+  rollbackGoalsForRetry(
+    sessionId: string,
+    discardedMessages: readonly RetryDiscardedGoalMessage[],
+    fromIndex: number
+  ): { commit: () => void; restore: () => void } {
+    this.cancelPendingRound(sessionId);
+    const current = this.loadGoal(sessionId);
+    const stack = [...(this.suspended.get(sessionId) ?? [])];
+    if (!current && stack.length === 0) return { commit: () => {}, restore: () => {} };
+    const existingInputs = this.inputs.get(sessionId);
+    const savedInputs = existingInputs
+      ? new Map([...existingInputs.entries()].map(([k, v]) => [k, [...v]]))
+      : undefined;
+
+    const plan = computeRetryGoalRollback({ current, stack, discardedMessages, fromIndex });
+    if (!plan.changed) return { commit: () => {}, restore: () => {} };
+
+    if (plan.keptStack.length > 0) this.suspended.set(sessionId, plan.keptStack);
+    else this.suspended.delete(sessionId);
+
+    if (plan.currentRolledBack) {
+      this.disarmSession(sessionId);
+      if (plan.nextForeground) {
+        this.saveGoal(sessionId, plan.nextForeground);
+      } else {
+        this.cache.set(sessionId, null);
+        this.inputs.delete(sessionId);
+        this.opts.setPersistedGoal(sessionId, null);
+        this.emit(sessionId, null);
+      }
+    } else if (plan.nextForeground) {
+      this.saveGoal(sessionId, plan.nextForeground);
+    }
+
+    let settled = false;
+    return {
+      commit: () => {
+        if (settled) return;
+        settled = true;
+        for (const runId of plan.retiredRunIds) this.opts.onGoalRetired?.(sessionId, runId);
+      },
+      restore: () => {
+        if (settled) return;
+        settled = true;
+        this.cancelPendingRound(sessionId);
+        this.disarmSession(sessionId);
+        if (stack.length > 0) this.suspended.set(sessionId, [...stack]);
+        else this.suspended.delete(sessionId);
+        if (savedInputs) this.inputs.set(sessionId, savedInputs);
+        else this.inputs.delete(sessionId);
+        if (current) {
+          this.saveGoal(sessionId, {
+            ...current,
+            activation: "disarmed",
+            status: current.status === "active" ? "paused" : current.status,
+            updatedAt: Date.now(),
+          });
+        } else {
+          this.cache.set(sessionId, null);
+          this.opts.setPersistedGoal(sessionId, null);
+          this.emit(sessionId, null);
+        }
+      },
+    };
+  }
+
+  rebindReplicationMessageId(sessionId: string, oldMessageId: string, newMessageId: string): void {
+    if (!oldMessageId || !newMessageId || oldMessageId === newMessageId) return;
+    const current = this.loadGoal(sessionId);
+    const stack = this.suspended.get(sessionId);
+    if (!current && !stack?.length) return;
+    let stackChanged = false;
+    if (stack?.length) {
+      const nextStack = stack.map((item) => {
+        const res = rewriteReplicationGoalMessageId(item, oldMessageId, newMessageId);
+        if (res.changed) stackChanged = true;
+        return res.goal;
+      });
+      if (stackChanged) this.suspended.set(sessionId, nextStack);
+    }
+    if (current) {
+      const res = rewriteReplicationGoalMessageId(current, oldMessageId, newMessageId);
+      if (res.changed || stackChanged) {
+        this.cache.set(sessionId, { ...res.goal });
+        this.persistGoal(sessionId, res.goal);
+        if (res.changed) this.emit(sessionId, { ...res.goal });
+      }
+    }
+  }
+
   cancelPendingRound(sessionId: string, options?: { replayNotices?: boolean }): void {
     this.purgeQueuedGoalRounds(sessionId, options?.replayNotices ?? true);
     const controller = this.pendingWaits.get(sessionId);
@@ -566,12 +659,43 @@ export class GoalDriver {
     this.inputs.delete(sessionId);
   }
 
+  retireAllForOverwrite(): void {
+    const retiredRuns: Array<[string, string]> = [];
+    const seenPairs = new Set<string>();
+    const collectRun = (sessionId: string, runId: string) => {
+      const key = `${sessionId}::${runId}`;
+      if (seenPairs.has(key)) return;
+      seenPairs.add(key);
+      retiredRuns.push([sessionId, runId]);
+    };
+    for (const [sessionId, goal] of this.cache) {
+      if (goal?.replication) collectRun(sessionId, goal.id);
+    }
+    for (const [sessionId, list] of this.suspended) {
+      for (const goal of list) {
+        if (goal.replication) collectRun(sessionId, goal.id);
+      }
+    }
+    for (const [sessionId, map] of this.inputs) {
+      for (const runId of map.keys()) collectRun(sessionId, runId);
+    }
+    for (const [sessionId, runId] of retiredRuns) {
+      try {
+        this.opts.onGoalRetired?.(sessionId, runId);
+      } catch {
+        // ignore retirement hook errors during backup overwrite quiesce
+      }
+    }
+  }
+
   disposeAll(): void {
     const affectedSessions = new Set([
       ...this.pendingWaits.keys(),
       ...this.pendingQueuedRounds.keys(),
       ...this.armedSessions,
       ...this.cache.keys(),
+      ...this.suspended.keys(),
+      ...this.inputs.keys(),
     ]);
     for (const sessionId of affectedSessions) this.cancelPendingRound(sessionId, { replayNotices: false });
     this.armedSessions.clear();

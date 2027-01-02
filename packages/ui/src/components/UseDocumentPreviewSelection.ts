@@ -183,18 +183,17 @@ export function useDocumentPreviewSelection({
         reportPreviewSelection(null);
         return;
       }
-      reportPreviewSelection({
+      const chartScope: PromptAttachmentDocScope = {
+        kind: "text",
+        excerpt: summary,
         label: summary.slice(0, 48),
-        buildAttachment: () => ({
-          id: `file:${entry.path}`,
-          kind: "file",
-          name: entry.name,
-          path: entry.path,
-          relativePath: entry.relativePath,
-        }),
+      };
+      reportPreviewSelection({
+        label: chartScope.label,
+        buildAttachment: () => buildScopedFileAttachment(entry, chartScope),
       });
     },
-    [entry.name, entry.path, entry.relativePath, handleChartAnchor, reportPreviewSelection]
+    [entry, handleChartAnchor, reportPreviewSelection]
   );
 
   const handleAskAiForChart = useCallback(

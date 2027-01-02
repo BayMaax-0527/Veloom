@@ -72,6 +72,7 @@ export interface OfficeDocumentToolContext {
   replication?: boolean;
   scratchDir?: string;
   projectRoot: string;
+  dataDir?: string | null;
   authorizedLocalPaths?: ReadonlySet<string>;
   readOnlyMountDirs?: readonly string[];
   permissionPolicy?: PermissionPolicy;
@@ -127,6 +128,7 @@ async function verifyOfficeWriteTarget(params: {
   createDirs: boolean;
   allowMissingDir?: boolean;
   protectedFilePatterns?: string[];
+  dataDir?: string | null;
 }): Promise<{
   realTargetDir: string;
   realTargetPath: string;
@@ -150,6 +152,7 @@ async function verifyOfficeWriteTarget(params: {
     mode: "write",
     allowMissing: params.allowMissing,
     protectedFilePatterns: params.protectedFilePatterns,
+    dataDir: params.dataDir,
   });
 
   const resolvedRoot = resolve(params.projectRoot);
@@ -249,6 +252,7 @@ async function stageAndReplaceWorkspaceFile(params: {
   protectedFilePatterns?: string[];
   stagePrefix: string;
   lockHeld?: boolean;
+  dataDir?: string | null;
 }): Promise<string> {
   const commit = async (): Promise<string> => {
     const verified = await verifyOfficeWriteTarget({
@@ -257,6 +261,7 @@ async function stageAndReplaceWorkspaceFile(params: {
       allowMissing: params.allowMissing,
       createDirs: params.allowMissing,
       protectedFilePatterns: params.protectedFilePatterns,
+      dataDir: params.dataDir,
     });
     const stagePath = join(
       verified.realTargetDir,
@@ -270,6 +275,7 @@ async function stageAndReplaceWorkspaceFile(params: {
         allowMissing: params.allowMissing,
         createDirs: false,
         protectedFilePatterns: params.protectedFilePatterns,
+        dataDir: params.dataDir,
       });
       if (preCommit.realTargetPath !== verified.realTargetPath) {
         throw new Error(`Target path changed during Office write: ${params.targetPath}`);
@@ -305,6 +311,7 @@ async function stageAndReplaceWorkspaceFile(params: {
     allowMissing: params.allowMissing,
     createDirs: params.allowMissing,
     protectedFilePatterns: params.protectedFilePatterns,
+    dataDir: params.dataDir,
   });
   return withPathWriteLock(initial.realTargetPath, commit);
 }
@@ -332,6 +339,7 @@ export async function executeOfficeDocumentTool(
         authorizedLocalPaths: ctx.authorizedLocalPaths,
         readOnlyMountDirs: ctx.readOnlyMountDirs,
         protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
+        dataDir: ctx.dataDir,
       });
     } catch (err) {
       return { isError: true, outputText: err instanceof Error ? err.message : String(err) };
@@ -558,6 +566,7 @@ export async function executeOfficeDocumentTool(
         authorizedLocalPaths: ctx.authorizedLocalPaths,
         readOnlyMountDirs: ctx.readOnlyMountDirs,
         protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
+        dataDir: ctx.dataDir,
       });
       const rawOut =
         typeof args.outputPath === "string" && args.outputPath.trim()
@@ -574,6 +583,7 @@ export async function executeOfficeDocumentTool(
         mode: "write",
         allowMissing: true,
         protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
+        dataDir: ctx.dataDir,
       });
     } catch (err) {
       return { isError: true, outputText: err instanceof Error ? err.message : String(err) };
@@ -638,6 +648,7 @@ export async function executeOfficeDocumentTool(
         authorizedLocalPaths: ctx.authorizedLocalPaths,
         readOnlyMountDirs: ctx.readOnlyMountDirs,
         protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
+        dataDir: ctx.dataDir,
       });
       await verifyOfficeWriteTarget({
         projectRoot: ctx.projectRoot,
@@ -646,6 +657,7 @@ export async function executeOfficeDocumentTool(
         createDirs: false,
         allowMissingDir: true,
         protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
+        dataDir: ctx.dataDir,
       });
       const converted = await convertDoc({
         sofficePath: soffice,
@@ -662,6 +674,7 @@ export async function executeOfficeDocumentTool(
         allowMissing: true,
         protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
         stagePrefix: ".veloom-convert",
+        dataDir: ctx.dataDir,
       });
       const outStat = await stat(writtenPath);
       ctx.onWrite(writtenPath);
@@ -697,6 +710,7 @@ export async function executeOfficeDocumentTool(
         rawPath,
         mode: "write",
         protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
+        dataDir: ctx.dataDir,
       });
     } catch (err) {
       return { isError: true, outputText: err instanceof Error ? err.message : String(err) };
@@ -750,6 +764,7 @@ export async function executeOfficeDocumentTool(
         allowMissing: false,
         createDirs: false,
         protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
+        dataDir: ctx.dataDir,
       });
       const { writtenPath, outStat, formulaErrors } = await withPathWriteLock(
         initialTarget.realTargetPath,
@@ -760,6 +775,7 @@ export async function executeOfficeDocumentTool(
             allowMissing: false,
             createDirs: false,
             protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
+            dataDir: ctx.dataDir,
           });
           const converted = await convertDoc({
             sofficePath: soffice,
@@ -777,6 +793,7 @@ export async function executeOfficeDocumentTool(
             protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
             stagePrefix: ".veloom-recalc",
             lockHeld: true,
+            dataDir: ctx.dataDir,
           });
           const fileStat = await stat(replacedPath);
           const errors = await scanXlsxCachedFormulaErrors(replacedPath);

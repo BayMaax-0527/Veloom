@@ -708,6 +708,15 @@ export function executeHubMergeTabs(
   sourceGroup.activeTabId = pickNextActiveTabId(remainingTabs, prevActive, firstRemovedIdx);
   sourceGroup.revision = rev;
   targetGroup.tabs = mergeTabsDeduplicated(targetGroup.tabs, movedTabs, request.insertIndex);
+  if (!targetGroup.activeSessionId && isDetachedWorkbenchWindowId(request.targetWindowId)) {
+    const movedSessionTab = movedTabs.find(
+      (tab): tab is Extract<(typeof movedTabs)[number], { sessionId: string }> =>
+        "sessionId" in tab && typeof tab.sessionId === "string" && tab.sessionId.length > 0
+    );
+    if (movedSessionTab) {
+      targetGroup.activeSessionId = movedSessionTab.sessionId;
+    }
+  }
   targetGroup.activeTabId = pickPreferredTabId(
     targetGroup.tabs,
     request.activateTabId,

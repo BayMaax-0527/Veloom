@@ -253,8 +253,13 @@ export async function buildScheduledPrompt(
     throw toFriendlyReferenceError(project.path, "项目目录", err);
   }
   const inputs = new Map<string, PromptAttachment>();
+  const privacyInputs = new Map<string, PromptAttachment>();
   const missingReferences: string[] = [];
+  const recordPrivacyInput = (path: string, isDirectory: boolean) => {
+    privacyInputs.set(path, { id: path, kind: "file", name: basename(path), path, isDirectory });
+  };
   const remember = (path: string, isDirectory: boolean) => {
+    recordPrivacyInput(path, isDirectory);
     if (task.selectedSkillId)
       inputs.set(path, { id: path, kind: "file", name: basename(path), path, isDirectory });
   };
@@ -281,6 +286,7 @@ export async function buildScheduledPrompt(
       const path = await resolveProjectPath(root, task.mindmapPath);
       const snapshot = await readEditableText(path);
       JSON.parse(snapshot.content);
+      recordPrivacyInput(path, false);
       sections.push(
         "",
         `## 附带思维导图（${relative(root, path)}）`,
@@ -342,6 +348,8 @@ export async function buildScheduledPrompt(
   return {
     checkCalendarAccess,
     inputs,
+    privacyInputs: [...privacyInputs.values()],
+    privacyPaths: [...privacyInputs.keys()],
     missingReferences,
     prompt: sections.join("\n"),
     approvedPaths: references.map((entry) => entry.path),

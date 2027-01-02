@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { toUnpackedAsarPath } from "./AsarPath.js";
+import { isHeicImageExt } from "./AttachmentTypes.js";
 import {
   selectPages,
   type DocumentReadOptions,
@@ -11,6 +13,7 @@ import {
   type DocumentFigure,
   type DocumentImage,
 } from "./DocumentReadContract.js";
+import { isHeicBuffer, MAX_HEIC_SOURCE_BYTES, transcodeHeicFileToJpegBufferShared } from "./HeicTranscode.js";
 import { pdfTextInBox } from "./ScopedAttachmentHelpers.js";
 import { detectImageMime } from "./ImageMimeSniff.js";
 
@@ -71,15 +74,20 @@ export function linkedFigure(
     },
   };
 }
+
 export async function loadImageFile(path: string, signal?: AbortSignal) {
   signal?.throwIfAborted();
+  const ext = extname(path).toLowerCase();
+  const isHeicExt = isHeicImageExt(ext);
+  const maxRawBytes = isHeicExt ? MAX_HEIC_SOURCE_BYTES : MAX_IMAGE_BYTES;
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  let bytes: Buffer;
   try {
     const info = await handle.stat();
-    if (!info.isFile() || info.size <= 0 || info.size > MAX_IMAGE_BYTES) {
+    if (!info.isFile() || info.size <= 0 || info.size > maxRawBytes) {
       throw new Error("图片文件无效或超出安全解码范围");
     }
-    const bytes = Buffer.alloc(info.size);
+    bytes = Buffer.alloc(info.size);
     let offset = 0;
     while (offset < info.size) {
       signal?.throwIfAborted();
@@ -88,10 +96,18 @@ export async function loadImageFile(path: string, signal?: AbortSignal) {
       offset += bytesRead;
     }
     if (offset !== info.size) throw new Error("图片文件在读取过程中发生变化");
-    return bytes;
   } finally {
     await handle.close();
   }
+  if (isHeicExt || isHeicBuffer(bytes)) {
+    const transcoded = await transcodeHeicFileToJpegBufferShared(path, {
+      maxSourceBytes: MAX_HEIC_SOURCE_BYTES,
+      maxOutputBytes: MAX_IMAGE_BYTES,
+      signal,
+    });
+    return transcoded.buffer;
+  }
+  return bytes;
 }
 function readHeaderDimensions(bytes: Buffer, mime: string): { width: number; height: number } | null {
   if (mime === "image/png" && bytes.length >= 24) {
@@ -205,7 +221,10 @@ export async function readPdf<T>(
   consume: (content: DocumentContent) => Promise<T>
 ): Promise<T> {
   const pdf = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const assets = dirname(pdfPackage());
+  const rawAssets = dirname(pdfPackage());
+  const assets = toUnpackedAsarPath(join(rawAssets, "cmaps")).endsWith("cmaps")
+    ? dirname(toUnpackedAsarPath(join(rawAssets, "cmaps")))
+    : rawAssets;
   const job = pdf.getDocument({
     url: pathToFileURL(opts.filePath).href,
     cMapUrl: join(assets, "cmaps") + "/",

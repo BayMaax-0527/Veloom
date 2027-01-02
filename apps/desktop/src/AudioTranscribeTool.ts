@@ -34,7 +34,9 @@ export const AUDIO_TRANSCRIBE_TOOL_DEFINITION: ApiToolDefinition = {
 export interface AudioTranscribeToolContext {
   offlineOnly?: boolean;
   projectRoot: string;
+  dataDir?: string | null;
   authorizedLocalPaths?: ReadonlySet<string>;
+  readOnlyMountDirs?: readonly string[];
   permissionPolicy?: PermissionPolicy;
   signal?: AbortSignal;
   transcribeAudioFile?: (
@@ -64,7 +66,9 @@ export async function executeAudioTranscribeTool(
       rawPath,
       mode: "read",
       authorizedLocalPaths: ctx.authorizedLocalPaths,
+      readOnlyMountDirs: ctx.readOnlyMountDirs,
       protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
+      dataDir: ctx.dataDir,
     });
   } catch (err) {
     return { isError: true, outputText: err instanceof Error ? err.message : String(err) };

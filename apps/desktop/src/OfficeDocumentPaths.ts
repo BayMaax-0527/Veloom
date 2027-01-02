@@ -1,6 +1,7 @@
 import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ApiToolDefinition } from "@veloom/acp-gateway";
+import { DOCUMENT_CONVERT_TARGET_FORMATS } from "@veloom/shared/OfficeEditTypes.js";
 import {
   loadBoundedOfficeZip,
   readBoundedZipText,
@@ -38,18 +39,7 @@ export const RENDERABLE_EXTS = new Set([
 
 export const RECALCULABLE_EXTS = new Set([".xlsx", ".xls", ".ods"]);
 
-export const ALLOWED_CONVERT_FORMATS = new Set([
-  "pdf",
-  "docx",
-  "xlsx",
-  "pptx",
-  "html",
-  "txt",
-  "odt",
-  "ods",
-  "odp",
-  "csv",
-]);
+export const ALLOWED_CONVERT_FORMATS = new Set<string>(DOCUMENT_CONVERT_TARGET_FORMATS);
 
 const MAX_RENDER_PAGES = 8;
 const DEFAULT_RENDER_PAGES = [1, 2, 3, 4];
@@ -80,12 +70,18 @@ export const OFFICE_DOCUMENT_TOOL_DEFINITIONS: readonly ApiToolDefinition[] = [
           description: "Relative project path or authorized absolute file path",
         },
         pages: {
-          anyOf: [{ type: "array", items: { type: "number" } }, { type: "string" }],
-          description: "Optional 1-based page numbers (e.g. [1, 2, 3] or '1-4')",
+          anyOf: [{ type: "array", items: { type: "number" } }, { type: "string" }, { type: "number" }],
+          description: "Optional 1-based page numbers (e.g. [1, 2, 3], '1-4', or 1)",
         },
-        sheet: { type: "string", description: "Worksheet name or 1-based number" },
+        sheet: {
+          anyOf: [{ type: "string" }, { type: "number" }],
+          description: "Worksheet name or 1-based number",
+        },
         range: { type: "string", description: "Excel A1 range, optionally qualified with the sheet name" },
-        chart: { type: "string", description: "Excel chart name, title or 1-based number" },
+        chart: {
+          anyOf: [{ type: "string" }, { type: "number" }],
+          description: "Excel chart name, title or 1-based number",
+        },
         dpi: {
           type: "number",
           description: "Rasterization DPI (72..220, default 144)",

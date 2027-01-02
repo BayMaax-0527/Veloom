@@ -15,14 +15,19 @@ const QUARANTINE_DURATION_MS = 5 * 60 * 1000;
 const VOLATILE_AUTH_HEADER_RE =
   /^(?:authorization|proxy-authorization|x-api-key|api-key|cookie|x-auth-token)$/i;
 
-function normalizeHeadersForFingerprint(headers?: Record<string, string>): Array<[string, string]> {
+function normalizeHeadersForFingerprint(
+  headers?: Record<string, string>,
+  hashAuthValues = false
+): Array<[string, string]> {
   if (!headers) return [];
   return Object.entries(headers)
     .map(([k, v]): [string, string] => {
       const lower = k.trim().toLowerCase();
       const val = String(v ?? "");
       if (VOLATILE_AUTH_HEADER_RE.test(lower) || /^bearer\s+/i.test(val.trim())) {
-        return [lower, "<auth>"];
+        if (!hashAuthValues) return [lower, "<auth>"];
+        const digest = createHash("sha256").update(val.trim()).digest("hex").slice(0, 32);
+        return [lower, `sha256:${digest}`];
       }
       return [lower, val];
     })
@@ -95,11 +100,7 @@ function collectLocalScriptMtimes(srv: McpServerConfig): Array<[string, number]>
   return mtimes;
 }
 
-/**
- * Computes a deterministic server fingerprint including config fields and local script mtimes.
- * Hashes secret values via SHA-256 without storing any credential or env value in the cache.
- */
-export function computeMcpServerFingerprint(srv: McpServerConfig): string {
+function buildMcpFingerprint(srv: McpServerConfig, hashAuthValues: boolean): string {
   const scriptMtimes = collectLocalScriptMtimes(srv);
   return createHash("sha256")
     .update(
@@ -112,13 +113,29 @@ export function computeMcpServerFingerprint(srv: McpServerConfig): string {
         url: srv.url ?? "",
         httpMode: srv.httpMode ?? "",
         env: Object.entries(srv.env ?? {}).sort(),
-        headers: normalizeHeadersForFingerprint(srv.headers),
+        headers: normalizeHeadersForFingerprint(srv.headers, hashAuthValues),
         connectTimeoutMs: srv.connectTimeoutMs ?? 0,
         toolTimeoutMs: srv.toolTimeoutMs ?? 0,
         scriptMtimes,
       })
     )
     .digest("hex");
+}
+
+/**
+ * Computes a deterministic catalog-cache server fingerprint including config fields and local script mtimes.
+ * Elides volatile auth header values so OAuth Bearer token rotations keep cached tool schemas & circuit state.
+ */
+export function computeMcpServerFingerprint(srv: McpServerConfig): string {
+  return buildMcpFingerprint(srv, false);
+}
+
+/**
+ * Computes a live connection fingerprint for SessionMcpPool that includes irreversible SHA-256 digests
+ * of volatile auth headers so OAuth token rotations reconnect live transports without storing plaintext secrets.
+ */
+export function computeMcpConnectionFingerprint(srv: McpServerConfig): string {
+  return buildMcpFingerprint(srv, true);
 }
 
 function sanitizeCachedTools(tools: readonly McpLazyToolDef[]): McpLazyToolDef[] {

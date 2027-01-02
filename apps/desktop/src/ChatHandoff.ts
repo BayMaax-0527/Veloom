@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import { resolveModelContextWindow } from "@veloom/shared/ModelRegistry.js";
+import { isBlockedSensitiveHostPath } from "@veloom/shared/SensitivePathRules.js";
 import type {
   ApiProviderProfile,
   HistoryPreviewEvent,
@@ -10,6 +11,7 @@ import type {
   SessionRecord,
   TimelineBlock,
 } from "@veloom/shared/Types.js";
+import { isContainedPathForPlatform } from "@veloom/shared/WinFsHelpers.js";
 import { type HistoryScope, historyId, historyText, scopedHistory } from "./ConversationHistory.js";
 import { type MainRuntime, sendEvent } from "./MainRuntime.js";
 
@@ -90,6 +92,9 @@ export function createContinuationSession(
   return { ok: true, session: updated, handoffSummary };
 }
 
+export function computeHistoryRecipient(stream: string, profile?: ApiProviderProfile | null): string {
+  return recipient(stream, profile);
+}
 function recipient(stream: string, profile?: ApiProviderProfile | null) {
   return profile
     ? createHash("sha256")
@@ -300,6 +305,18 @@ export async function prepareHandoff(
   if (changed) {
     const snapshot = JSON.stringify([rt.db.historyScope(id), rt.db.listMessages(id)]);
     const byId = new Map(raw.map((m) => [m.id, m]));
+    const projectRecord = rt.db.getProject?.(session.projectId);
+    const projectRoot = projectRecord?.path ?? null;
+    const isSafeCarryoverPath = (rawPath?: string) => {
+      const cleaned = rawPath?.trim();
+      if (!cleaned) return false;
+      if (projectRoot && isContainedPathForPlatform(cleaned, projectRoot)) return true;
+      return !isBlockedSensitiveHostPath({
+        realTargetPath: cleaned,
+        dataDir: rt.dataDir,
+        ...(projectRoot ? { allowedDataSubdirs: [projectRoot] } : {}),
+      }).blocked;
+    };
     const materials = visible.flatMap((m) => {
       const original = byId.get(m.id)!;
       const prior = previous?.materials[historyId(m)];
@@ -311,7 +328,12 @@ export async function prepareHandoff(
               {
                 id: historyId(m) + ":" + i,
                 name: a.name,
-                selectable: Boolean(profile && !a.path && (a.kind === "pasted_text" || a.kind === "image")),
+                selectable: Boolean(
+                  (a.kind === "file" && (Boolean(a.relativePath) || isSafeCarryoverPath(a.path))) ||
+                    (profile &&
+                      ((!a.path && (a.kind === "pasted_text" || a.kind === "image")) ||
+                        (a.kind === "image" && isSafeCarryoverPath(a.path))))
+                ),
               },
             ]
       );
@@ -332,7 +354,7 @@ export async function prepareHandoff(
     ]
       .filter(Boolean)
       .join(" · ");
-    const projectName = rt.db.getProject?.(session.projectId)?.name;
+    const projectName = projectRecord?.name;
     const choice = await decide(
       rt,
       {
@@ -356,8 +378,9 @@ export async function prepareHandoff(
       throw new Error(t("rt.handoff.changedRetry"));
     for (const m of visible) {
       const key = historyId(m);
-      if (m.attachments?.length)
-        scope.materials[key] = materials
+      const originalAtts = byId.get(m.id)?.attachments;
+      if (m.attachments?.length && originalAtts?.length) {
+        const kept = materials
           .filter(
             (item) =>
               item.selectable &&
@@ -366,6 +389,12 @@ export async function prepareHandoff(
               choice.selected.includes(item.id)
           )
           .map((item) => Number(item.id.split(":").at(-1)));
+        if (choice.mode === "full" && kept.length === originalAtts.length && !previous?.materials[key]) {
+          delete scope.materials[key];
+        } else {
+          scope.materials[key] = kept;
+        }
+      }
     }
     restrictsHistory = choice.mode !== "full";
     if (restrictsHistory) {
@@ -425,13 +454,25 @@ export async function prepareHandoff(
     needFreshAcpSession: Boolean(
       !brief && !skipForNativeCommand && (restrictsHistory || (previous && previous.stream !== stream))
     ),
-    commit(opts?: { unverified?: boolean; model?: string | null }) {
+    commit(opts?: {
+      unverified?: boolean;
+      model?: string | null;
+      provider?: import("@veloom/shared/Types.js").ProviderId;
+      profile?: ApiProviderProfile | null;
+    }) {
       if (brief || skipForNativeCommand) return;
+      const nextProvider = opts?.provider !== undefined ? opts.provider : scope.provider;
       const nextModel = opts?.model !== undefined ? opts.model : scope.model;
+      const nextRecipient = opts?.unverified
+        ? "unverified"
+        : opts?.provider !== undefined || opts?.profile !== undefined
+          ? recipient(salt, opts?.profile ?? null)
+          : scope.recipient;
       const nextScope: HistoryScope = {
         ...scope,
+        provider: nextProvider,
         model: nextModel,
-        ...(opts?.unverified ? { recipient: "unverified" } : {}),
+        recipient: nextRecipient,
       };
       if (
         opts?.unverified ||

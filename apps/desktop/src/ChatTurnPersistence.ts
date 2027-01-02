@@ -166,6 +166,9 @@ export function saveTurnAssistant(
     assistant,
     acpSessionId,
     onBackupSessionCreated: retry.onBackupSessionCreated,
+    onUserMessageReplaced: (oldId, newId) => {
+      rt.goalDriver?.rebindReplicationMessageId?.(sessionId, oldId, newId);
+    },
   });
   if (retry.targetOverride) {
     const updated = rt.db.getSession(sessionId);
@@ -301,35 +304,56 @@ export function scheduleApiAutoTitleTask(
     (hasSessionPrivacyTainted(rt, sessionId) ||
       evaluatePrivacySignals({ texts: [userText, assistantText] }).isPrivate);
 
-  if (privacyTriggered) {
-    const isLocalCurrent = isLocalOnlyModelEndpoint(profile.baseUrl);
-    if (!isLocalCurrent) {
-      // Mask PII before sending to cloud auto-title, and prefer configured local privacy API model if any.
+  const hasLightRoute = Boolean(rt.cachedPreferences.modelRouting?.lightProfileId?.trim());
+  const isLocalCurrent = isLocalOnlyModelEndpoint(profile.baseUrl);
+  if ((privacyTriggered && !isLocalCurrent) || hasLightRoute) {
+    if (typeof rt.configStore?.listApiProfiles === "function") {
       void rt.configStore
         .listApiProfiles()
-        .then((allProfiles) => {
-          const resolved = resolveConfiguredPrivacyTarget({
-            prefs: rt.cachedPreferences,
-            scope: "chat",
-            profiles: allProfiles,
-          });
+        .then(async (allProfiles) => {
+          const { resolveConfiguredLightModelTarget } = await import("./ModelFailoverRouter.js");
           let targetProfile = profile;
           let targetProviderId = providerId;
           let targetModelId = modelId;
-          if (resolved.target?.profile && isLocalOnlyModelEndpoint(resolved.target.profile.baseUrl)) {
-            targetProfile = resolved.target.profile;
-            targetProviderId = resolved.target.providerId;
-            targetModelId = resolved.target.modelId;
-          } else {
-            const shield = createReversiblePiiShield();
-            userText = shield.mask(userText).text;
-            assistantText = shield.mask(assistantText).text;
+          let titleShield: ReturnType<typeof createReversiblePiiShield> | null = null;
+          let pickedLocalPrivacy = false;
+          if (privacyTriggered && !isLocalCurrent) {
+            const resolved = resolveConfiguredPrivacyTarget({
+              prefs: rt.cachedPreferences,
+              scope: "chat",
+              profiles: allProfiles,
+            });
+            if (resolved.target?.profile && isLocalOnlyModelEndpoint(resolved.target.profile.baseUrl)) {
+              targetProfile = resolved.target.profile;
+              targetProviderId = resolved.target.providerId;
+              targetModelId = resolved.target.modelId;
+              pickedLocalPrivacy = true;
+            }
+          }
+          if (!pickedLocalPrivacy && hasLightRoute) {
+            const light = resolveConfiguredLightModelTarget({
+              primaryProfile: profile,
+              allProfiles,
+              routing: rt.cachedPreferences.modelRouting,
+              requireLocal: isLocalCurrent,
+            });
+            if (light) {
+              targetProfile = light.profile;
+              targetProviderId = `api:${light.profile.id}`;
+              targetModelId = light.modelId;
+            }
+          }
+          if (privacyTriggered && !isLocalOnlyModelEndpoint(targetProfile.baseUrl)) {
+            titleShield = createReversiblePiiShield();
+            userText = titleShield.mask(userText).text;
+            assistantText = titleShield.mask(assistantText).text;
           }
           return runApiAutoSessionTitleTask(
             {
               autoTitleEligibleSessions: rt.autoTitleEligibleSessions,
               getSession: (id) => rt.db.getSession(id),
-              renameSession: (id, nextTitle) => rt.db.renameSession(id, nextTitle),
+              renameSession: (id, nextTitle) =>
+                rt.db.renameSession(id, titleShield ? titleShield.unmask(nextTitle) : nextTitle),
               emitSessionUpdated: (id, updated) =>
                 sendEvent(rt, { type: "session_updated", sessionId: id, session: updated }),
               recordUsage: (usage, durationMs) => {
@@ -364,7 +388,7 @@ export function scheduleApiAutoTitleTask(
               providerId: targetProviderId,
               userText,
               assistantText,
-              attachments: [],
+              attachments: privacyTriggered ? [] : attachments,
               customInstructions: rt.cachedPreferences.agent?.customInstructions ?? null,
             }
           );

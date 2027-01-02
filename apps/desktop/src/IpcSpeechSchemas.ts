@@ -9,6 +9,8 @@ const speechStartSessionSchema = z
     language: speechLanguageEnum.optional(),
     projectId: z.string().max(256).nullish(),
     projectRoot: z.string().max(2048).nullish(),
+    privacyProtected: z.boolean().optional(),
+    domain: z.enum(["work", "personal"]).optional(),
     recordAudioPath: z.string().max(2048).nullish(),
   })
   .nullish();

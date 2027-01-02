@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { t } from "@veloom/shared/I18nRuntime.js";
-import { resolveModelContextWindow } from "@veloom/shared/ModelRegistry.js";
+import { findModelSpec, normalizeModelKey, resolveModelContextWindow } from "@veloom/shared/ModelRegistry.js";
 import type { UsageInfo } from "@veloom/shared/CoreTypes.js";
 import {
   isSafeCitationHttpUrl,
@@ -166,6 +166,14 @@ function responsesUsage(
   };
 }
 
+function modelSupportsResponsesReasoning(modelId: string): boolean {
+  const spec = findModelSpec(modelId);
+  if (spec) return spec.supportsReasoning;
+  const normalized = normalizeModelKey(modelId);
+  if (/^gpt-4(?:[.-]|o|$)/i.test(normalized)) return false;
+  return /^(?:o[134](?:[-.]|$)|gpt-(?:[5-9]|\d{2,})(?:[-.]|$)|.*codex\b)/i.test(normalized);
+}
+
 export async function requestOpenAiResponses(options: ResponsesApiRequestOptions): Promise<ApiCompletion> {
   const { profile, callbacks, signal } = options;
   const model = options.modelId || profile.defaultModel || profile.models[0];
@@ -181,17 +189,19 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
   }
 
   const tools = buildResponsesTools(options.tools, options.nativeWebSearch);
+  const supportsReasoning = modelSupportsResponsesReasoning(model);
   const body: Record<string, unknown> = {
     model,
     input: toResponsesInputItems(options.wireMessages),
     store: false,
-    ...(tools.length ? { tools, include: ["reasoning.encrypted_content"] } : {}),
+    ...(tools.length ? { tools } : {}),
+    ...(tools.length && supportsReasoning ? { include: ["reasoning.encrypted_content"] } : {}),
     stream: true,
   };
   if (options.systemPrompt.trim()) {
     body.instructions = options.systemPrompt.trim();
   }
-  if (options.thoughtLevel) {
+  if (supportsReasoning && options.thoughtLevel) {
     const effort = options.thoughtLevel.toLowerCase();
     if (!["off", "none", "disabled"].includes(effort)) body.reasoning = { effort };
     else if (usesGpt6Responses(profile, model)) body.reasoning = { effort: "none" };
@@ -199,38 +209,54 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
 
   const fetchImpl = options.fetchImpl ?? fetch;
   const headerTimeoutMs = options.headerTimeoutMs ?? 60_000;
-  const res = await fetchWithResilience({
-    // Create a fresh per-attempt header timeout inside fetchImpl so queue wait and retry
-    // backoffs do not exhaust a single shared timeout across attempts.
-    fetchImpl: async (reqUrl, reqInit) => {
-      const headerGuard = createHeaderTimeoutSignal(signal, headerTimeoutMs);
-      try {
-        return await fetchImpl(reqUrl, { ...(reqInit ?? {}), signal: headerGuard.signal });
-      } finally {
-        headerGuard.clear();
-      }
-    },
-    url,
-    init: {
-      method: "POST",
-      headers,
-      body: JSON.stringify(body),
-    },
-    providerName: profile.name,
-    modelId: model,
-    priority: options.priority,
-    signal,
-    maxRetries: options.maxRetries,
-    sleep: options.retrySleep,
-    breaker: options.breaker,
-    onRetry: (info) => {
-      const sec = (info.delayMs / 1000).toFixed(1);
-      callbacks?.onStage?.(
-        "waiting_response",
-        `${profile.name} ${info.reason}，${sec}s 后第 ${info.attempt}/${info.maxRetries} 次重试…`
-      );
-    },
-  });
+  const sendResponsesRequest = () =>
+    fetchWithResilience({
+      // Create a fresh per-attempt header timeout inside fetchImpl so queue wait and retry
+      // backoffs do not exhaust a single shared timeout across attempts.
+      fetchImpl: async (reqUrl, reqInit) => {
+        const headerGuard = createHeaderTimeoutSignal(signal, headerTimeoutMs);
+        try {
+          return await fetchImpl(reqUrl, { ...(reqInit ?? {}), signal: headerGuard.signal });
+        } finally {
+          headerGuard.clear();
+        }
+      },
+      url,
+      init: {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+      },
+      providerName: profile.name,
+      modelId: model,
+      priority: options.priority,
+      signal,
+      maxRetries: options.maxRetries,
+      sleep: options.retrySleep,
+      breaker: options.breaker,
+      onRetry: (info) => {
+        const sec = (info.delayMs / 1000).toFixed(1);
+        callbacks?.onStage?.(
+          "waiting_response",
+          `${profile.name} ${info.reason}，${sec}s 后第 ${info.attempt}/${info.maxRetries} 次重试…`
+        );
+      },
+    });
+
+  let res = await sendResponsesRequest();
+  if (
+    (res.status === 400 || res.status === 422) &&
+    (body.reasoning !== undefined || body.include !== undefined)
+  ) {
+    const errDetail = await readErrorBody(res);
+    if (/(?:reasoning|encrypted_content|include)/i.test(errDetail)) {
+      delete body.reasoning;
+      delete body.include;
+      res = await sendResponsesRequest();
+    } else {
+      throw new Error(formatFriendlyUpstreamError(profile.name, res.status, errDetail));
+    }
+  }
 
   if (!res.ok) {
     throw new Error(formatFriendlyUpstreamError(profile.name, res.status, await readErrorBody(res)));

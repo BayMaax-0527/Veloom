@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { extname } from "node:path";
 import type {
   IngestMarkdownToLoomiInput,
@@ -22,7 +23,11 @@ import {
   type MediaTranscriptHost,
   transcribeWorkspaceMediaToMarkdown,
 } from "./MediaTranscriptIngest.js";
-import { assertDetachedWindowProjectRoot, createScopedIpcRegistrar } from "./SecureIpc.js";
+import {
+  assertDetachedWindowProjectRoot,
+  createScopedIpcRegistrar,
+  resolveIpcSenderWindowId,
+} from "./SecureIpc.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { SPEECH_EVENT_CANCELLED_PREFIX, SpeechService } from "./SpeechService.js";
 import { hasLocalOnlyTurnMaterial } from "./WebSearchTurnRuntime.js";
@@ -307,18 +312,23 @@ export function registerSpeechIpc(rt: MainRuntime): void {
 
   handleShared("veloom:speech:startSession", async (event, rawInput?: SpeechStartSessionInput) => {
     const popup = rt.loomiPopup?.webContents === event.sender;
+    const senderWindowId = !popup ? resolveIpcSenderWindowId(rt, event) : null;
+    const detachedProjectId =
+      senderWindowId && senderWindowId !== "main"
+        ? (rt.workbenchHub?.getState(senderWindowId)?.group.projectId ?? null)
+        : null;
+    const popupFallbackProjectId = popup ? (rt.activeProjectId ?? null) : null;
     let validatedInput: SpeechStartSessionInput | undefined = rawInput ? { ...rawInput } : undefined;
     const requestedEngine =
       validatedInput?.engine ?? rt.cachedPreferences.speech?.engine ?? "local_sensevoice";
-    const explicitPrivacy = Boolean(
-      (rawInput as { privacyProtected?: boolean } | undefined)?.privacyProtected
-    );
+    const explicitPrivacy = Boolean(validatedInput?.privacyProtected);
     const matchedProjectId =
       validatedInput?.projectId ??
       (validatedInput?.projectRoot
         ? (rt.db.listProjects().find((p) => p.path === validatedInput?.projectRoot)?.id ?? null)
         : null) ??
-      (!popup ? rt.activeProjectId : null);
+      detachedProjectId ??
+      (popup ? popupFallbackProjectId : rt.activeProjectId);
 
     if (requestedEngine === "cloud_api") {
       if (explicitPrivacy && isPrivacyModeEnabled(rt.cachedPreferences)) {
@@ -455,31 +465,39 @@ export function registerSpeechIpc(rt: MainRuntime): void {
   });
 
   const mediaHost = createMediaTranscriptHost(rt);
-  const fileJobs = new Map<string, AbortController>();
+  const fileJobs = new Map<string, { controller: AbortController; fileKey: string }>();
+  const activeMediaFiles = new Set<string>();
   handleMainOrWorkbench("veloom:speech:cancelFileTranscribe", (event, jobId: string) => {
-    const job = fileJobs.get(event.sender.id + ":" + jobId);
-    job?.abort();
+    const job = fileJobs.get(event.sender.id + ":" + jobId) ?? fileJobs.get(jobId);
+    job?.controller.abort();
     return { ok: !!job };
   });
   handleMainOrWorkbench(
     "veloom:speech:transcribeWorkspaceMedia",
     async (event, input: TranscribeWorkspaceMediaInput) => {
       if (input.projectRoot) assertDetachedWindowProjectRoot(rt, event, input.projectRoot);
-      const key = input.jobId && event.sender.id + ":" + input.jobId;
-      if (key && fileJobs.has(key)) return { ok: false, error: "该转写任务已在运行。" };
+      const jobKey = input.jobId || randomUUID();
+      const senderJobKey = event.sender.id + ":" + jobKey;
+      const fileKey = `${input.projectRoot ?? ""}::${input.filePath}`;
+      if (fileJobs.has(senderJobKey) || fileJobs.has(jobKey) || activeMediaFiles.has(fileKey)) {
+        return { ok: false, error: "该转写任务已在运行。" };
+      }
       const controller = new AbortController();
-      if (key) fileJobs.set(key, controller);
+      const entry = { controller, fileKey };
+      fileJobs.set(senderJobKey, entry);
+      fileJobs.set(jobKey, entry);
+      activeMediaFiles.add(fileKey);
       try {
         const res = await transcribeWorkspaceMediaToMarkdown(
           mediaHost,
-          input,
+          { ...input, jobId: jobKey },
           (progress) => {
             // Writing commits the finished transcript. A later click must not claim it was cancelled.
-            if (key && progress.phase === "writing") fileJobs.delete(key);
-            const ownerWin = findWindowByWebContentsId(rt, event.sender.id);
-            if (ownerWin) {
-              sendTypedRendererEvent(ownerWin, "veloom:speech:fileTranscribeProgress", progress);
+            if (progress.phase === "writing") {
+              fileJobs.delete(senderJobKey);
+              fileJobs.delete(jobKey);
             }
+            broadcastSpeechChannel(rt, "veloom:speech:fileTranscribeProgress", progress);
           },
           controller.signal
         );
@@ -488,7 +506,9 @@ export function registerSpeechIpc(rt: MainRuntime): void {
         }
         return res;
       } finally {
-        if (key && fileJobs.get(key) === controller) fileJobs.delete(key);
+        activeMediaFiles.delete(fileKey);
+        if (fileJobs.get(senderJobKey)?.controller === controller) fileJobs.delete(senderJobKey);
+        if (fileJobs.get(jobKey)?.controller === controller) fileJobs.delete(jobKey);
       }
     }
   );

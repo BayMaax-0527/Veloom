@@ -119,9 +119,20 @@ function resolveNextMeetingForManual(
   now: number,
   external: boolean
 ) {
-  const domains: LiteDomain[] = domain ? [domain] : ["work", "personal"];
+  const orderedDomains: LiteDomain[] = domain
+    ? [domain, domain === "work" ? "personal" : "work"]
+    : ["work", "personal"];
   for (const leadMs of [60 * 60_000, 24 * 60 * 60_000]) {
-    const list = domains
+    if (domain) {
+      for (const d of orderedDomains) {
+        const primary = listUpcomingMeetings(db, d, now, { leadMs, graceMs: 15 * 60_000, external })
+          .map((meeting) => ({ domain: d, meeting }))
+          .sort((a, b) => a.meeting.startAt - b.meeting.startAt);
+        if (primary[0]) return primary[0];
+      }
+      continue;
+    }
+    const list = orderedDomains
       .flatMap((d) =>
         listUpcomingMeetings(db, d, now, { leadMs, graceMs: 15 * 60_000, external }).map((meeting) => ({
           domain: d,
@@ -202,6 +213,9 @@ export async function publishPreMeetingBriefForMeeting(
 
   const brief = buildPreMeetingBrief(store, { domain, meetingOriginalId, personQuery, external, now });
   const effectiveMeetingId = meetingOriginalId ?? brief.meeting?.originalId;
+  if (params.fallbackToNextMeeting && !effectiveMeetingId && !personQuery) {
+    return { published: false, turnId: "", brief };
+  }
   if (effectiveMeetingId) {
     const existing = findExistingPreMeetingBriefTurn(store.db, domain, effectiveMeetingId);
     if (existing) return { published: false, turnId: existing, brief };

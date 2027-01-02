@@ -224,12 +224,13 @@ export async function startMcpHttpServer(
     const method = (req.method ?? "GET").toUpperCase();
     const pathname = normalizePathname(req.url);
 
+    if (!isAllowedLoopbackHostHeader(req.headers.host)) {
+      writeJson(res, 403, { ok: false, error: "Forbidden host" });
+      return;
+    }
+
     // Minimal unauthenticated liveness probe without leaking memory, DB paths, or config.
     if (pathname === "/health") {
-      if (!isAllowedLoopbackHostHeader(req.headers.host)) {
-        writeJson(res, 403, { ok: false, error: "Forbidden host" });
-        return;
-      }
       if (method !== "GET") {
         writeJson(res, 405, { ok: false, error: "Method not allowed" }, { allow: "GET" });
         return;

@@ -286,6 +286,7 @@ export function registerLoomiPopup(
             modeId: options.modeId,
             access: options.access,
             attachments: options.attachments,
+            ...(options.privacyProtected !== undefined ? { privacyProtected: options.privacyProtected } : {}),
             ...(options.webSearch ? { webSearch: options.webSearch } : {}),
           }
         : undefined;
