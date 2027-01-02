@@ -1,6 +1,6 @@
 import { access, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { constants } from "node:fs";
-import { delimiter, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { delimiter, isAbsolute, join, posix, resolve, win32 } from "node:path";
 import type * as acp from "@agentclientprotocol/sdk";
 import { resolveExecutable, stripAnsiAndControls } from "@veloom/acp-gateway";
 
@@ -50,18 +50,18 @@ export function isContainedInside(
   target: string,
   platform: NodeJS.Platform = process.platform
 ): boolean {
+  const pathApi = platform === "win32" ? win32 : posix;
   const isCaseInsensitive = platform === "win32" || platform === "darwin";
-  const normRoot = isCaseInsensitive
-    ? resolve(root).replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase()
-    : resolve(root);
-  const normTarget = isCaseInsensitive
-    ? resolve(target).replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase()
-    : resolve(target);
+  const resolvedRoot = pathApi.resolve(root);
+  const resolvedTarget = pathApi.resolve(target);
   if (isCaseInsensitive) {
+    const normRoot = resolvedRoot.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
+    const normTarget = resolvedTarget.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
+    if (normRoot === "") return normTarget === "" || normTarget.startsWith("/");
     return normTarget === normRoot || normTarget.startsWith(`${normRoot}/`);
   }
-  const rel = relative(normRoot, normTarget);
-  return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
+  const rel = posix.relative(resolvedRoot, resolvedTarget);
+  return rel === "" || (!posix.isAbsolute(rel) && rel !== ".." && !rel.startsWith("../"));
 }
 
 export function hasSensitiveEnvKeys(env: Record<string, string> | null | undefined): boolean {

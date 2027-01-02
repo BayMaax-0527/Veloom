@@ -320,6 +320,14 @@ test("AUD-57..60, AUD-82, AUD-83: cross-platform Windows cmd/trash, installer tr
   assert.equal(surrogateProbe.snapshot?.text, "hello \uD83D\uDE80");
   assert.equal(isContainedInside("/Users/Alice/Plugins", "/users/alice/plugins/tool/bin", "darwin"), true);
   assert.equal(isContainedInside("/Users/Alice/Plugins", "/users/alice/plugins/tool/bin", "linux"), false);
+  assert.equal(
+    isContainedInside("C:\\Users\\Alice\\Plugins", "c:\\users\\alice\\plugins\\tool\\bin", "win32"),
+    true
+  );
+  assert.equal(
+    isContainedInside("C:\\Users\\Alice\\Plugins", "d:\\users\\alice\\plugins\\tool\\bin", "win32"),
+    false
+  );
 });
 
 test("AUD-48..52: project rebind teardown, personal skills collision/encrypted/obsolete routing, CUA policy backup, usage remap & restore quiesce", async (t) => {
